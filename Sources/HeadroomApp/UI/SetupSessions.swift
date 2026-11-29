@@ -1198,16 +1198,22 @@ enum SetupSessions {
                         purpose: purpose
                     )
                 case .antigravity:
-                    // Single-account like Copilot, with no home routing and no device-code flow:
-                    // the handoff always signs in the CLI's default home, which the usage read uses.
+                    // The built-in account signs in `agy`'s own Keychain login, which its read
+                    // uses. An extra signs in to its own folder with file token storage forced,
+                    // so the Keychain login is never replaced.
+                    guard let home = ProviderAccountConfiguration.make(for: account).antigravityHome else {
+                        return .failure(.stagingFailed)
+                    }
                     guard let executable = AntigravityCLI.resolveExecutable() else {
                         return .failure(.executableMissing)
                     }
+                    try home.prepare()
                     script = AntigravityCLI.loginScript(
                         executablePath: executable,
+                        home: home,
                         completionMarker: completionMarker
                     )
-                    manualCommand = AntigravityCLI.manualLoginCommand(executablePath: executable)
+                    manualCommand = AntigravityCLI.manualLoginCommand(executablePath: executable, home: home)
                 default:
                     return .failure(.stagingFailed)
                 }

@@ -39,10 +39,15 @@ public struct AntigravityUsage: Sendable, Equatable {
     public let buckets: [AntigravityBucket]
     /// Nil when `/credits` failed or printed something unreadable; that never fails the usage.
     public let credits: Double?
+    /// The Google account an extra account signed in as (`AntigravityAccountHome.isolated`),
+    /// read from the one non-secret field of the token file in Headroom's own folder. Always
+    /// nil for the built-in account, whose login lives in the Keychain and is never read.
+    public let email: String?
 
-    public init(buckets: [AntigravityBucket], credits: Double?) {
+    public init(buckets: [AntigravityBucket], credits: Double?, email: String? = nil) {
         self.buckets = buckets
         self.credits = credits
+        self.email = email
     }
 }
 
@@ -115,10 +120,15 @@ public enum AntigravityCapture: Sendable, Equatable {
     case failed(AntigravityCaptureFailure)
 }
 
-/// The seam the Antigravity provider consumes. Antigravity is single-account, so a capture
-/// takes no account home.
+/// The seam the Antigravity provider consumes. Each capture names the account home it reads:
+/// the built-in Keychain login, or an extra account's Headroom-owned file login.
 public protocol AntigravityUsageSource: Sendable {
-    func capture() async -> AntigravityCapture
+    func capture(home: AntigravityAccountHome) async -> AntigravityCapture
+}
+
+public extension AntigravityUsageSource {
+    /// The built-in account's read.
+    func capture() async -> AntigravityCapture { await capture(home: .builtIn) }
 }
 
 // MARK: - Commands
@@ -343,6 +353,120 @@ public enum AntigravityCLI {
     }
 }
 
+// MARK: - Account homes
+
+/// Where one Antigravity account's sign-in lives.
+public enum AntigravityAccountHome: Sendable, Hashable {
+    /// The user's own `agy` login in the macOS Keychain, read exactly as a plain Terminal `agy`
+    /// reads it. Its environment is never changed, so this account keeps working as it did when
+    /// Antigravity was single-account.
+    case builtIn
+    /// An extra account under `root` (`…/Accounts/antigravity/<id>`). Its login is a file token
+    /// that `agy acp --login` writes with file storage forced, so the shared Keychain entry is
+    /// never read or overwritten.
+    case isolated(root: String)
+
+    /// The two variables that move `agy` off the Keychain onto a file token, for both the
+    /// print-mode read (`AGY_CLI_…`) and the ACP sign-in (`AGY_ACP_…`). Without them an extra
+    /// account's sign-in overwrites the Keychain entry and silently replaces the user's main
+    /// login, so they are set for every extra-account spawn and never for the built-in one.
+    public static let fileStorageVariables = [
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+        "AGY_ACP_FORCE_FILE_STORAGE": "1",
+    ]
+    /// The data folder `agy acp --login --app-data-dir` writes the token into, inside `geminiDirectory`.
+    public static let loginAppDataDirectory = "antigravity-acp"
+    /// The data folder print mode reads, inside `$HOME/.gemini`.
+    static let printAppDataDirectory = "antigravity-cli"
+    static let tokenFileName = "antigravity-oauth-token"
+
+    private var root: URL? {
+        guard case .isolated(let root) = self else { return nil }
+        return URL(fileURLWithPath: root, isDirectory: true)
+    }
+
+    /// The `HOME` an extra account's reads run with. Print mode ignores `GEMINI_HOME` and finds
+    /// its login only under `$HOME/.gemini/antigravity-cli`.
+    public var homeDirectory: String? {
+        root?.appendingPathComponent("home", isDirectory: true).path
+    }
+
+    /// The `--gemini-dir` the sign-in writes under, which is the read's `$HOME/.gemini`.
+    public var geminiDirectory: String? {
+        root?.appendingPathComponent("home/.gemini", isDirectory: true).path
+    }
+
+    /// Where the sign-in leaves the token.
+    public var loginTokenFile: String? {
+        geminiDirectory.map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+                .appendingPathComponent(Self.loginAppDataDirectory, isDirectory: true)
+                .appendingPathComponent(Self.tokenFileName).path
+        }
+    }
+
+    /// Where print mode looks for the token: a relative link to `loginTokenFile`. `agy` writes a
+    /// refreshed token through the link (live, `agy` 1.5.20), so both names stay one file.
+    var printTokenLink: String? {
+        geminiDirectory.map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+                .appendingPathComponent(Self.printAppDataDirectory, isDirectory: true)
+                .appendingPathComponent(Self.tokenFileName).path
+        }
+    }
+
+    static var printTokenLinkTarget: String { "../\(loginAppDataDirectory)/\(tokenFileName)" }
+
+    /// What an extra account's spawns add to the cleaned environment. Empty for the built-in one.
+    public var environment: [String: String] {
+        guard let homeDirectory else { return [:] }
+        return Self.fileStorageVariables.merging(["HOME": homeDirectory]) { $1 }
+    }
+
+    /// Creates the extra account's folders (owner-only) and the print-mode link. Safe to call
+    /// before every read; a no-op for the built-in account.
+    public func prepare() throws {
+        guard let geminiDirectory, let printTokenLink else { return }
+        let fileManager = FileManager.default
+        let base = URL(fileURLWithPath: geminiDirectory, isDirectory: true)
+        for folder in [Self.loginAppDataDirectory, Self.printAppDataDirectory] {
+            let url = base.appendingPathComponent(folder, isDirectory: true)
+            try fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        if (try? fileManager.destinationOfSymbolicLink(atPath: printTokenLink)) == Self.printTokenLinkTarget { return }
+        if (try? fileManager.attributesOfItem(atPath: printTokenLink)) != nil {
+            try fileManager.removeItem(atPath: printTokenLink)
+        }
+        try fileManager.createSymbolicLink(atPath: printTokenLink, withDestinationPath: Self.printTokenLinkTarget)
+    }
+
+    /// Whether the sign-in has left a token. Without one a read would only start an
+    /// interactive sign-in, so no read spawns.
+    var hasLoginToken: Bool {
+        loginTokenFile.map { FileManager.default.fileExists(atPath: $0) } ?? true
+    }
+
+    /// The email the extra account signed in as: only the token file's `id_token_email`
+    /// field, decoded on its own so no secret is ever held. Nil for the built-in account,
+    /// whose login is in the Keychain and is never read.
+    public func readAccountEmail() -> String? {
+        guard let loginTokenFile,
+              let data = FileManager.default.contents(atPath: loginTokenFile),
+              let record = try? JSONDecoder().decode(AntigravityTokenEmailDTO.self, from: data)
+        else { return nil }
+        return AccountEmail.normalized(record.email)
+    }
+}
+
+/// The one field of `agy`'s file token Headroom decodes. The token itself is never decoded.
+private struct AntigravityTokenEmailDTO: Decodable {
+    let email: String?
+
+    enum CodingKeys: String, CodingKey {
+        case email = "id_token_email"
+    }
+}
+
 // MARK: - Memory
 
 /// A client the safety stop holds back: the resolved executable, its modification date and
@@ -463,14 +587,19 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
     private var stop: Stop? {
         didSet { if stop?.stored != oldValue?.stored { memory.saveStoppedClient(stop?.stored) } }
     }
-    /// Set by a confirmed sign-in prompt. Only `clearsSignedOut` origins clear it.
-    private var signedOut: Bool {
-        didSet { if signedOut != oldValue { memory.saveSignedOut(signedOut) } }
+    /// Homes whose sign-in prompt was confirmed. Only `clearsSignedOut` origins clear a mark.
+    /// The built-in account's mark is kept in `memory` across relaunches; an extra account's
+    /// lasts for the launch, since a home with no token never spawns at all.
+    private var signedOutHomes: Set<AntigravityAccountHome> {
+        didSet {
+            let builtIn = signedOutHomes.contains(.builtIn)
+            if builtIn != oldValue.contains(.builtIn) { memory.saveSignedOut(builtIn) }
+        }
     }
-    /// True once this source has completed a live capture since launch (cleared on confirmed sign-out).
-    private var hasSucceeded = false
-    /// Unconfirmed routine-poll sign-in prompts seen since the last live capture.
-    private var unconfirmedSignInPrompts = 0
+    /// Homes that completed a live capture since launch (cleared on confirmed sign-out).
+    private var succeededHomes: Set<AntigravityAccountHome> = []
+    /// Homes with one unconfirmed routine-poll sign-in prompt since their last live capture.
+    private var unconfirmedSignInHomes: Set<AntigravityAccountHome> = []
 
     public init(
         resolveExecutable: @escaping @Sendable () -> String? = { AntigravityCLI.resolveExecutable() },
@@ -516,18 +645,26 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
         self.interpreter = interpreter
         self.memory = memory
         self.stop = memory.loadStoppedClient().map(Stop.init)
-        self.signedOut = memory.loadSignedOut()
+        self.signedOutHomes = memory.loadSignedOut() ? [.builtIn] : []
     }
 
-    public func capture() async -> AntigravityCapture {
+    public func capture(home: AntigravityAccountHome) async -> AntigravityCapture {
         guard let (executable, loginPath) = await resolvedExecutable() else { return .failed(.cliMissing) }
-        if signedOut {
-            // Every other read would open another browser sign-in.
+        if signedOutHomes.contains(home) {
+            // Every other read would start another interactive sign-in.
             guard Self.clearsSignedOut(UserRequestedProbeContext.origins) else { return .failed(.signedOut) }
-            signedOut = false
+            signedOutHomes.remove(home)
+        }
+        if case .isolated = home {
+            // No token yet (the sign-in never finished, or the folder was cleared): a read would
+            // only start an interactive sign-in, so nothing spawns.
+            guard home.hasLoginToken else { return .failed(.signedOut) }
+            // Without the print-mode link `agy` would find no login and start one.
+            guard (try? home.prepare()) != nil else { return .failed(.transient(.spawnFailed)) }
         }
         var environment = inheritedEnvironment()
         for name in Self.strippedEnvironment { environment.removeValue(forKey: name) }
+        home.environment.forEach { environment[$0.key] = $0.value }
         environment["BROWSER"] = Self.nonInteractiveBrowser
         environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = Self.disableAutoUpdateValue
         if let noBrowserDir = prepareNoBrowserBinDirectory() {
@@ -575,25 +712,26 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
         let usageCapture = AntigravityUsageClassifier.classifyUsage(usageOutput)
         guard case .usage(let usage) = usageCapture else {
             if usageCapture == .failed(.unsupportedClient) { stop = Stop(key: key, version: version) }
-            if usageCapture == .failed(.signedOut) { return handleSignInPrompt() }
+            if usageCapture == .failed(.signedOut) { return handleSignInPrompt(home) }
             return usageCapture
         }
+        let email = home.readAccountEmail()
 
         let creditsOutput = await spawn(.credits, executable: executable, environment: environment, prepared: &preparedWorkingDirectory)
         switch AntigravityUsageClassifier.classifyCredits(creditsOutput) {
         case .balance(let credits):
-            hasSucceeded = true
-            unconfirmedSignInPrompts = 0
-            return .usage(AntigravityUsage(buckets: usage.buckets, credits: credits))
+            succeededHomes.insert(home)
+            unconfirmedSignInHomes.remove(home)
+            return .usage(AntigravityUsage(buckets: usage.buckets, credits: credits, email: email))
         case .unavailable:
-            hasSucceeded = true
-            unconfirmedSignInPrompts = 0
-            return usageCapture
+            succeededHomes.insert(home)
+            unconfirmedSignInHomes.remove(home)
+            return .usage(AntigravityUsage(buckets: usage.buckets, credits: nil, email: email))
         case .unsupportedClient:
             stop = Stop(key: key, version: version)
             return .failed(.unsupportedClient)
         case .signedOut:
-            return handleSignInPrompt()
+            return handleSignInPrompt(home)
         }
     }
 
@@ -604,14 +742,14 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
     /// as transient so the next scheduled poll self-heals automatically; a second consecutive
     /// prompt (or an explicit user refresh / never-live source) confirms `signedOut` and stops
     /// routine polls.
-    private func handleSignInPrompt() -> AntigravityCapture {
-        if !UserRequestedProbeContext.isUserRequested, hasSucceeded, unconfirmedSignInPrompts == 0 {
-            unconfirmedSignInPrompts = 1
+    private func handleSignInPrompt(_ home: AntigravityAccountHome) -> AntigravityCapture {
+        if !UserRequestedProbeContext.isUserRequested, succeededHomes.contains(home), !unconfirmedSignInHomes.contains(home) {
+            unconfirmedSignInHomes.insert(home)
             return .failed(.transient(.authenticationFailed))
         }
-        signedOut = true
-        hasSucceeded = false
-        unconfirmedSignInPrompts = 0
+        signedOutHomes.insert(home)
+        succeededHomes.remove(home)
+        unconfirmedSignInHomes.remove(home)
         return .failed(.signedOut)
     }
 
@@ -627,6 +765,10 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
         "AGY_ADC_AUTH",
         "GOOGLE_APPLICATION_CREDENTIALS",
         "CLOUDSDK_CONFIG",
+        // An inherited file-storage switch would move the built-in account off its Keychain
+        // login. Extra accounts set both again from `AntigravityAccountHome.environment`.
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+        "AGY_ACP_FORCE_FILE_STORAGE",
     ]
 
     private func resolvedExecutable() async -> (String, String)? {

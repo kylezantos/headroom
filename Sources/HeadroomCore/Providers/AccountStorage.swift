@@ -12,6 +12,9 @@ import Darwin
 ///   there and the official CLI does not fall back to the built-in account.
 /// - OpenCode: the four XDG variables pointed at `…/opencode/<id>/{data,config,cache,state}`
 ///   (KTD10); the official 2.x client keeps its credential and token-refresh lock there.
+/// - Antigravity: `agy acp --login --gemini-dir …/antigravity/<id>/home/.gemini` with file
+///   token storage forced, and reads with `HOME` at `…/antigravity/<id>/home`, so the Keychain
+///   login stays the built-in account's.
 ///
 /// The built-in `.primary` account never routes through here — it uses the CLI's own
 /// default config so existing installs keep working untouched.
@@ -148,6 +151,17 @@ public enum AccountStorage {
     }
 
     static func opencodeAccountHome(for account: ProviderAccount, baseDirectoryURL: URL) -> OpenCodeAccountHome {
+        guard !account.isBuiltIn else { return .builtIn }
+        return .isolated(root: accountDirectoryURL(for: account, baseDirectoryURL: baseDirectoryURL).path)
+    }
+
+    /// The built-in Antigravity account reads `agy`'s own Keychain login; every extra reads only
+    /// the file login inside its own folder.
+    public static func antigravityAccountHome(for account: ProviderAccount) -> AntigravityAccountHome {
+        antigravityAccountHome(for: account, baseDirectoryURL: baseDirectoryURL)
+    }
+
+    static func antigravityAccountHome(for account: ProviderAccount, baseDirectoryURL: URL) -> AntigravityAccountHome {
         guard !account.isBuiltIn else { return .builtIn }
         return .isolated(root: accountDirectoryURL(for: account, baseDirectoryURL: baseDirectoryURL).path)
     }
@@ -737,6 +751,10 @@ public enum AccountStorage {
                 attributes: [.posixPermissions: 0o700]
             )
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        if account.providerID == .antigravity {
+            // The sign-in's `--gemini-dir`, the read's `HOME`, and the print-mode token link.
+            try antigravityAccountHome(for: account, baseDirectoryURL: baseDirectoryURL).prepare()
         }
         return directory
     }

@@ -395,11 +395,13 @@ enum Entry {
         print("agy CLI: \(AntigravityCLI.resolveExecutable() == nil ? "missing" : "available")")
         let semaphore = DispatchSemaphore(value: 0)
         Task {
-            let capture = await AntigravityCLIUsageSource().capture()
+            let home = AntigravityLaunchArguments.probeHome(arguments: CommandLine.arguments)
+            let capture = await AntigravityCLIUsageSource().capture(home: home)
             switch capture {
-            case .usage:
-                let snapshot = await AntigravityProvider(source: CapturedAntigravityUsageSource(capture: capture))
+            case .usage(let usage):
+                let snapshot = await AntigravityProvider(source: CapturedAntigravityUsageSource(capture: capture), home: home)
                     .fetchSnapshot()
+                if case .isolated = home { print("account email: \(usage.email == nil ? "missing" : "present")") }
                 print("RESULT: live Antigravity snapshot, parsed \(snapshot.windows.count) window(s):")
                 let formatter = ISO8601DateFormatter()
                 for window in snapshot.windows {
@@ -1173,9 +1175,9 @@ enum AppComposition {
             SubscriptionProviderRegistration(id: .grok, accountCapacity: AccountRegistry.testedEnvelope, factory: makeGrokProvider),
             // Cursor has no config-home isolation, so it stays single-account (matches `CursorProvider.accountCapacity`).
             SubscriptionProviderRegistration(id: .cursor, accountCapacity: 1, factory: makeCursorProvider),
-            // `agy` keeps one sign-in per Mac and isolating a second is unproven, so Antigravity
-            // stays single-account (matches `AntigravityProvider.accountCapacity`).
-            SubscriptionProviderRegistration(id: .antigravity, accountCapacity: 1, factory: makeAntigravityProvider),
+            // Each extra signs in with `agy`'s file token storage into its own home, so the
+            // Keychain login stays the built-in account's (matches `AntigravityProvider.accountCapacity`).
+            SubscriptionProviderRegistration(id: .antigravity, accountCapacity: AccountRegistry.testedEnvelope, factory: makeAntigravityProvider),
             // A Headroom-owned COPILOT_HOME never receives the session logs the meter reads, so
             // Copilot stays single-account (matches `CopilotProvider.accountCapacity`).
             SubscriptionProviderRegistration(id: .copilot, accountCapacity: 1, factory: makeCopilotProvider),
@@ -1594,11 +1596,19 @@ enum AppComposition {
         credentials _: CredentialStore,
         builtInClaudeWorkspace _: URL
     ) -> any UsageProvider {
-        guard account.isBuiltIn else { return UnavailableAccountProvider(account: account) }
+        guard let home = ProviderAccountConfiguration.make(for: account).antigravityHome else {
+            return UnavailableAccountProvider(account: account)
+        }
         let preferences = Preferences(defaults: launchDefaults)
+        let accountID = account.id
         return AntigravityProvider(
             source: antigravityUsageSource,
-            gpuCreditsSource: ColabCLIGPUCreditsSource(),
+            accountID: account.id,
+            home: home,
+            gpuCreditsSource: ColabCLIGPUCreditsSource(
+                command: { preferences.antigravityColabCommand(for: accountID) },
+                isBuiltIn: account.isBuiltIn
+            ),
             gpuCreditsMode: { preferences.antigravityGPUCreditsMode },
             colabTier: { preferences.antigravityColabTier },
             gpuCreditsRefillDay: { preferences.antigravityGPUCreditsRefillDay }
@@ -1825,13 +1835,27 @@ private struct CapturedOpenCodeUsageSource: OpenCodeUsageSource {
 /// `--probe-antigravity` turns its one capture into a snapshot without a second spawn.
 private struct CapturedAntigravityUsageSource: AntigravityUsageSource {
     let capture: AntigravityCapture
-    func capture() async -> AntigravityCapture { capture }
+    func capture(home _: AntigravityAccountHome) async -> AntigravityCapture { capture }
+}
+
+/// `--probe-antigravity [--antigravity-home <dir>]`: the extra-account root to read, the folder
+/// an added account keeps under `…/Accounts/antigravity/<id>`. Without it the probe reads the
+/// built-in Keychain login.
+enum AntigravityLaunchArguments {
+    static let homeFlag = "--antigravity-home"
+
+    static func probeHome(arguments: [String]) -> AntigravityAccountHome {
+        guard let index = arguments.firstIndex(of: homeFlag), arguments.indices.contains(index + 1) else {
+            return .builtIn
+        }
+        return .isolated(root: URL(fileURLWithPath: arguments[index + 1], isDirectory: true).standardizedFileURL.path)
+    }
 }
 
 /// What an inert launch (`AppComposition.usesInertAntigravity`) reads instead of `agy`. No
 /// process is started; the row simply stays "will retry".
 struct InertAntigravityUsageSource: AntigravityUsageSource {
-    func capture() async -> AntigravityCapture { .failed(.transient(.spawnFailed)) }
+    func capture(home _: AntigravityAccountHome) async -> AntigravityCapture { .failed(.transient(.spawnFailed)) }
 }
 
 /// What an inert launch (`AppComposition.usesInertOpenCode`) reads instead of the client. No

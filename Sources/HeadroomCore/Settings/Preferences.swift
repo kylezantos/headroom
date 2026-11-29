@@ -34,6 +34,7 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         static let antigravityGPUCreditsMode = "antigravityGPUCreditsMode"
         static let antigravityColabTier = "antigravityColabTier"
         static let antigravityGPUCreditsRefillDay = "antigravityGPUCreditsRefillDay"
+        static let antigravityColabCommands = "antigravityColabCommands"
         static let antigravityStoppedClient = "antigravityStoppedClient"
         static let antigravitySignedOut = "antigravitySignedOut"
         static let syncToIPhoneEnabled = "syncToIPhoneEnabled"
@@ -331,6 +332,25 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
                 defaults.removeObject(forKey: Key.antigravityGPUCreditsRefillDay)
             }
         }
+    }
+
+    /// The `colab` command each Antigravity account reads its GPU credits with, keyed by
+    /// account ID. Each Google account has its own Colab login, so an extra account names its
+    /// own command (for example a wrapper that keeps its login in its own Keychain item). The
+    /// built-in account uses `colab` when it has no entry; an extra account with no entry
+    /// shows no GPU row rather than another account's balance.
+    public func antigravityColabCommand(for accountID: AccountID) -> String? {
+        let commands = defaults.dictionary(forKey: Key.antigravityColabCommands) as? [String: String]
+        let value = commands?[accountID.raw]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value?.isEmpty == false ? value : nil
+    }
+
+    public func setAntigravityColabCommand(_ command: String?, for accountID: AccountID) {
+        var commands = (defaults.dictionary(forKey: Key.antigravityColabCommands) as? [String: String]) ?? [:]
+        let trimmed = command?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty { commands[accountID.raw] = trimmed } else { commands[accountID.raw] = nil }
+        if commands.isEmpty { defaults.removeObject(forKey: Key.antigravityColabCommands) }
+        else { defaults.set(commands, forKey: Key.antigravityColabCommands) }
     }
 
     /// The Antigravity safety stop (`AntigravityCaptureFailure.unsupportedClient`), encoded by

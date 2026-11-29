@@ -869,6 +869,21 @@ public final class UsageStore {
         }
     }
 
+    /// The `colab` command one Antigravity account reads its GPU credits with
+    /// (`Preferences.antigravityColabCommand`). Nil means `colab` for the built-in account and
+    /// no GPU row for an extra one.
+    public func antigravityColabCommand(for accountID: AccountID) -> String? {
+        preferences.antigravityColabCommand(for: accountID)
+    }
+
+    public func setAntigravityColabCommand(_ command: String?, for accountID: AccountID) {
+        guard preferences.antigravityColabCommand(for: accountID) != command?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        preferences.setAntigravityColabCommand(command, for: accountID)
+        if antigravityGPUCreditsMode != .off && providerOrder.contains(.antigravity) {
+            refreshProviderNow(.antigravity)
+        }
+    }
+
     public func setAntigravityGPUCreditsRefillDay(_ day: Int?) {
         let normalized = day.flatMap { (1...31).contains($0) ? $0 : nil }
         guard antigravityGPUCreditsRefillDay != normalized else { return }

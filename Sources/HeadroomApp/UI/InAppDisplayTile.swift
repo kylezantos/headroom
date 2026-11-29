@@ -187,6 +187,22 @@ struct InAppDisplayTile: View {
                             store.setAntigravityGPUCreditsRefillDay(newValue)
                         }
                     }
+
+                    let antigravityAccounts = store.accounts(for: .antigravity)
+                    if antigravityAccounts.count > 1 {
+                        VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
+                            SettingsGroupLabel(Self.antigravityColabCommandsTitle)
+                            ForEach(antigravityAccounts, id: \.key) { account in
+                                AntigravityColabCommandField(
+                                    accountName: store.desktopAccountName(for: account),
+                                    placeholder: account.isBuiltIn ? "colab" : Self.antigravityColabCommandPlaceholder,
+                                    initial: store.antigravityColabCommand(for: account.id) ?? "",
+                                    commit: { store.setAntigravityColabCommand($0, for: account.id) }
+                                )
+                            }
+                            SettingsHelpText(text: Self.antigravityColabCommandsHelp)
+                        }
+                    }
                 }
             }
         }
@@ -198,6 +214,11 @@ struct InAppDisplayTile: View {
     static let antigravityGPUCreditsTitle = "Antigravity GPU credits"
     static let antigravityGPUCreditsHelp =
         "Reads your Google Colab compute-unit balance via the official colab CLI and shows remaining percentage against your 3-month (90-day) tank. Replace Other · Weekly falls back to Other · Weekly if Colab is unavailable."
+
+    static let antigravityColabCommandsTitle = "Colab command per account"
+    static let antigravityColabCommandPlaceholder = "Path to this account’s colab command"
+    static let antigravityColabCommandsHelp =
+        "Each Google account has its own Colab login. The main account uses colab; give each added account a colab command signed in to that account, such as a wrapper that keeps its login in its own Keychain item. An added account with no command shows no GPU credits."
 
     private static func ordinalDay(_ day: Int) -> String {
         let formatter = NumberFormatter()
@@ -449,5 +470,31 @@ struct InAppDisplayTile: View {
         .help(label)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
+    }
+}
+
+/// One Antigravity account's `colab` command. Saved on Return or when focus leaves the field.
+private struct AntigravityColabCommandField: View {
+    let accountName: String
+    let placeholder: String
+    let initial: String
+    let commit: (String?) -> Void
+
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(accountName)
+                .lineLimit(1)
+                .frame(minWidth: 90, alignment: .leading)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit { commit(text) }
+                .onChange(of: focused) { _, isFocused in if !isFocused { commit(text) } }
+                .accessibilityLabel("Colab command for \(accountName)")
+        }
+        .onAppear { text = initial }
     }
 }

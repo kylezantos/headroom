@@ -101,13 +101,25 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
 
     private let resolveExecutable: ResolveExecutable
     private let runCommand: RunCommand
+    private let command: @Sendable () -> String?
+    private let isBuiltIn: Bool
 
+    /// - Parameters:
+    ///   - command: the account's own `colab` command (`Preferences.antigravityColabCommand`),
+    ///     read on every capture. A leading `~/` is the user's home.
+    ///   - isBuiltIn: whether this is the built-in Antigravity account. Only the built-in one
+    ///     falls back to `colab` on `PATH`; an extra account without its own command reads
+    ///     nothing, so it never shows the built-in account's balance.
     public init(
         resolveExecutable: @escaping ResolveExecutable = ColabCLIGPUCreditsSource.defaultResolve,
-        runCommand: @escaping RunCommand = ColabCLIGPUCreditsSource.defaultRun
+        runCommand: @escaping RunCommand = ColabCLIGPUCreditsSource.defaultRun,
+        command: @escaping @Sendable () -> String? = { nil },
+        isBuiltIn: Bool = true
     ) {
         self.resolveExecutable = resolveExecutable
         self.runCommand = runCommand
+        self.command = command
+        self.isBuiltIn = isBuiltIn
     }
 
     public func capture() async -> AntigravityGPUCreditsReading {
@@ -122,7 +134,18 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
         return .balance(parsed)
     }
 
-    private func resolvedInvocation() -> (executable: String, arguments: [String])? {
+    func resolvedInvocation() -> (executable: String, arguments: [String])? {
+        if let configured = command()?.trimmingCharacters(in: .whitespacesAndNewlines), !configured.isEmpty {
+            let path = configured.hasPrefix("~/")
+                ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(String(configured.dropFirst(2))).path
+                : configured
+            // A bare name is looked up like `colab`; a path must be executable as given.
+            let executable = path.contains("/")
+                ? (FileManager.default.isExecutableFile(atPath: path) ? path : nil)
+                : resolveExecutable(path)
+            return executable.map { ($0, ["--auth=oauth2", "usage"]) }
+        }
+        guard isBuiltIn else { return nil }
         if let colabPath = resolveExecutable("colab") {
             return (colabPath, ["--auth=oauth2", "usage"])
         }

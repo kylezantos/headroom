@@ -459,10 +459,11 @@ private func isRunning(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
 
 /// A user-requested probe, by default the kind a launch, Refresh or phone Check Now makes.
 private func userRequested(
-    _ source: AntigravityCLIUsageSource, origin: UserRefreshOrigin = .fullRefresh
+    _ source: AntigravityCLIUsageSource, origin: UserRefreshOrigin = .fullRefresh,
+    home: AntigravityAccountHome = .builtIn
 ) async -> AntigravityCapture {
     await UserRequestedProbeContext.$isUserRequested.withValue(true) {
-        await UserRequestedProbeContext.$origins.withValue([origin]) { await source.capture() }
+        await UserRequestedProbeContext.$origins.withValue([origin]) { await source.capture(home: home) }
     }
 }
 
@@ -893,5 +894,107 @@ struct AntigravityUsageSourceProcessTests {
         let expected = try #require(physical(fake.workingDirectory.path))
         #expect(fake.text("usage.pwd") == expected)
         #expect(fake.text("credits.pwd") == expected)
+    }
+}
+
+// MARK: - Extra accounts
+
+/// An extra account's Headroom-owned folder, with or without the token its sign-in leaves.
+private struct ExtraAntigravityHome {
+    let root: URL
+    var home: AntigravityAccountHome { .isolated(root: root.path) }
+
+    init(in fake: FakeAgy, signedIn: Bool, email: String? = "Second@Example.com") throws {
+        root = fake.directory.appendingPathComponent("Accounts/antigravity/extra", isDirectory: true)
+        try home.prepare()
+        if signedIn {
+            var record: [String: Any] = ["token": ["access_token": "secret-access", "refresh_token": "secret-refresh"]]
+            if let email { record["id_token_email"] = email }
+            let data = try JSONSerialization.data(withJSONObject: record)
+            try data.write(to: URL(fileURLWithPath: try #require(home.loginTokenFile)))
+        }
+    }
+}
+
+struct AntigravityExtraAccountTests {
+    @Test func anExtraHomeWithNoTokenIsSignedOutAndSpawnsNothing() async throws {
+        let fake = try FakeAgy(privateScript: true)
+        defer { fake.remove() }
+        let extra = try ExtraAntigravityHome(in: fake, signedIn: false)
+        let source = fake.source()
+        #expect(await source.capture(home: extra.home) == .failed(.signedOut))
+        #expect(await userRequested(source, home: extra.home) == .failed(.signedOut))
+        #expect(fake.argv.isEmpty)
+    }
+
+    /// Reads for an extra account run with its own HOME and file token storage forced, find
+    /// the token through the print-mode link, and carry only the token file's email.
+    @Test func anExtraHomeReadsWithItsOwnHomeAndFileStorage() async throws {
+        let fake = try FakeAgy(privateScript: true)
+        defer { fake.remove() }
+        try fake.hook("usage", pre: "env > \"$dir/usage.env\"\ncat \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" > \"$dir/usage.token\"\n")
+        let extra = try ExtraAntigravityHome(in: fake, signedIn: true)
+        let source = fake.source(environment: ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "0"])
+        guard case .usage(let usage) = await source.capture(home: extra.home) else {
+            Issue.record("expected a live reading"); return
+        }
+        #expect(usage.buckets.count == 4)
+        #expect(usage.email == "second@example.com")
+        let env = fake.text("usage.env")
+        #expect(env.contains("HOME=\(try #require(extra.home.homeDirectory))"))
+        #expect(env.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"))
+        #expect(env.contains("AGY_ACP_FORCE_FILE_STORAGE=1"))
+        #expect(env.contains("BROWSER=/usr/bin/false"))
+        #expect(fake.text("usage.token").contains("id_token_email"))
+        let link = try #require(extra.home.printTokenLink)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link) == "../antigravity-acp/antigravity-oauth-token")
+        // The secret never reaches the capture.
+        #expect(!String(describing: usage).contains("secret"))
+    }
+
+    /// The built-in account keeps the Keychain login: an inherited file-storage switch is
+    /// removed and no HOME is set for it, and it carries no email.
+    @Test func theBuiltInAccountNeverGetsFileStorage() async throws {
+        let fake = try FakeAgy(privateScript: true)
+        defer { fake.remove() }
+        try fake.hook("usage", pre: "env > \"$dir/usage.env\"\n")
+        let source = fake.source(environment: [
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1", "AGY_ACP_FORCE_FILE_STORAGE": "1", "HOME": "/Users/someone",
+        ])
+        guard case .usage(let usage) = await source.capture(home: .builtIn) else {
+            Issue.record("expected a live reading"); return
+        }
+        #expect(usage.email == nil)
+        let env = fake.text("usage.env")
+        #expect(!env.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE="))
+        #expect(!env.contains("AGY_ACP_FORCE_FILE_STORAGE="))
+        #expect(env.contains("HOME=/Users/someone"))
+    }
+
+    /// A sign-out on one account stops only that account's routine polls.
+    @Test func aSignOutIsKeptPerAccount() async throws {
+        let fake = try FakeAgy(privateScript: true)
+        defer { fake.remove() }
+        let box = MemoryBox()
+        let extra = try ExtraAntigravityHome(in: fake, signedIn: true)
+        let source = fake.source(deadline: 30, memory: box.memory)
+        try fake.hook("usage", pre: "if [ \"$AGY_CLI_FORCE_FILE_TOKEN_STORAGE\" = 1 ]; then echo 'Authentication required. Please visit the URL to log in:' >&2; sleep 60; fi\n")
+        #expect(await source.capture(home: extra.home) == .failed(.signedOut))
+        #expect(!box.storedSignedOut)
+        #expect(buckets(await source.capture(home: .builtIn))?.count == 4)
+        let spawned = fake.count(.usage)
+        #expect(await source.capture(home: extra.home) == .failed(.signedOut))
+        #expect(fake.count(.usage) == spawned)
+    }
+
+    @Test func aTokenWithNoEmailStillReads() async throws {
+        let fake = try FakeAgy(privateScript: true)
+        defer { fake.remove() }
+        let extra = try ExtraAntigravityHome(in: fake, signedIn: true, email: nil)
+        guard case .usage(let usage) = await fake.source().capture(home: extra.home) else {
+            Issue.record("expected a live reading"); return
+        }
+        #expect(usage.email == nil)
+        #expect(usage.buckets.count == 4)
     }
 }

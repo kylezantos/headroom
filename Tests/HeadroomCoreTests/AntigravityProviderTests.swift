@@ -12,8 +12,11 @@ private actor FixedAntigravitySource: AntigravityUsageSource {
 
     init(_ captures: [AntigravityCapture]) { self.captures = captures }
 
-    func capture() async -> AntigravityCapture {
+    private(set) var homes: [AntigravityAccountHome] = []
+
+    func capture(home: AntigravityAccountHome) async -> AntigravityCapture {
         calls += 1
+        homes.append(home)
         return captures.count > 1 ? captures.removeFirst() : captures[0]
     }
 }
@@ -47,7 +50,7 @@ struct AntigravityProviderTests {
     private func fetch(_ capture: AntigravityCapture, locale: Locale? = nil) async -> UsageSnapshot {
         let clock = now
         return await AntigravityProvider(
-            source: FixedAntigravitySource([capture]), locale: locale ?? enUS, now: { clock }
+            source: FixedAntigravitySource([capture]), home: .builtIn, locale: locale ?? enUS, now: { clock }
         ).fetchSnapshot()
     }
 
@@ -219,14 +222,34 @@ struct AntigravityProviderTests {
 
     @Test func identityLaneAndCapacity() async {
         let source = FixedAntigravitySource([.usage(AntigravityUsage(buckets: liveBuckets, credits: nil))])
-        let provider = AntigravityProvider(source: source)
+        let provider = AntigravityProvider(source: source, home: .builtIn)
         #expect(provider.id == .antigravity)
         #expect(provider.displayName == "Antigravity")
         #expect(ProviderID.antigravity.raw == "antigravity")
         #expect(provider.accountKey == AccountKey(providerID: .antigravity, accountID: .primary))
         #expect(provider.pollingLane == .serial("antigravity-cli"))
-        #expect(provider.accountCapacity == 1)
+        #expect(provider.accountCapacity == AccountRegistry.testedEnvelope)
         _ = await provider.fetchSnapshot()
         #expect(await source.calls == 1)
+        #expect(await source.homes == [.builtIn])
+    }
+
+    /// An extra account reads its own home and its card carries the email the source found.
+    @Test func anExtraAccountReadsItsOwnHomeAndCarriesItsEmail() async {
+        let home = AntigravityAccountHome.isolated(root: "/tmp/headroom-agy/extra")
+        let source = FixedAntigravitySource([.usage(AntigravityUsage(
+            buckets: liveBuckets, credits: nil, email: "second@example.com"))])
+        let provider = AntigravityProvider(source: source, accountID: AccountID("extra"), home: home)
+        let snapshot = await provider.fetchSnapshot()
+        #expect(provider.accountKey == AccountKey(providerID: .antigravity, accountID: AccountID("extra")))
+        #expect(await source.homes == [home])
+        #expect(snapshot.accountEmail == "second@example.com")
+        #expect(snapshot.windows.count == 4)
+    }
+
+    /// The built-in account never shows an email: its login is in the Keychain and never read.
+    @Test func theBuiltInAccountCarriesNoEmail() async {
+        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: nil)))
+        #expect(snapshot.accountEmail == nil)
     }
 }

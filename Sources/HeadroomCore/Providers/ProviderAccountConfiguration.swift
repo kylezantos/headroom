@@ -15,6 +15,9 @@ public struct ProviderAccountConfiguration: Sendable, Equatable {
     /// so it reads the default home a plain Terminal `opencode` uses), `.isolated` for an
     /// extra, nil for every other provider.
     public private(set) var opencodeHome: OpenCodeAccountHome? = nil
+    /// `.builtIn` for the built-in Antigravity account (`agy`'s Keychain login), `.isolated`
+    /// for an extra, nil for every other provider.
+    public private(set) var antigravityHome: AntigravityAccountHome? = nil
 
     /// The four XDG folders an extra OpenCode account exports; nil for the built-in account.
     public var opencodeDataHome: URL? { opencodeXDGDirectory("XDG_DATA_HOME") }
@@ -109,6 +112,17 @@ public struct ProviderAccountConfiguration: Sendable, Equatable {
                 grokHomeDirectory: nil,
                 grokAuthFile: nil,
                 opencodeHome: AccountStorage.opencodeAccountHome(for: account, baseDirectoryURL: accountsBase)
+            )
+        case .antigravity:
+            return .init(
+                accountKey: account.key,
+                claudeConfigDirectory: nil,
+                claudeWorkspaceDirectory: nil,
+                codexHomeDirectory: nil,
+                codexAuthFile: nil,
+                grokHomeDirectory: nil,
+                grokAuthFile: nil,
+                antigravityHome: AccountStorage.antigravityAccountHome(for: account, baseDirectoryURL: accountsBase)
             )
         default:
             return .init(

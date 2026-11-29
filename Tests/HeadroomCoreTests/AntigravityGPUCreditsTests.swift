@@ -4,7 +4,7 @@ import Testing
 
 private struct StubAntigravitySource: AntigravityUsageSource {
     let captureResult: AntigravityCapture
-    func capture() async -> AntigravityCapture { captureResult }
+    func capture(home _: AntigravityAccountHome) async -> AntigravityCapture { captureResult }
 }
 
 private final class SpyGPUCreditsSource: AntigravityGPUCreditsSource, @unchecked Sendable {
@@ -160,6 +160,7 @@ struct AntigravityGPUCreditsTests {
         let spyOff = SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: 2_608)))
         let pOff = AntigravityProvider(
             source: StubAntigravitySource(captureResult: .usage(usage)),
+            home: .builtIn,
             gpuCreditsSource: spyOff,
             gpuCreditsMode: { .off },
             now: { now }
@@ -171,6 +172,7 @@ struct AntigravityGPUCreditsTests {
         let spyFail = SpyGPUCreditsSource(reading: .unavailable)
         let pFail = AntigravityProvider(
             source: StubAntigravitySource(captureResult: .usage(usage)),
+            home: .builtIn,
             gpuCreditsSource: spyFail,
             gpuCreditsMode: { .replaceOtherWeekly },
             now: { now }
@@ -200,6 +202,7 @@ struct AntigravityGPUCreditsTests {
         let spy = SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: 2_608.04)))
         let provider = AntigravityProvider(
             source: StubAntigravitySource(captureResult: .usage(usage)),
+            home: .builtIn,
             gpuCreditsSource: spy,
             gpuCreditsMode: { .replaceOtherWeekly },
             colabTier: { .aiUltra },
@@ -271,6 +274,74 @@ struct AntigravityGPUCreditsTests {
 
         prefs.antigravityGPUCreditsRefillDay = nil
         #expect(prefs.antigravityGPUCreditsRefillDay == nil)
+    }
+
+    // MARK: - Per-account Colab command
+
+    @Test func colabCommandsArePerAccountAndClearOnEmpty() {
+        let suite = "headroom.test.colabcommands.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Preferences(defaults: defaults)
+        let extra = AccountID("extra")
+        #expect(prefs.antigravityColabCommand(for: .primary) == nil)
+        prefs.setAntigravityColabCommand("  ~/.local/bin/colab-second  ", for: extra)
+        #expect(prefs.antigravityColabCommand(for: extra) == "~/.local/bin/colab-second")
+        #expect(prefs.antigravityColabCommand(for: .primary) == nil)
+        prefs.setAntigravityColabCommand("", for: extra)
+        #expect(prefs.antigravityColabCommand(for: extra) == nil)
+    }
+
+    /// An added account reads only its own command and never falls back to `colab`, so its
+    /// card can't show the main account's balance. The built-in account keeps `colab`.
+    @Test func anExtraAccountUsesOnlyItsOwnColabCommand() throws {
+        let resolve: ColabCLIGPUCreditsSource.ResolveExecutable = { name in "/opt/homebrew/bin/\(name)" }
+        let builtIn = ColabCLIGPUCreditsSource(resolveExecutable: resolve, isBuiltIn: true)
+        #expect(builtIn.resolvedInvocation()?.executable == "/opt/homebrew/bin/colab")
+
+        let unconfigured = ColabCLIGPUCreditsSource(resolveExecutable: resolve, command: { nil }, isBuiltIn: false)
+        #expect(unconfigured.resolvedInvocation() == nil)
+
+        let named = ColabCLIGPUCreditsSource(resolveExecutable: resolve, command: { "colab-second" }, isBuiltIn: false)
+        let invocation = try #require(named.resolvedInvocation())
+        #expect(invocation.executable == "/opt/homebrew/bin/colab-second")
+        #expect(invocation.arguments == ["--auth=oauth2", "usage"])
+
+        let missingPath = ColabCLIGPUCreditsSource(
+            resolveExecutable: resolve, command: { "/nonexistent/colab-second" }, isBuiltIn: false
+        )
+        #expect(missingPath.resolvedInvocation() == nil)
+
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("colab-\(UUID().uuidString)")
+        try Data("#!/bin/sh\n".utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        defer { try? FileManager.default.removeItem(at: script) }
+        let path = ColabCLIGPUCreditsSource(resolveExecutable: resolve, command: { script.path }, isBuiltIn: false)
+        #expect(path.resolvedInvocation()?.executable == script.path)
+    }
+
+    /// Each account's card gets the balance its own source read.
+    @Test func eachAccountShowsItsOwnColabBalance() async {
+        let usage = AntigravityUsage(
+            buckets: [AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.5, resetsAt: nil)],
+            credits: nil
+        )
+        func snapshot(_ units: Double, home: AntigravityAccountHome) async -> UsageSnapshot {
+            await AntigravityProvider(
+                source: StubAntigravitySource(captureResult: .usage(usage)),
+                home: home,
+                gpuCreditsSource: SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: units))),
+                gpuCreditsMode: { .add },
+                colabTier: { .aiUltra }
+            ).fetchSnapshot()
+        }
+        let main = await snapshot(2_349, home: .builtIn)
+        let extra = await snapshot(2_734.54, home: .isolated(root: "/tmp/headroom-agy/extra"))
+        let gpu = AntigravityGPUCreditsWindow.windowKind
+        let mainUsed = main.windows.first { $0.kind == gpu }?.utilization
+        let extraUsed = extra.windows.first { $0.kind == gpu }?.utilization
+        #expect(mainUsed != nil && extraUsed != nil)
+        #expect(mainUsed != extraUsed)
     }
 }
 

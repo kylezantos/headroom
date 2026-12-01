@@ -80,6 +80,7 @@ import Testing
             (.opencodeTransientCapture, .checkNow, nil, .none),
             (.antigravityCLIMissing, .installAntigravityCLI, .checkNow, .none),
             (.antigravityUpdateRequired, .installAntigravityCLI, .checkNow, .none),
+            (.antigravityAddAccountUpdateRequired, .installAntigravityCLI, .checkNow, .none),
             (.antigravityUnsupportedClient, .contactSupport, .checkNow, .none),
             (.antigravitySignedOut, .connectAntigravity, .checkNow, .boundedChecksAfterHandoff),
             (.antigravityFormatChanged, .contactSupport, .checkNow, .none),
@@ -626,7 +627,7 @@ import Testing
         }
         #expect(ProviderSetupOutcome.antigravitySignedOut.isNeverSignedIn)
         for outcome in [ProviderSetupOutcome.antigravityCLIMissing, .antigravityUpdateRequired,
-                        .antigravityUnsupportedClient, .antigravityFormatChanged,
+                        .antigravityAddAccountUpdateRequired, .antigravityUnsupportedClient, .antigravityFormatChanged,
                         .antigravityTransientCapture] {
             #expect(!outcome.isNeverSignedIn, "\(outcome)")
         }
@@ -728,6 +729,13 @@ import Testing
         // Antigravity's install and update share one action; the update row keeps its verb.
         #expect(ProviderSetupOutcome.antigravityUpdateRequired.recoveryPresentation.shortStatus == "Needs agy 1.5.9")
         #expect(ProviderSetupOutcome.antigravityUpdateRequired.recoveryPresentation.primaryShortLabel == "Update")
+        // #265: the Add Account floor names its own version, not the read floor.
+        #expect(ProviderSetupOutcome.antigravityAddAccountUpdateRequired.recoveryPresentation.status
+            == "Adding a Google account needs agy\u{00A0}1.5.18 or newer")
+        #expect(ProviderSetupOutcome.antigravityAddAccountUpdateRequired.recoveryPresentation.shortStatus
+            == "Needs agy 1.5.18")
+        #expect(ProviderSetupOutcome.antigravityAddAccountUpdateRequired.recoveryPresentation.primaryShortLabel
+            == "Update")
         #expect(ProviderSetupOutcome.antigravityUnsupportedClient.recoveryPresentation.shortStatus
             == "Antigravity reads paused")
         #expect(ProviderSetupOutcome.antigravityUnsupportedClient.recoveryPresentation.primaryShortLabel == "Report")
@@ -865,6 +873,6 @@ private let allSetupOutcomes: [ProviderSetupOutcome] = [
     .copilotCLIMissing, .copilotSignedOut, .copilotLogsUnreadable,
     .opencodeCLIMissing, .opencodeUpdateRequired, .opencodeSignedOut, .opencodeConsoleSignInRequired,
     .opencodeSignInExpired, .opencodeFormatChanged, .opencodeTransientCapture,
-    .antigravityCLIMissing, .antigravityUpdateRequired, .antigravityUnsupportedClient,
-    .antigravitySignedOut, .antigravityFormatChanged, .antigravityTransientCapture,
+    .antigravityCLIMissing, .antigravityUpdateRequired, .antigravityAddAccountUpdateRequired,
+    .antigravityUnsupportedClient, .antigravitySignedOut, .antigravityFormatChanged, .antigravityTransientCapture,
 ]

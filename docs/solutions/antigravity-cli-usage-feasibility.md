@@ -12,7 +12,9 @@ tags: [antigravity, agy, gemini, cli, usage, print-mode, no-turn, sign-in]
 
 ## Decision
 
-Antigravity is feasible as a Headroom subscription provider with one account, off by default.
+Antigravity is feasible as a Headroom subscription provider, off by default. The built-in
+account is `agy`'s Keychain login; extra accounts are file logins in Headroom's own folders
+(see "Accounts").
 Headroom runs the official Antigravity CLI's read-only print-mode slash commands and parses the
 JSON result each prints:
 
@@ -151,12 +153,31 @@ seen, and that alone does not prove the account is signed out (synthetic fixture
   Gemini 3.8 Flash" (live). This is the evidence that the pool governs Gemini 4 Argon. The Gemini
   app, Gemini CLI and Gemini API allowances are different allowances and are not measured.
 
-## Single account
+## Accounts
 
-`accountCapacity` is 1. `agy` keeps its sign-in in its own home (`~/.gemini/antigravity-cli`)
-and the Keychain (live: the log reads `keyringAuth: loaded token`), and isolating a second
-account is unproven. Probing an isolated `HOME` is not a safe experiment either: on a signed-out
-home `/usage` opens a browser sign-in. So there is no Add Account and no extra-account home.
+The built-in account is `agy`'s own login (`~/.gemini/antigravity-cli` and the Keychain, live:
+the log reads `keyringAuth: loaded token`) and is read exactly as before.
+
+Extra accounts (added Nov 2026, live on `agy` 1.5.18 to 1.5.20):
+
+- Sign-in: `agy acp --gemini-dir <DIR> --app-data-dir antigravity-acp --login` with
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and `AGY_ACP_FORCE_FILE_STORAGE=1`. It prints "Open this
+  link in a browser to log in with Google:", opens the link with `open`, then reads the
+  authorization code (or the landing URL) from stdin and prints "Logged in as <email>." The
+  token lands in `<DIR>/antigravity-acp/antigravity-oauth-token`. Without the two variables the
+  same command overwrites the shared Keychain entry and silently replaces the main login.
+- Read: print mode ignores `GEMINI_HOME`; it reads only `$HOME/.gemini/antigravity-cli`. With
+  `HOME=<id>/home`, `<DIR>=<id>/home/.gemini`, a relative link
+  `antigravity-cli/antigravity-oauth-token -> ../antigravity-acp/antigravity-oauth-token` and
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, `/usage` answers with `num_turns` 0 for that account.
+  The log reads "Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set".
+- Refresh: with an expired access token, `agy` refreshed it and wrote the new token through the
+  link; the link stayed a link.
+- Every rule above (closed command set, no-turn guard, browser shim, sign-in marker) applies to
+  every account. A home with no token never spawns.
+- Floor: Add Account refuses an `agy` older than 1.5.18 at staging, before any Terminal opens.
+  The switches were only seen working from 1.5.18, and on a client that ignores them the
+  sign-in would replace the main Keychain login. Older clients were not tested either way.
 
 ## Timing
 

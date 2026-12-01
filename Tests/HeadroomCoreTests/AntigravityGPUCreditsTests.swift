@@ -4,7 +4,7 @@ import Testing
 
 private struct StubAntigravitySource: AntigravityUsageSource {
     let captureResult: AntigravityCapture
-    func capture() async -> AntigravityCapture { captureResult }
+    func capture(home _: AntigravityAccountHome) async -> AntigravityCapture { captureResult }
 }
 
 private final class SpyGPUCreditsSource: AntigravityGPUCreditsSource, @unchecked Sendable {
@@ -160,6 +160,7 @@ struct AntigravityGPUCreditsTests {
         let spyOff = SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: 2_608)))
         let pOff = AntigravityProvider(
             source: StubAntigravitySource(captureResult: .usage(usage)),
+            home: .builtIn,
             gpuCreditsSource: spyOff,
             gpuCreditsMode: { .off },
             now: { now }
@@ -171,6 +172,7 @@ struct AntigravityGPUCreditsTests {
         let spyFail = SpyGPUCreditsSource(reading: .unavailable)
         let pFail = AntigravityProvider(
             source: StubAntigravitySource(captureResult: .usage(usage)),
+            home: .builtIn,
             gpuCreditsSource: spyFail,
             gpuCreditsMode: { .replaceOtherWeekly },
             now: { now }
@@ -200,6 +202,7 @@ struct AntigravityGPUCreditsTests {
         let spy = SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: 2_608.04)))
         let provider = AntigravityProvider(
             source: StubAntigravitySource(captureResult: .usage(usage)),
+            home: .builtIn,
             gpuCreditsSource: spy,
             gpuCreditsMode: { .replaceOtherWeekly },
             colabTier: { .aiUltra },

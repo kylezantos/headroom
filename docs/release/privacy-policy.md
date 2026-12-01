@@ -35,9 +35,12 @@ how they read and sync usage data, and what this website measures.
 - Antigravity usage comes from the Antigravity command-line tool's own answers. If you turn
   Antigravity on, Headroom runs that official tool (`agy`) on your Mac and asks it only for its
   `/usage` and `/credits` answers, which use no model and spend no quota; the tool makes the
-  request to Google with your own sign-in. Headroom reads no Antigravity credential, cookie or
-  Keychain item and keeps nothing from those answers except the quota meters, their reset times
-  and your AI-credits balance, which reach your iPhone only if iPhone sync is on. Headroom does
+  request to Google with your own sign-in. Headroom reads no cookie or Keychain item and not the
+  sign-in of your main Antigravity account, and keeps nothing from those answers except the quota
+  meters, their reset times and your AI-credits balance, which reach your iPhone only if iPhone
+  sync is on. When you add another Google account in Headroom, the tool saves that account's
+  sign-in in Headroom's own folder on your Mac; Headroom reads only the account's email from that
+  file, to name the account, and nothing else in it. Headroom does
   not keep what the tool prints to its error output; it only watches it for the sign-in prompt.
   Each check starts any MCP servers configured in Antigravity and adds local log files that can
   include your account email. These are the CLI’s processes and files; Headroom does not read

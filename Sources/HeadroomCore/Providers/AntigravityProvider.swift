@@ -1,20 +1,23 @@
 import Foundation
 
-/// The one Antigravity account signed in to the official `agy` CLI, read through its
-/// no-turn `/usage` and `/credits` answers (`AntigravityUsageSource`). The provider only turns
-/// a capture into a snapshot: it never spawns, reads a credential or calls Google itself.
+/// One Antigravity account, read through the official `agy` CLI's no-turn `/usage` and
+/// `/credits` answers (`AntigravityUsageSource`). The built-in account is `agy`'s own Keychain
+/// login; each extra account is a file login in its own Headroom-owned home. The provider only
+/// turns a capture into a snapshot: it never spawns, reads a credential or calls Google itself.
 public struct AntigravityProvider: UsageProvider {
     public let id = ProviderID.antigravity
+    public let accountID: AccountID
     public let displayName = ProviderID.antigravity.displayName
     public let pollingLane: ProviderPollingLane = .serial("antigravity-cli")
-    /// `agy` keeps its sign-in in its own home and the Keychain, and isolating a second
-    /// account is unproven, so Antigravity stays single-account.
-    public let accountCapacity = 1
+    /// Extra accounts sign in with `agy`'s file token storage into their own home, so the
+    /// Keychain login stays the built-in account's and Antigravity carries the tested envelope.
+    public let accountCapacity = AccountRegistry.testedEnvelope
     /// A timer probe can answer from the source's sticky signed-out or stopped state, so a
     /// Check Now that lands during one gets its own fresh read, as Copilot does.
     public let reusesCachedStatusOnTimerProbes = true
 
     private let source: any AntigravityUsageSource
+    private let home: AntigravityAccountHome
     private let gpuCreditsSource: (any AntigravityGPUCreditsSource)?
     private let gpuCreditsMode: @Sendable () -> AntigravityGPUCreditsMode
     private let colabTier: @Sendable () -> ColabComputeTier
@@ -23,8 +26,12 @@ public struct AntigravityProvider: UsageProvider {
     private let calendar: Calendar
     private let now: @Sendable () -> Date
 
+    /// - Parameter home: required, with no default: an extra account must never fall back to
+    ///   the built-in Keychain login and silently read another account.
     public init(
         source: any AntigravityUsageSource,
+        accountID: AccountID = .primary,
+        home: AntigravityAccountHome,
         gpuCreditsSource: (any AntigravityGPUCreditsSource)? = nil,
         gpuCreditsMode: @escaping @Sendable () -> AntigravityGPUCreditsMode = { .off },
         colabTier: @escaping @Sendable () -> ColabComputeTier = { .aiUltra },
@@ -34,6 +41,8 @@ public struct AntigravityProvider: UsageProvider {
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.source = source
+        self.accountID = accountID
+        self.home = home
         self.gpuCreditsSource = gpuCreditsSource
         self.gpuCreditsMode = gpuCreditsMode
         self.colabTier = colabTier
@@ -44,7 +53,7 @@ public struct AntigravityProvider: UsageProvider {
     }
 
     public func fetchSnapshot() async -> UsageSnapshot {
-        switch await source.capture() {
+        switch await source.capture(home: home) {
         case .usage(let usage):
             let capturedAt = now()
             var resultWindows = Self.windows(for: usage.buckets)
@@ -66,6 +75,7 @@ public struct AntigravityProvider: UsageProvider {
                 providerID: id,
                 windows: resultWindows,
                 planLabel: creditsLabel(usage.credits),
+                accountEmail: usage.email,
                 capturedAt: capturedAt,
                 freshness: .live
             )

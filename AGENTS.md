@@ -270,14 +270,14 @@ Durable reasoning:
 
 ### Multi-account (Jul 2026)
 
-Claude, Codex, Grok and OpenCode each carry any number of signed-in accounts up to a **tested
+Claude, Codex, Grok, OpenCode and Antigravity each carry any number of signed-in accounts up to a **tested
 envelope** of 20 (`AccountRegistry.testedEnvelope`, Sep 2026 — the bound the suites and the
 `multi-20` demo exercise, not an advertised limit); Cursor is deliberately
 single-account because its CLI exposes no isolated config-home mechanism, and Copilot is
 single-account because a Headroom-owned `COPILOT_HOME` would never receive the session logs
-its meter reads, and Antigravity is single-account because `agy` keeps its sign-in in its own
-home and the Keychain, isolating a second account is unproven, and a probe of a signed-out home
-opens a browser sign-in. Snapshots are keyed
+its meter reads. An extra Antigravity account signs in with `agy`'s file token storage forced
+into its own folder and is read with an isolated `HOME`, so the Keychain login stays the
+built-in account's (see the Antigravity entry below). Snapshots are keyed
 by `AccountKey` (provider + account); one `UsageProvider` instance exists per account. The
 **built-in** `.primary` account reads the CLI's default config (`~/.claude`, `~/.codex`,
 `~/.grok`, `~/.local/share/opencode`) exactly as before — zero migration for existing installs. **Extra** accounts get
@@ -336,9 +336,10 @@ kept in the record store and return if that account does. Parity, forced by what
 
 OpenCode is not in this table: its readings carry no identity yet (the usage read's workspace
 block is never decoded, KTD19 of the OpenCode plan), so a change of the built-in home's Console
-login is not followed. Tracked in BUGS.md. Antigravity is not in it either: single account,
-and its `/usage` and `/credits` answers are read for quota only, so its readings carry no
-identity and a change of `agy`'s default login is not followed.
+login is not followed. Tracked in BUGS.md. Antigravity is not in it either: its `/usage` and
+`/credits` answers are read for quota only, so its readings carry no identity and a change of
+`agy`'s default login is not followed. An extra account's card shows its email (below), but
+the built-in account's Keychain login is never read, so its card shows none.
 
 **One row for one account (Phase 3).** When the default login is the same account as exactly
 one added account, every display surface shows one row for the pair: the added account's row
@@ -822,8 +823,10 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   `agy -p "/credits" --output-format json`, from Headroom's own working folder
   (`AntigravityCLI.defaultWorkingDirectory`), and parses each JSON result: two quota pools, each with a 5-hour and a weekly
   bucket, plus the AI-credits balance. `agy` answers both without an agent turn (1.1.11 and
-  later). Headroom never reads an Antigravity credential, cookie or Keychain item, never talks to
-  the IDE's language server and never calls Google itself. `AntigravityCommand` (`--version`,
+  later). Headroom never reads the built-in account's credential, a cookie or a Keychain item,
+  never talks to the IDE's language server and never calls Google itself. The one credential
+  file it opens is an extra account's own token file in Headroom's folder, for its email only
+  (see Extra accounts below). `AntigravityCommand` (`--version`,
   `/usage`, `/credits`) is a closed set; keep it closed and never run `agy -p` with any other
   prompt. Rules that are load-bearing:
   - Never pass `--disable-slash-commands`. Slash expansion is what routes `/usage` to the no-turn
@@ -861,6 +864,24 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   - Sign-in is `agy acp --login` in Terminal ("Log in with Google interactively, then exit"),
     exit-signalled; no check runs while it is open. That it stores the login where `agy -p` reads
     it is not live-verified.
+  - Extra accounts (Nov 2026, `AntigravityAccountHome.isolated`, `…/Accounts/antigravity/<id>`).
+    Add Account runs `agy acp --gemini-dir <id>/home/.gemini --app-data-dir antigravity-acp
+    --login` in Terminal with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and
+    `AGY_ACP_FORCE_FILE_STORAGE=1` exported and checked first: without them that command
+    overwrites the shared Keychain entry and silently replaces the main login, so never run it
+    without both. The token lands in `home/.gemini/antigravity-acp/antigravity-oauth-token`, and
+    `home/.gemini/antigravity-cli/antigravity-oauth-token` is a relative link to it, because
+    print mode ignores `GEMINI_HOME` and reads only `$HOME/.gemini/antigravity-cli`. Reads run
+    with `HOME=<id>/home` plus both switches; `agy` refreshes the token through the link (live,
+    1.5.20). The built-in account never gets either switch (an inherited one is stripped). A
+    home with no token never spawns (signed out). The card's email is the token file's
+    `id_token_email` field, decoded on its own; no other part of the token is read. Sign-outs
+    are kept per home; only the built-in mark is persisted. `--probe-antigravity
+    --antigravity-home <id folder>` reads one extra account. Add Account needs `agy` 1.5.18
+    (`AntigravityCLI.addAccountMinimumVersion`), the first client seen honouring the switches:
+    staging reads `--version` and, below it, refuses before any Terminal opens with
+    `antigravityAddAccountUpdateRequired` ("Adding a Google account needs agy 1.5.18 or newer").
+    An unreadable version stages, as OpenCode's does. The built-in sign-in is never gated.
   - The floor is 1.5.9, the version the bucket shape was captured on; older shapes are
     unverified. Demos, harnesses and the XCTest host never start `agy`
     (`AppComposition.usesInertAntigravity`).
@@ -875,8 +896,6 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   and Siri like the others. The fixtures come from a live 1.5.9 capture except the synthetic
   signed-out one. Re-diagnose with `--probe-antigravity`; see
   `docs/solutions/antigravity-cli-usage-feasibility.md`. Parity exceptions:
-  - Single account: `agy` keeps its login in its own home and the Keychain, isolating a second
-    account is unproven, and probing a signed-out home opens a browser sign-in.
   - No API spend entry: `GEMINI_API_KEY` billing is a different allowance.
   - No default-login identity (see the table above).
   - A sign-out shows once per user request rather than being re-checked on every poll.
@@ -906,9 +925,10 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   pills only; unset, it is on for two or more pills and off for one (`MenuBarMarksPolicy`). The
   preference is Mac-only: `UsageStore.setShowMenuBarMarks` never calls
   `exportPhoneSyncSnapshot()`, and no phone, widget or companion projection reads it. In the
-  popover, the account whose reading feeds a pill carries a small vessel glyph when its
-  provider has two or more accounts (CA-MB3; `MenuBarPillSource`, the display list's main
-  account), which overturns L5D's "the first account is the menu-bar account". Every provider
+  popover, the account whose reading feeds a pill carries a small vessel glyph (CA-MB3;
+  `MenuBarPillSource`, the display list's main account), which overturns L5D's "the first
+  account is the menu-bar account". A provider's only account carries it too (MB4, Nov 2026,
+  overturning CA-MB3's two-account minimum): providers can be left out of the menu bar. Every provider
   with artwork gets a mark (all seven); Codex is re-cut on 1× bars (`openCodexPrompt`), and the
   real menu bar look is still unaccepted (`BUGS.md`).
 - **Check-now (Oct 2026, iPhone parity U6) joins one full refresh.** `refreshAll()` keeps one

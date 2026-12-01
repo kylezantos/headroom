@@ -1185,9 +1185,9 @@ public struct DemoUsageProvider: UsageProvider {
     /// product does not have: Cursor is deliberately single-account (no config-home
     /// isolation equivalent to `CLAUDE_CONFIG_DIR`), which is why `CursorProvider` pins
     /// `accountCapacity` to 1. `--demo multi-4` was rendering it as "1 of 5" with an
-    /// "Add Account…" button. Copilot and Antigravity are single-account for the same reason.
+    /// "Add Account…" button. Copilot is single-account for the same reason.
     public var accountCapacity: Int {
-        id == .cursor || id == .copilot || id == .antigravity ? 1 : AccountRegistry.testedEnvelope
+        id == .cursor || id == .copilot ? 1 : AccountRegistry.testedEnvelope
     }
 
     public init(

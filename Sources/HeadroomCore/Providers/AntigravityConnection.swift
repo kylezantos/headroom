@@ -101,3 +101,61 @@ public extension AntigravityCLI {
         "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
     }
 }
+
+// MARK: - Add Account version gate
+
+/// What staging an extra account's sign-in decides from one `agy --version` read, before any
+/// Terminal opens.
+public enum AntigravityAddAccountSupport: Sendable, Equatable {
+    case supported
+    /// Below `AntigravityCLI.addAccountMinimumVersion`: the sign-in may ignore the file-storage
+    /// switches and overwrite the Keychain login the built-in account reads, so staging refuses.
+    case tooOld
+    /// The version could not be read. Every `agy` that predates the floor prints a bare version,
+    /// so only a newer client's format change lands here; like OpenCode, that stages rather than
+    /// locking everyone out of Add Account.
+    case unreadable
+}
+
+public extension AntigravityCLI {
+    /// The first `agy` whose ACP sign-in keeps an extra account's login in a file when
+    /// `AntigravityAccountHome.fileStorageVariables` are set (#265). Older clients may write the
+    /// Keychain entry instead, which would silently replace the user's main Antigravity login.
+    static let addAccountMinimumVersion = AntigravityVersion(major: 1, minor: 5, patch: 18)
+
+    static func addAccountSupport(versionOutput: String?) -> AntigravityAddAccountSupport {
+        guard let versionOutput, let version = AntigravityVersion(versionOutput: versionOutput) else {
+            return .unreadable
+        }
+        return version < addAccountMinimumVersion ? .tooOld : .supported
+    }
+
+    /// One `agy --version` through the same runner, environment rules and working folder as a
+    /// usage read. `--version` is in the closed command set and starts no sign-in.
+    static func readVersionOutput(
+        executablePath: String,
+        inherited: [String: String] = ProcessInfo.processInfo.environment
+    ) async -> String? {
+        var environment = inherited
+        for name in AntigravityCLIUsageSource.strippedEnvironment { environment.removeValue(forKey: name) }
+        environment["BROWSER"] = AntigravityCLIUsageSource.nonInteractiveBrowser
+        environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = AntigravityCLIUsageSource.disableAutoUpdateValue
+        environment["PATH"] = CLIExecutableResolver.resolveLoginPath(
+            fallback: "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        )
+        let workingDirectory = defaultWorkingDirectory.path
+        try? FileManager.default.createDirectory(atPath: workingDirectory, withIntermediateDirectories: true)
+        let output = await CLIProcessThread.run { [environment] in
+            AntigravityProcessRunner.run(
+                .version,
+                executable: executablePath,
+                interpreter: nil,
+                environment: environment,
+                workingDirectory: workingDirectory,
+                deadline: AntigravityCLIUsageSource.defaultVersionDeadline
+            )
+        }
+        guard let output, output.exitCode == 0, !output.overflowed else { return nil }
+        return String(decoding: output.stdout, as: UTF8.self)
+    }
+}

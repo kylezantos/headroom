@@ -996,6 +996,12 @@ enum SetupSessions {
         await OpenCodeCLI.readVersionOutput(executablePath: executablePath, home: home)
     }
 
+    typealias AntigravityVersionReading = @Sendable (String) async -> String?
+
+    static let readAntigravityVersion: AntigravityVersionReading = { executablePath in
+        await AntigravityCLI.readVersionOutput(executablePath: executablePath)
+    }
+
     static func prepareHandoff(
         for account: ProviderAccount,
         mode: SetupHandoffMode,
@@ -1007,7 +1013,9 @@ enum SetupSessions {
         openCodeExecutableOverride: String? = OpenCodeLaunchArguments.executableOverride(
             arguments: ProcessInfo.processInfo.arguments
         ),
-        openCodeVersionReader: @escaping OpenCodeVersionReading = readOpenCodeVersion
+        openCodeVersionReader: @escaping OpenCodeVersionReading = readOpenCodeVersion,
+        antigravityExecutableResolver: @escaping @Sendable () -> String? = { AntigravityCLI.resolveExecutable() },
+        antigravityVersionReader: @escaping AntigravityVersionReading = readAntigravityVersion
     ) async -> SetupPreparationResult {
         let accountCompletionMarker = completionMarker(
             for: account,
@@ -1204,8 +1212,18 @@ enum SetupSessions {
                     guard let home = ProviderAccountConfiguration.make(for: account).antigravityHome else {
                         return .failure(.stagingFailed)
                     }
-                    guard let executable = AntigravityCLI.resolveExecutable() else {
+                    guard let executable = antigravityExecutableResolver() else {
                         return .failure(.executableMissing)
+                    }
+                    // #265: an extra account's sign-in relies on the file-storage switches, which
+                    // an `agy` older than the floor may ignore and overwrite the main Keychain
+                    // login. Staging refuses before any Terminal opens. The built-in sign-in
+                    // writes the Keychain on purpose, so it is never gated here.
+                    if case .isolated = home {
+                        let versionOutput = await antigravityVersionReader(executable)
+                        if AntigravityCLI.addAccountSupport(versionOutput: versionOutput) == .tooOld {
+                            return .failure(.provider(.antigravityAddAccountUpdateRequired))
+                        }
                     }
                     try home.prepare()
                     script = AntigravityCLI.loginScript(

@@ -175,6 +175,9 @@ Extra accounts (added Nov 2026, live on `agy` 1.5.18 to 1.5.20):
   link; the link stayed a link.
 - Every rule above (closed command set, no-turn guard, browser shim, sign-in marker) applies to
   every account. A home with no token never spawns.
+- Floor: Add Account refuses an `agy` older than 1.5.18 at staging, before any Terminal opens.
+  The switches were only seen working from 1.5.18, and on a client that ignores them the
+  sign-in would replace the main Keychain login. Older clients were not tested either way.
 
 ## Timing
 

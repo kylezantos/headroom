@@ -823,8 +823,10 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   `agy -p "/credits" --output-format json`, from Headroom's own working folder
   (`AntigravityCLI.defaultWorkingDirectory`), and parses each JSON result: two quota pools, each with a 5-hour and a weekly
   bucket, plus the AI-credits balance. `agy` answers both without an agent turn (1.1.11 and
-  later). Headroom never reads an Antigravity credential, cookie or Keychain item, never talks to
-  the IDE's language server and never calls Google itself. `AntigravityCommand` (`--version`,
+  later). Headroom never reads the built-in account's credential, a cookie or a Keychain item,
+  never talks to the IDE's language server and never calls Google itself. The one credential
+  file it opens is an extra account's own token file in Headroom's folder, for its email only
+  (see Extra accounts below). `AntigravityCommand` (`--version`,
   `/usage`, `/credits`) is a closed set; keep it closed and never run `agy -p` with any other
   prompt. Rules that are load-bearing:
   - Never pass `--disable-slash-commands`. Slash expansion is what routes `/usage` to the no-turn
@@ -875,7 +877,11 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     home with no token never spawns (signed out). The card's email is the token file's
     `id_token_email` field, decoded on its own; no other part of the token is read. Sign-outs
     are kept per home; only the built-in mark is persisted. `--probe-antigravity
-    --antigravity-home <id folder>` reads one extra account.
+    --antigravity-home <id folder>` reads one extra account. Add Account needs `agy` 1.5.18
+    (`AntigravityCLI.addAccountMinimumVersion`), the first client seen honouring the switches:
+    staging reads `--version` and, below it, refuses before any Terminal opens with
+    `antigravityAddAccountUpdateRequired` ("Adding a Google account needs agy 1.5.18 or newer").
+    An unreadable version stages, as OpenCode's does. The built-in sign-in is never gated.
   - The floor is 1.5.9, the version the bucket shape was captured on; older shapes are
     unverified. Demos, harnesses and the XCTest host never start `agy`
     (`AppComposition.usesInertAntigravity`).

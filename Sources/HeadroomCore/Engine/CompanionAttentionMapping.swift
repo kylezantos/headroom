@@ -35,7 +35,8 @@ public enum CompanionAttentionMapping {
             .opencodeSignedOut, .opencodeConsoleSignInRequired, .antigravitySignedOut:
             .signInRequired
         // A paused client also needs a different CLI before Headroom reads it again.
-        case .opencodeUpdateRequired, .antigravityUpdateRequired, .antigravityUnsupportedClient:
+        case .opencodeUpdateRequired, .antigravityUpdateRequired, .antigravityAddAccountUpdateRequired,
+            .antigravityUnsupportedClient:
             .cliUpdateRequired
         case .claudeTrustRequired, .cursorTrustRequired:
             .workspaceApproval

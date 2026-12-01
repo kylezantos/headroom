@@ -838,9 +838,10 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   - A signed-out `agy` answers `/usage` by starting an interactive Google sign-in and waiting up
     to 60 s; the CLI documents no way to turn that off. On macOS it opens the page with `open
     <url>` looked up through `PATH`, so every probe puts the app-owned `AntigravityProbeNoBrowser`
-    folder (one `open -> /usr/bin/false` link) first on `PATH`, with `BROWSER=/usr/bin/false` and
+    folder (one `open -> /usr/bin/false` link) first on `PATH` (failing closed with `.spawnFailed`
+    without spawning `agy` if that shim cannot be prepared), with `BROWSER=/usr/bin/false` and
     `AGY_CLI_DISABLE_AUTO_UPDATE=true`: no tab opens (live, `agy` 1.5.14, #255). Leave
-    `SSH_CONNECTION` unset so `agy` keeps its Keychain login. Stderr is watched for the sign-in
+    `SSH_CONNECTION` and `SSH_TTY` unset for `.builtIn` so `agy` keeps its Keychain login. Stderr is watched for the sign-in
     lines: at the first the process group is killed. Because `agy`'s `keyringAuth` falls into
     interactive OAuth on a 10 s refresh timeout even with a valid Keychain login (live, `agy`
     1.5.15), a single routine-poll prompt after a live read is treated as transient and only a
@@ -872,8 +873,9 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     without both. The token lands in `home/.gemini/antigravity-acp/antigravity-oauth-token`, and
     `home/.gemini/antigravity-cli/antigravity-oauth-token` is a relative link to it, because
     print mode ignores `GEMINI_HOME` and reads only `$HOME/.gemini/antigravity-cli`. Reads run
-    with `HOME=<id>/home` plus both switches; `agy` refreshes the token through the link (live,
-    1.5.20). The built-in account never gets either switch (an inherited one is stripped). A
+    with `HOME=<id>/home`, both switches, and `SSH_TTY=/dev/headroom-probe` (defense-in-depth
+    alongside the `open` shim so `agy` skips browser launch even if it bypasses `PATH`); `agy` refreshes the token through the link (live,
+    1.5.20). The built-in account never gets either switch or `SSH_TTY` (an inherited file-storage switch is stripped). A
     home with no token never spawns (signed out). The card's email is the token file's
     `id_token_email` field, decoded on its own; no other part of the token is read. Sign-outs
     are kept per home; only the built-in mark is persisted. `--probe-antigravity

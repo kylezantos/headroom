@@ -570,6 +570,7 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
 
     static let nonInteractiveBrowser = "/usr/bin/false"
     static let disableAutoUpdateValue = "true"
+    static let isolatedSSHTTY = "/dev/headroom-probe"
 
     private let resolveExecutable: @Sendable () -> String?
     private let resolveLoginPath: @Sendable () -> String
@@ -665,13 +666,18 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
         var environment = inheritedEnvironment()
         for name in Self.strippedEnvironment { environment.removeValue(forKey: name) }
         home.environment.forEach { environment[$0.key] = $0.value }
+        if case .isolated = home {
+            // Extra accounts already force file storage, so marking the probe as an SSH session
+            // keeps `agy` on stderr-only auth prompts even if it ever bypasses the PATH `open`
+            // shim. Never set for `.builtIn`, where `SSH_TTY` would move `agy` off macOS Keychain.
+            environment["SSH_TTY"] = Self.isolatedSSHTTY
+        }
         environment["BROWSER"] = Self.nonInteractiveBrowser
         environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = Self.disableAutoUpdateValue
-        if let noBrowserDir = prepareNoBrowserBinDirectory() {
-            environment["PATH"] = "\(noBrowserDir):\(loginPath)"
-        } else {
-            environment["PATH"] = loginPath
+        guard let noBrowserDir = prepareNoBrowserBinDirectory() else {
+            return .failed(.transient(.spawnFailed))
         }
+        environment["PATH"] = "\(noBrowserDir):\(loginPath)"
         var preparedWorkingDirectory = false
 
         let key = Self.executableKey(for: executable)

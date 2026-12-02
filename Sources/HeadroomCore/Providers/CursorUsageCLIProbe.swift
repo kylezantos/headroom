@@ -429,13 +429,15 @@ public struct CursorUsageCLIProbe: CursorUsageSource {
         }
         kill(-pid, SIGKILL)
         // Cursor's bundled Node runtime can linger in Darwin's exiting state after
-        // SIGKILL. Never turn the probe's hard deadline into an unbounded reap.
+        // SIGKILL. Never turn the probe's hard deadline into an unbounded reap; a child
+        // still exiting at the deadline is reaped off the probe's path instead.
         let killDeadline = Date().addingTimeInterval(0.5)
         while Date() < killDeadline {
             let result = waitpid(pid, &status, WNOHANG)
             if result == pid || (result == -1 && errno == ECHILD) { return }
             usleep(20_000)
         }
+        ChildProcessReaper.reapWhenExited(pid)
     }
 
     private static func environment(workingDirectory: String) -> [String: String] {

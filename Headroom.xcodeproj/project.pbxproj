@@ -593,6 +593,7 @@
 		D822EAD7935AE1B246856F7A /* HeadroomTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214817D383333A120DF2E306 /* HeadroomTuning.swift */; };
 		D8BA8083F4FA9BB05EC47FAC /* HeadroomWidgetLockScreenBody.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6363CD7CEF7AE42AD7A72544 /* HeadroomWidgetLockScreenBody.swift */; };
 		DA291C84DE7EE92F924B1887 /* WidgetLoadingRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2672C9213F046079E9B235EF /* WidgetLoadingRecipes.swift */; };
+		DA30561810A39DFEC429D36E /* ChildProcessReaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FB758A3E4FD901DBDC2AEA1 /* ChildProcessReaper.swift */; };
 		DA49BC07E69A75E3DFD5CBAF /* CompanionPhoneSnapshotSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234C84CD80D9C60D9F90CABF /* CompanionPhoneSnapshotSource.swift */; };
 		DA4C5D33952950E6C048F6B1 /* HeadroomLockScreenWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A065BC230BE7C4312C1EDCCD /* HeadroomLockScreenWidgetView.swift */; };
 		DA5F02158BFC73E3087388F1 /* SettingsSelectionPlateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDE543000D7FB2E2D3702994 /* SettingsSelectionPlateTests.swift */; };
@@ -842,6 +843,7 @@
 		2C7CE60159C2805C2C88B936 /* LockScreenLayoutUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenLayoutUITests.swift; sourceTree = "<group>"; };
 		2DE0FD76474F6609DF9AC64B /* CompanionKVSScopeMarker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionKVSScopeMarker.swift; sourceTree = "<group>"; };
 		2EAC8682BF1F21248D8770E3 /* PhoneSpendCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSpendCard.swift; sourceTree = "<group>"; };
+		2FB758A3E4FD901DBDC2AEA1 /* ChildProcessReaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChildProcessReaper.swift; sourceTree = "<group>"; };
 		2FD77A48D1A5D29660802171 /* UIBenchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIBenchModel.swift; sourceTree = "<group>"; };
 		304EFF5E1F665A9C8A8FD6FB /* HeadroomMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadroomMotion.swift; sourceTree = "<group>"; };
 		30CC8D02E814BCD95D04D26C /* AboutSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutSection.swift; sourceTree = "<group>"; };
@@ -1783,6 +1785,7 @@
 				739E1CD9313187883934822A /* AntigravityProvider.swift */,
 				DC6D8DDBC01FCFDC7B99FAED /* AntigravityUsageSource.swift */,
 				A4523C40238BDDB31A5B2AE5 /* APISpendProviders.swift */,
+				2FB758A3E4FD901DBDC2AEA1 /* ChildProcessReaper.swift */,
 				5FEB25E9FBA89838F5A59960 /* ClaudeAccountEmailReader.swift */,
 				D6EC7DBD45EA74BD368DAB59 /* ClaudeCapabilityDiagnostic.swift */,
 				1E0D177E83274B5B1344E7AC /* ClaudeProvider.swift */,
@@ -2181,6 +2184,7 @@
 				2CAAA23841C80B4C487E43A7 /* CheckNowCoordinator.swift in Sources */,
 				F6F8A59D41D28386F357A0E4 /* CheckNowLinePolicy.swift in Sources */,
 				88A12CC9CB08AA39AD5F14B0 /* CheckNowProtocol.swift in Sources */,
+				DA30561810A39DFEC429D36E /* ChildProcessReaper.swift in Sources */,
 				2310A2B62ACA0CAA20FDA2CE /* ClaudeAccountEmailReader.swift in Sources */,
 				4C0935F10F089C904FBDC937 /* ClaudeCapabilityDiagnostic.swift in Sources */,
 				B0DA4917ED09B86C95AB2A8E /* ClaudeProvider.swift in Sources */,

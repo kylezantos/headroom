@@ -1599,7 +1599,20 @@ enum AppComposition {
         guard let home = ProviderAccountConfiguration.make(for: account).antigravityHome else {
             return UnavailableAccountProvider(account: account)
         }
-        return AntigravityProvider(source: antigravityUsageSource, accountID: account.id, home: home)
+        let preferences = Preferences(defaults: launchDefaults)
+        let accountID = account.id
+        return AntigravityProvider(
+            source: antigravityUsageSource,
+            accountID: account.id,
+            home: home,
+            gpuCreditsSource: ColabCLIGPUCreditsSource(
+                command: { preferences.antigravityColabCommand(for: accountID) },
+                isBuiltIn: account.isBuiltIn
+            ),
+            gpuCreditsMode: { preferences.antigravityGPUCreditsMode },
+            colabTier: { preferences.antigravityColabTier },
+            gpuCreditsRefillDay: { preferences.antigravityGPUCreditsRefillDay }
+        )
     }
 
     private static func apiSpendProviders(credentials: CredentialStore) -> [any APISpendProvider] {

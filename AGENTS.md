@@ -882,6 +882,12 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     staging reads `--version` and, below it, refuses before any Terminal opens with
     `antigravityAddAccountUpdateRequired` ("Adding a Google account needs agy 1.5.18 or newer").
     An unreadable version stages, as OpenCode's does. The built-in sign-in is never gated.
+  - Colab GPU credits per account. Each Google account has its own Colab login, so each
+    Antigravity account reads its own `colab` command (`Preferences.antigravityColabCommand`,
+    Settings › In-App Display › Colab command per account, shown once there is a second
+    account). The built-in account uses `colab` when it has none; an added account with none
+    shows no GPU row, never another account's balance. A wrapper that sets the CLI's keyring
+    service (and its sessions file) keeps that account's Colab login in its own Keychain item.
   - The floor is 1.5.9, the version the bucket shape was captured on; older shapes are
     unverified. Demos, harnesses and the XCTest host never start `agy`
     (`AppComposition.usesInertAntigravity`).

@@ -3,7 +3,7 @@
 Source for `headroom.zantos.co/privacy` (`app/headroom/privacy/page.tsx` in `headroom-site`).
 The 1.5 sync disclosure was published through headroom-site PR #10; the Copilot and feedback disclosures through headroom-site PR #19.
 
-**Effective November 19, 2026**
+**Effective December 1, 2026**
 
 Headroom shows how much of your AI-subscription usage remains. The Mac and iPhone apps have **no analytics or telemetry**. This policy explains
 how they read and sync usage data, and what this website measures.

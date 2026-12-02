@@ -908,6 +908,7 @@ struct RecoveryRowBudgetTests {
         .copilotCLIMissing, .copilotSignedOut, .copilotLogsUnreadable, .opencodeCLIMissing, .opencodeUpdateRequired,
         .opencodeSignedOut, .opencodeConsoleSignInRequired, .opencodeSignInExpired, .opencodeFormatChanged,
         .opencodeTransientCapture, .antigravityCLIMissing, .antigravityUpdateRequired,
+        .antigravityAddAccountUpdateRequired,
         .antigravityUnsupportedClient, .antigravitySignedOut, .antigravityFormatChanged,
         .antigravityTransientCapture,
     ]

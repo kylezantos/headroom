@@ -252,6 +252,10 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
     /// The installed `agy` is older than the version the usage payload was captured on, so
     /// Headroom never runs its usage read.
     case antigravityUpdateRequired
+    /// Staging an extra account's sign-in found an `agy` older than
+    /// `AntigravityCLI.addAccountMinimumVersion`, whose sign-in may overwrite the main login,
+    /// so no Terminal opened. Only staging produces it; no read does.
+    case antigravityAddAccountUpdateRequired
     /// A read answered with a model turn or spent tokens, so Headroom stopped running the
     /// client until it changes. Only a different `agy`, or a Headroom update, fixes it.
     case antigravityUnsupportedClient
@@ -324,6 +328,7 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         case .opencodeTransientCapture: Self.retrying("Couldn’t read OpenCode usage")
         case .antigravityCLIMissing: ProviderSignInCopy.cliMissing(for: .antigravity)
         case .antigravityUpdateRequired: "Antigravity usage needs agy\u{00A0}1.5.9 or newer"
+        case .antigravityAddAccountUpdateRequired: "Adding a Google account needs agy\u{00A0}1.5.18 or newer"
         // CA-P9 (R2C7): the sentence states the cause and the Contact Support button beside it
         // names the act; "… Contact support" read twice over the button and in the tooltip.
         case .antigravityUnsupportedClient: "Headroom paused Antigravity reads after an agy change"
@@ -392,6 +397,7 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         case .antigravityCLIMissing: ProviderSignInCopy.cliMissingShort(for: .antigravity)
         // CA-P5: "Needs agy 1.5.9 · Update", OpenCode's shape; the full sentence names the floor.
         case .antigravityUpdateRequired: "Needs agy 1.5.9"
+        case .antigravityAddAccountUpdateRequired: "Needs agy 1.5.18"
         // CA-P5: Headroom stopped running `agy` on purpose, so the row says paused, not
         // "Can’t read" (which is the format change) or "Couldn’t read" (the transient one).
         case .antigravityUnsupportedClient: "Antigravity reads paused"
@@ -576,7 +582,7 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         case .antigravityCLIMissing:
             .init(status: message, primaryLabel: "Install Antigravity CLI", primaryAction: .installAntigravityCLI,
                   secondaryLabel: "Check Now", secondaryAction: .checkNow)
-        case .antigravityUpdateRequired:
+        case .antigravityUpdateRequired, .antigravityAddAccountUpdateRequired:
             .init(status: message, primaryLabel: "Update Antigravity CLI", primaryAction: .installAntigravityCLI,
                   secondaryLabel: "Check Now", secondaryAction: .checkNow)
         // Check Now is a user request, which reads the local version and resumes only when it

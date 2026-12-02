@@ -118,6 +118,75 @@ struct AntigravityCompositionTests {
                 + "'--gemini-dir' '/tmp/Headroom Accounts/antigravity/work/home/.gemini' '--app-data-dir' 'antigravity-acp' '--login'")
     }
 
+    /// #265: the file-storage switches keep an extra login off the Keychain only from agy 1.5.18.
+    @Test func addAccountNeedsAgyOnePointFiveEighteen() {
+        #expect(AntigravityCLI.addAccountSupport(versionOutput: "1.5.9\n") == .tooOld)
+        #expect(AntigravityCLI.addAccountSupport(versionOutput: "1.5.17") == .tooOld)
+        #expect(AntigravityCLI.addAccountSupport(versionOutput: "1.5.18\n") == .supported)
+        #expect(AntigravityCLI.addAccountSupport(versionOutput: "1.6.0") == .supported)
+        #expect(AntigravityCLI.addAccountSupport(versionOutput: nil) == .unreadable)
+        #expect(AntigravityCLI.addAccountSupport(versionOutput: "warning: x\n1.5.20") == .unreadable)
+    }
+
+    /// #265: an older agy may write an extra account's sign-in to the Keychain and replace the
+    /// main login, so staging refuses before any Terminal opens. The built-in sign-in is never
+    /// gated and never reads the version.
+    @Test func stagingRefusesAnExtraAccountOnAnOlderAgy() async {
+        let workspace = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-agy-stage-\(UUID().uuidString)/ClaudeProbe", isDirectory: true)
+        let extra = ProviderAccount(
+            id: AccountID("agy-extra-\(UUID().uuidString)"), providerID: .antigravity, label: "Work", isBuiltIn: false
+        )
+        defer {
+            try? FileManager.default.removeItem(at: workspace.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: AccountStorage.accountDirectoryURL(for: extra))
+            SetupSessions.forceCancel(for: extra)
+            SetupSessions.forceCancel(for: .builtIn(for: .antigravity))
+        }
+
+        for version in ["1.5.17\n", "1.5.9"] {
+            let refused = await SetupSessions.prepareHandoff(
+                for: extra,
+                mode: .standard,
+                builtInClaudeWorkspace: workspace,
+                antigravityExecutableResolver: { "/fake/bin/agy" },
+                antigravityVersionReader: { _ in version }
+            )
+            #expect(refused == .failure(.provider(.antigravityAddAccountUpdateRequired)))
+            #expect(SetupSessions.stagedHandoff(for: extra.key) == nil)
+        }
+
+        for version in ["1.5.18\n", nil] {
+            let staged = await SetupSessions.prepareHandoff(
+                for: extra,
+                mode: .standard,
+                builtInClaudeWorkspace: workspace,
+                antigravityExecutableResolver: { "/fake/bin/agy" },
+                antigravityVersionReader: { _ in version }
+            )
+            guard case .success = staged else {
+                Issue.record("expected staging to succeed for \(String(describing: version)), got \(staged)")
+                continue
+            }
+            SetupSessions.forceCancel(for: extra)
+        }
+
+        let builtIn = await SetupSessions.prepareHandoff(
+            for: .builtIn(for: .antigravity),
+            mode: .standard,
+            builtInClaudeWorkspace: workspace,
+            antigravityExecutableResolver: { "/fake/bin/agy" },
+            antigravityVersionReader: { _ in
+                Issue.record("the built-in sign-in must not read the version")
+                return "1.5.9"
+            }
+        )
+        guard case .success = builtIn else {
+            Issue.record("expected the built-in sign-in to stage, got \(builtIn)")
+            return
+        }
+    }
+
     @Test func theProbeTakesAnExtraAccountsFolder() {
         #expect(AntigravityLaunchArguments.probeHome(arguments: ["Headroom", "--probe-antigravity"]) == .builtIn)
         #expect(AntigravityLaunchArguments.probeHome(

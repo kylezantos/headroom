@@ -33,7 +33,9 @@ and polling never sends a model prompt or spends your allowance.
   applies across the popover, menu bar, widgets, iPhone and reminders. A signed-out read opens no
   sign-in page; Headroom then waits for Refresh, the row’s Try Again or a sign-in through
   Headroom. The CLI starts configured MCP servers and writes its own local logs during checks.
-  Headroom reads no Antigravity credential or Keychain item. These are Antigravity allowances,
+  Headroom reads no Keychain item and not your main Antigravity sign-in; for an added account it
+  reads only the email from the sign-in file `agy` saved in Headroom's folder. These are
+  Antigravity allowances,
   not Gemini app, Gemini CLI or Gemini API usage.
 - **GitHub Copilot** is off by default; turn it on in Settings → Accounts. It shows one monthly
   AI credit meter for the account signed in to the official `copilot` CLI. Headroom asks the
@@ -81,8 +83,10 @@ workspace as a second account.
 Cursor is single-account because Cursor Agent has no isolated config-home mechanism. Copilot is
 single-account too: its usage comes from the session logs of the CLI's default home, which a
 separate Headroom-owned home would never receive.
-Antigravity is single-account because its CLI keeps sign-in in its own home and the Keychain;
-isolating another account has not been proven.
+Antigravity's main account is `agy`'s own Keychain sign-in. Each added Antigravity account signs
+in with `agy` 1.5.18 or newer, which saves that sign-in to a file in the account's Headroom-owned
+home instead of the Keychain, so your main sign-in is never replaced. Headroom can't tell which
+Google account the main sign-in is, so if you also add that account, it shows twice.
 
 Add, rename or remove accounts in **Settings → Accounts**. Removing an additional account
 deletes only its Headroom-owned home; it does not touch the subscription, the built-in CLI login

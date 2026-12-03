@@ -257,6 +257,10 @@ public final class UsageStore {
     /// store, and the render harness compose without it.
     let notificationCoordinator: NotificationCoordinator?
     let now: @Sendable () -> Date
+    /// Seconds on a clock that stops while the Mac sleeps, so the scheduler can leave time
+    /// asleep out of attempt gaps and probe busy time. Nil (demos, harnesses, tests that
+    /// drive `now` by hand) keeps the wall clock alone.
+    let awakeTime: (@Sendable () -> TimeInterval)?
     /// Builds the concrete provider for a newly added account. Lives in the composition
     /// root (R13) and is injected so the store never names concrete provider types.
     let providerFactory: (@MainActor (ProviderAccount) -> any UsageProvider)?
@@ -307,6 +311,7 @@ public final class UsageStore {
         bankedResetAcknowledgements: BankedResetAcknowledgements? = nil,
         notificationCoordinator: NotificationCoordinator? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
+        awakeTime: (@Sendable () -> TimeInterval)? = nil,
         widgetExporter: (any WidgetSnapshotExporting)? = nil,
         phoneSyncExporter: (any CompanionPhoneSyncing)? = nil
     ) {
@@ -323,6 +328,7 @@ public final class UsageStore {
         self.bankedResetAcknowledgements = bankedResetAcknowledgements
         self.notificationCoordinator = notificationCoordinator
         self.now = now
+        self.awakeTime = awakeTime
         self.widgetExporter = widgetExporter
         self.phoneSyncExporter = phoneSyncExporter
         self.displayNames = Dictionary(providers.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
@@ -1598,6 +1604,8 @@ private extension Array where Element: Hashable {
 
 extension UsageStore: AccountProbeSchedulerHost {
     var schedulerNow: Date { now() }
+
+    var schedulerAwakeTime: TimeInterval? { awakeTime?() }
 
     var schedulerChosenInterval: TimeInterval {
         LaneSchedule.chosenInterval(minutes: preferences.pollIntervalMinutes)

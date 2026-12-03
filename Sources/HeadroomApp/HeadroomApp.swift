@@ -1215,6 +1215,9 @@ enum AppComposition {
                 useItUpLedger: UseItUpLedger(defaults: launchDefaults),
                 bankedResetBaseline: BankedResetNotificationBaseline(defaults: launchDefaults)
             ),
+            // System uptime stops while the Mac sleeps, so a night asleep is never read as
+            // a polling gap or as probe busy time.
+            awakeTime: { ProcessInfo.processInfo.systemUptime },
             widgetExporter: widgetExporter(),
             phoneSyncExporter: phoneSyncExporter()
         )

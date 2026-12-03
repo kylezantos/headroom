@@ -270,7 +270,7 @@ public enum CLIExecutableResolver {
         line.trimmingCharacters(in: .whitespacesAndNewlines) == marker
     }
 
-    private enum LoginShellResult {
+    enum LoginShellResult: Equatable {
         case completed(String)
         case timedOut
         case spawnFailed
@@ -284,7 +284,12 @@ public enum CLIExecutableResolver {
 
     /// Shell startup files are user-controlled and can hang. Bound discovery so a bad
     /// profile cannot freeze app launch or a setup action indefinitely.
-    private static func runLoginShell(
+    ///
+    /// The pipe is drained while the shell runs, so a profile that prints more than a pipe
+    /// buffer cannot block the shell on its write until the deadline. After it exits, the
+    /// rest is read without waiting for end-of-file: a background job the profile started
+    /// can inherit stdout and hold the write end open for as long as it lives.
+    static func runLoginShell(
         command: String,
         shell: String = loginShellPath,
         timeout: TimeInterval = loginShellTimeout
@@ -298,8 +303,10 @@ public enum CLIExecutableResolver {
 
         do {
             try probe.run()
+            var output = Data()
             let deadline = Date().addingTimeInterval(timeout)
             while probe.isRunning, Date() < deadline {
+                output.append(ClaudeUsageCLIProbe.drainWithoutBlocking(pipe.fileHandleForReading))
                 Thread.sleep(forTimeInterval: 0.02)
             }
             guard !probe.isRunning else {
@@ -314,10 +321,9 @@ public enum CLIExecutableResolver {
                 }
                 return .timedOut
             }
-            return .completed(String(
-                data: pipe.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            ) ?? "")
+            // The shell has exited, so all of its own output is already buffered.
+            output.append(ClaudeUsageCLIProbe.drainWithoutBlocking(pipe.fileHandleForReading))
+            return .completed(String(data: output, encoding: .utf8) ?? "")
         } catch {
             return .spawnFailed
         }

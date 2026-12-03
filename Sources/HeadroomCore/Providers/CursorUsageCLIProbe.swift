@@ -242,9 +242,12 @@ public struct CursorUsageCLIProbe: CursorUsageSource {
         close(slave)
         guard spawnStatus == 0 else { close(master); return .transientCapture }
 
+        // Close the terminal before the kill (#273). A child cannot finish exiting while its
+        // terminal is held open with output pending: killed first, cursor-agent outlived both
+        // waits in `terminateProcessGroup` on every probe and became a zombie when the terminal closed.
         func teardown() {
-            terminateProcessGroup(pid)
             close(master)
+            terminateProcessGroup(pid)
         }
 
         var buffer = Data()
@@ -428,9 +431,8 @@ public struct CursorUsageCLIProbe: CursorUsageSource {
             usleep(20_000)
         }
         kill(-pid, SIGKILL)
-        // Cursor's bundled Node runtime can linger in Darwin's exiting state after
-        // SIGKILL. Never turn the probe's hard deadline into an unbounded reap; a child
-        // still exiting at the deadline is reaped off the probe's path instead.
+        // Never turn the probe's hard deadline into an unbounded reap; a child still
+        // exiting at the deadline is reaped off the probe's path instead.
         let killDeadline = Date().addingTimeInterval(0.5)
         while Date() < killDeadline {
             let result = waitpid(pid, &status, WNOHANG)

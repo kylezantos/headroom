@@ -69,6 +69,12 @@ Review requests went to the author on #242 and #246; these items are ours.
   test's deadline before deciding whether this is a process-lifecycle bug or timing sensitivity;
   do not weaken the assertion. Initial failing run: GitHub Actions `43629168227`.
 
+- The Claude PTY fallback's teardown (`ClaudeUsageCLIProbe.runBlocking`) signals the child and waits
+  on it, unbounded after SIGKILL, before it closes the terminal: the order that left a
+  `cursor-agent` zombie on every Cursor probe (#273). No Claude zombie has been seen and the
+  path runs only for CLIs below the print-mode floor. Check it against a real old CLI before
+  reordering; its Ctrl-C write needs the terminal open.
+
 ## Follow the default login: open items (2026-11-10)
 
 Phase 1 covers Claude,

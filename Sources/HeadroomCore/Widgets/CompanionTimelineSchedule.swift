@@ -47,7 +47,9 @@ public enum CompanionTimelineSchedule {
     /// for windows that still show a number from a reading taken before that reset.
     static func pastResetCrossings(_ envelope: WidgetSnapshotEnvelope?) -> [Date] {
         guard let envelope else { return [] }
-        return envelope.widgetProviders.flatMap(\.windows).compactMap { window in
+        // Every synced provider, not the two the home widgets show: a Lock Screen widget
+        // pinned to another provider, or on Tightest First, draws from the full list.
+        return envelope.providers.flatMap(\.windows).compactMap { window in
             guard window.hasDisplayValue, let deadline = window.resetSchedule.deadline else { return nil }
             if let observed = window.observedAt ?? window.freshness.observedAt, !(observed < deadline) { return nil }
             return deadline.addingTimeInterval(CompanionFreshnessRule.pastResetGrace)

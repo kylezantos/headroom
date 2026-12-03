@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Headroom 1.8.5</title>
+</head>
+<body>
+  <h2>Cleaner CLI process cleanup</h2>
+  <p>Fixed a bug that could leave zombie child processes behind after usage checks, especially for Cursor. Headroom now closes Cursor’s terminal before stopping the probe and collects any child process that takes longer to exit.</p>
+  <p>Thanks to <a href="https://github.com/mvanhorn">Matt Van Horn (@mvanhorn)</a> for reporting and helping fix the issue.</p>
+</body>
+</html>

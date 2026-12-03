@@ -39,6 +39,12 @@ public enum LaneSchedule {
         /// Decided when the attempt starts (KTD4): a first success after backoff, or the
         /// first capture after a sign-in, must not report its stretched gap as the lane's.
         public var lastGapOnCadence: Bool
+        /// The awake clock's reading when `lastAttempt` started, when the host has one.
+        public var lastAttemptAwake: TimeInterval?
+        /// Time the machine spent asleep between the last two attempts. Asleep is not a
+        /// polling gap, so `attemptGap` leaves it out and a night's sleep never reads as a
+        /// stretched lane.
+        public var lastGapSuspended: TimeInterval
 
         public init(
             key: AccountKey,
@@ -49,7 +55,9 @@ public enum LaneSchedule {
             isNeverSignedIn: Bool = false,
             forcedDue: Bool = true,
             resetDeadline: Date? = nil,
-            lastGapOnCadence: Bool = true
+            lastGapOnCadence: Bool = true,
+            lastAttemptAwake: TimeInterval? = nil,
+            lastGapSuspended: TimeInterval = 0
         ) {
             self.key = key
             self.isPrimary = isPrimary
@@ -60,13 +68,16 @@ public enum LaneSchedule {
             self.forcedDue = forcedDue
             self.resetDeadline = resetDeadline
             self.lastGapOnCadence = lastGapOnCadence
+            self.lastAttemptAwake = lastAttemptAwake
+            self.lastGapSuspended = lastGapSuspended
         }
 
         /// Gap between the last two attempts — the measured cadence the account actually
-        /// experienced (KTD4). Nil until two attempts exist.
+        /// experienced (KTD4), less any time the machine was asleep. Nil until two attempts
+        /// exist.
         public var attemptGap: TimeInterval? {
             guard let lastAttempt, let previousAttempt else { return nil }
-            return lastAttempt.timeIntervalSince(previousAttempt)
+            return lastAttempt.timeIntervalSince(previousAttempt) - lastGapSuspended
         }
 
         /// Accounts in backoff or on the never-signed-in rule are stretched on purpose;
@@ -153,6 +164,18 @@ public enum LaneSchedule {
         return due
     }
 
+    /// A backward wall-clock change leaves attempt times in the future, which would keep the
+    /// account undue until the clock caught up. A last attempt later than `now` counts as
+    /// `now`, so the account is next due one interval from here.
+    public static func clampingFutureAttempts(_ record: AccountRecord, now: Date) -> AccountRecord {
+        var record = record
+        if let last = record.lastAttempt, last > now { record.lastAttempt = now }
+        if let previous = record.previousAttempt, let last = record.lastAttempt, previous > last {
+            record.previousAttempt = last
+        }
+        return record
+    }
+
     public static func isDue(
         _ record: AccountRecord,
         now: Date,
@@ -197,6 +220,23 @@ public enum LaneSchedule {
             .filter { !requestedSet.contains($0.key) && isDue($0, now: now, chosen: chosen, effective: effective) }
             .map(\.key)
         return requested + due
+    }
+
+    // MARK: Time asleep
+
+    /// How much of a wall-clock span the machine spent asleep, given the same span on a
+    /// clock that stops during sleep. Never negative: clock adjustments that make the wall
+    /// span the shorter one are not sleep.
+    public static func suspendedTime(wallElapsed: TimeInterval, awakeElapsed: TimeInterval) -> TimeInterval {
+        max(0, wallElapsed - awakeElapsed)
+    }
+
+    /// A probe's log span. With an awake reading it lasts only as long as the machine was
+    /// awake, ending when the probe ended, so a probe that ran across a sleep (or a
+    /// wall-clock change) does not log the sleep as busy time. Without one, the wall span.
+    public static func probeSpan(start: Date, end: Date, awakeElapsed: TimeInterval?) -> ProbeSpan {
+        guard let awakeElapsed else { return ProbeSpan(start: start, end: end) }
+        return ProbeSpan(start: end.addingTimeInterval(-max(0, awakeElapsed)), end: end)
     }
 
     // MARK: Duty cycle (KTD4)

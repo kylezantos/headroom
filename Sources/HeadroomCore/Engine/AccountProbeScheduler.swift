@@ -17,6 +17,9 @@ public enum UserRequestedProbeContext {
 @MainActor
 protocol AccountProbeSchedulerHost: AnyObject {
     var schedulerNow: Date { get }
+    /// Seconds on a clock that stops while the machine sleeps, or nil when the host has
+    /// none. Lets the attempt clock and the probe log leave time asleep out.
+    var schedulerAwakeTime: TimeInterval? { get }
     var schedulerChosenInterval: TimeInterval { get }
     func schedulerStartsNewUserRun(origin: UserRefreshOrigin) -> Bool
     func schedulerUserRunDidChange(_ run: UserRefreshRun)
@@ -144,6 +147,8 @@ final class AccountProbeScheduler {
             guard var record = records[key] else { continue }
             record.lastAttempt = nil
             record.previousAttempt = nil
+            record.lastAttemptAwake = nil
+            record.lastGapSuspended = 0
             record.forcedDue = true
             records[key] = record
         }
@@ -409,12 +414,22 @@ final class AccountProbeScheduler {
             return
         }
         let start = host.schedulerNow
-        if var record = records[key] {
+        let startAwake = host.schedulerAwakeTime
+        if let stored = records[key] {
+            var record = LaneSchedule.clampingFutureAttempts(stored, now: start)
             record.isPrimary = host.schedulerIsPrimary(key)
             record.isNeverSignedIn = LaneSchedule.isNeverSignedIn(host.schedulerFreshness(for: key))
             record.lastGapOnCadence = record.scheduledOnCadence
+            if let last = record.lastAttempt, let lastAwake = record.lastAttemptAwake, let startAwake {
+                record.lastGapSuspended = LaneSchedule.suspendedTime(
+                    wallElapsed: start.timeIntervalSince(last), awakeElapsed: startAwake - lastAwake
+                )
+            } else {
+                record.lastGapSuspended = 0
+            }
             record.previousAttempt = record.lastAttempt
             record.lastAttempt = start
+            record.lastAttemptAwake = startAwake
             record.forcedDue = false
             records[key] = record
         }
@@ -441,8 +456,16 @@ final class AccountProbeScheduler {
         // The store may have gone away while the probe ran; nothing left to merge into.
         guard let liveHost = self.host else { return }
         let end = liveHost.schedulerNow
+        let awakeElapsed: TimeInterval? = if let startAwake, let endAwake = liveHost.schedulerAwakeTime {
+            endAwake - startAwake
+        } else {
+            nil
+        }
         lanes[lane]?.inFlight.remove(key)
-        appendToLog(LaneSchedule.ProbeSpan(start: start, end: end), lane: lane, now: end, chosen: liveHost.schedulerChosenInterval)
+        appendToLog(
+            LaneSchedule.probeSpan(start: start, end: end, awakeElapsed: awakeElapsed),
+            lane: lane, now: end, chosen: liveHost.schedulerChosenInterval
+        )
         let result = boundingIdentityRefusal(fetched, for: key)
         if result.discard != nil {
             // The store refuses it, so `accepted` is false below: no backoff, no dimmed
@@ -503,7 +526,11 @@ final class AccountProbeScheduler {
         guard let host else { return [] }
         let now = host.schedulerNow
         return order.compactMap { key -> LaneSchedule.AccountRecord? in
-            guard laneOf[key] == lane, var record = records[key], host.schedulerIsEligible(key) else { return nil }
+            guard laneOf[key] == lane, let stored = records[key], host.schedulerIsEligible(key) else { return nil }
+            // A backward clock change is stored once, at the first decision that sees it;
+            // clamping only the copy would push the due time forward on every read.
+            var record = LaneSchedule.clampingFutureAttempts(stored, now: now)
+            if record != stored { records[key] = record }
             record.isPrimary = host.schedulerIsPrimary(key)
             record.isNeverSignedIn = LaneSchedule.isNeverSignedIn(host.schedulerFreshness(for: key))
             // R2M3: a deadline is phased relative to the attempt it must post-date, not to

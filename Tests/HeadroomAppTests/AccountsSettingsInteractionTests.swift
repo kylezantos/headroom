@@ -247,6 +247,37 @@ struct AccountsSettingsInteractionTests {
         SetupSessions.forceCancel(for: builtIn)
     }
 
+    /// The popover's view tree survives a close: its hosting view is made once, while appear
+    /// and disappear fire on every open and close. A surface that reappears must be able to
+    /// draw the dialog again, or a built-in Sign In pressed there parks a request nobody shows.
+    @Test func aSurfaceThatReappearsCanDrawTheDialogAgain() {
+        let center = BuiltInSignInConfirmation.shared
+        center.reset()
+        defer { center.reset() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = NSView()
+        window.contentView = view
+        let registration = BuiltInSignInPresenterRegistration()
+        defer { registration.disappeared(in: center) }
+        let builtIn = ProviderAccount.builtIn(for: .opencode)
+
+        registration.resolved(view, in: center)
+        center.request(account: builtIn, purpose: .setup, onRetry: {})
+        #expect(center.pending?.presenter == registration.id)
+        center.reset()
+
+        registration.disappeared(in: center)
+        center.request(account: builtIn, purpose: .setup, onRetry: {})
+        #expect(center.pending?.presenter == nil)
+        center.reset()
+
+        registration.appeared(in: center)
+        center.request(account: builtIn, purpose: .setup, onRetry: {})
+        #expect(center.pending?.presenter == registration.id)
+    }
+
     /// AE7: an extra account, and every other provider's built-in, start with no dialog.
     @Test func extraOpenCodeAccountsAndOtherProvidersNeverAsk() async {
         let fixture = makeFixture()

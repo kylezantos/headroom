@@ -81,12 +81,12 @@ final class BuiltInSignInConfirmation {
     /// Test seam: drop any parked request.
     func reset() { pending = nil }
 
-    fileprivate func register(_ id: UUID, view: NSView) {
+    func register(_ id: UUID, view: NSView) {
         presenters.removeAll { $0.id == id || $0.view.value == nil }
         presenters.append((id, WeakView(value: view)))
     }
 
-    fileprivate func unregister(_ id: UUID) {
+    func unregister(_ id: UUID) {
         presenters.removeAll { $0.id == id || $0.view.value == nil }
     }
 
@@ -110,14 +110,16 @@ final class BuiltInSignInConfirmation {
 /// Draws `BuiltInSignInConfirmation`'s dialog on one surface. Attached once to the popover
 /// root and once to the Settings root.
 struct BuiltInSignInConfirmationModifier: ViewModifier {
-    @State private var id = UUID()
+    @State private var registration = BuiltInSignInPresenterRegistration()
     private let center = BuiltInSignInConfirmation.shared
 
     func body(content: Content) -> some View {
+        let id = registration.id
         let request = center.pending.flatMap { $0.presenter == id ? $0 : nil }
         content
-            .background(PresenterViewReader { center.register(id, view: $0) })
-            .onDisappear { center.unregister(id) }
+            .background(PresenterViewReader { registration.resolved($0, in: center) })
+            .onAppear { registration.appeared(in: center) }
+            .onDisappear { registration.disappeared(in: center) }
             .confirmationDialog(
                 request.map { BuiltInSignInConfirmation.title(for: $0.purpose) } ?? "",
                 isPresented: Binding(
@@ -134,6 +136,30 @@ struct BuiltInSignInConfirmationModifier: ViewModifier {
             } message: { request in
                 Text(BuiltInSignInConfirmation.message(for: request.purpose))
             }
+    }
+}
+
+/// One surface's place in the center's presenter list. The popover's view tree survives a
+/// close, so its hosting view is made once while appear and disappear fire on every open and
+/// close: registering only when the view was made left the popover unregistered from its
+/// first close on, and a built-in Sign In pressed there parked a request no surface drew.
+@MainActor
+final class BuiltInSignInPresenterRegistration {
+    let id = UUID()
+    private weak var view: NSView?
+
+    func resolved(_ view: NSView, in center: BuiltInSignInConfirmation) {
+        self.view = view
+        center.register(id, view: view)
+    }
+
+    func appeared(in center: BuiltInSignInConfirmation) {
+        guard let view else { return }
+        center.register(id, view: view)
+    }
+
+    func disappeared(in center: BuiltInSignInConfirmation) {
+        center.unregister(id)
     }
 }
 

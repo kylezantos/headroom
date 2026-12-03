@@ -563,6 +563,42 @@ import Testing
         #expect(harness.openCalls == [account.key, account.key])
     }
 
+    /// Audit 02 finding 1: a sign-in finished from Settings rests in `.connected` until a
+    /// popover card plays the chip, which it does only on a live reading. A login that lapses
+    /// first must not leave Sign In, Open Workspace and Try Again silently refused.
+    @Test(arguments: [
+        UsageSnapshot.stale(for: .claude, reason: .providerSetup(.claudeLoginRequired)),
+        UsageSnapshot.stale(for: .claude, reason: .providerSetup(.claudeTrustRequired)),
+        UsageSnapshot.stale(for: .claude, reason: .transient("timeout")),
+    ])
+    func nonLiveReadingWhileConnectedLetsTheNextSignInStart(_ lapsed: UsageSnapshot) async throws {
+        let harness = SetupCoordinatorHarness()
+        let coordinator = harness.makeCoordinator()
+        let account = ProviderAccount.builtIn(for: .claude)
+
+        coordinator.begin(for: account)
+        await settleTasks()
+        coordinator.receive(.live(.claude, windows: []), for: account.key)
+        let connectedPayoff = try #require(coordinator.connectedPayoffToken(for: account.key))
+
+        coordinator.receive(lapsed, for: account.key)
+        #expect(coordinator.state(for: account.key) == .idle)
+        #expect(coordinator.acceptsNewStart(for: account.key, purpose: .setup))
+        #expect(coordinator.acceptsNewStart(for: account.key, purpose: .trust))
+
+        coordinator.begin(for: account)
+        await settleTasks()
+
+        #expect(coordinator.state(for: account.key) == .waiting(attempt: 0))
+        #expect(harness.prepareCalls == [
+            .init(key: account.key, mode: .standard),
+            .init(key: account.key, mode: .standard),
+        ])
+        #expect(harness.openCalls == [account.key, account.key])
+        #expect(!coordinator.settleConnected(account.key, token: connectedPayoff))
+        #expect(coordinator.state(for: account.key) == .waiting(attempt: 0))
+    }
+
     @Test func providerBlockedResetKeepsItsResetIntentWhenContinued() async {
         let harness = SetupCoordinatorHarness()
         let coordinator = harness.makeCoordinator()

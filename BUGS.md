@@ -69,11 +69,12 @@ Review requests went to the author on #242 and #246; these items are ours.
   test's deadline before deciding whether this is a process-lifecycle bug or timing sensitivity;
   do not weaken the assertion. Initial failing run: GitHub Actions `43629168227`.
 
-- The Claude PTY fallback's teardown (`ClaudeUsageCLIProbe.runBlocking`) signals the child and waits
-  on it, unbounded after SIGKILL, before it closes the terminal: the order that left a
-  `cursor-agent` zombie on every Cursor probe (#273). No Claude zombie has been seen and the
-  path runs only for CLIs below the print-mode floor. Check it against a real old CLI before
-  reordering; its Ctrl-C write needs the terminal open.
+- The Claude PTY fallback's teardown (`ClaudeUsageCLIProbe.runBlocking`) now keeps Ctrl-C and
+  SIGTERM with the terminal open, then SIGKILLs, closes the terminal, waits 0.5 s and hands a
+  still-exiting child to `ChildProcessReaper`, as the Cursor probe does (#273). Not yet run
+  against a real `claude` on the PTY path. On Darwin, a SIGKILLed child with output queued on a
+  held terminal took about 0.6 s to exit and about 8 ms once the terminal was closed (python
+  `pty.fork` experiment), so the old blocking wait cost about 0.6 s rather than hanging.
 
 ## Follow the default login: open items (2026-11-10)
 

@@ -588,19 +588,31 @@ public struct ClaudeUsageCLIProbe: ClaudeUsageSource {
             return (spawnResult == ENOENT ? .launchNotFound : .result(.transientCapture), outcome)
         }
 
-        // Guaranteed teardown regardless of how we leave.
+        // Guaranteed teardown regardless of how we leave. Ctrl-C needs the terminal open,
+        // so the graceful steps run first. The terminal closes before the bounded post-kill
+        // wait: a child with output queued on a terminal that is still held is slow to finish
+        // exiting (#273), and this thread must never wait on it without a bound, or every
+        // Claude probe behind it stalls. A child still exiting at the bound goes to the reaper.
         func teardown() {
             _ = write(master, "\u{03}", 1) // Ctrl-C
             kill(-pid, SIGTERM)
             // Reap with a short grace period, then SIGKILL.
             var status: Int32 = 0
+            var reaped = false
             for _ in 0..<50 {
-                if waitpid(pid, &status, WNOHANG) == pid { break }
+                if waitpid(pid, &status, WNOHANG) == pid { reaped = true; break }
                 usleep(20_000)
             }
             kill(-pid, SIGKILL)
-            waitpid(pid, &status, 0)
             close(master)
+            guard !reaped else { return }
+            let killDeadline = Date().addingTimeInterval(0.5)
+            while Date() < killDeadline {
+                let result = waitpid(pid, &status, WNOHANG)
+                if result == pid || (result == -1 && errno == ECHILD) { return }
+                usleep(20_000)
+            }
+            ChildProcessReaper.reapWhenExited(pid)
         }
 
         var buffer = Data()

@@ -758,6 +758,16 @@ struct AntigravityUsageSourceProcessTests {
         #expect(contents.isEmpty)
     }
 
+    @Test func aProbeRefusesToSpawnWhenTheNoBrowserShimCannotBePrepared() async throws {
+        let fake = try FakeAgy(privateScript: true)
+        defer { fake.remove() }
+        let source = fake.source()
+        let noBrowserDir = await source.noBrowserBinDirectoryPath
+        try Data("blocker".utf8).write(to: URL(fileURLWithPath: noBrowserDir))
+        #expect(await source.capture() == .failed(.transient(.spawnFailed)))
+        #expect(fake.argv.isEmpty)
+    }
+
     @Test func aSignInPromptOnTheCreditsReadIsSignedOutToo() async throws {
         let fake = try FakeAgy(privateScript: true)
         defer { fake.remove() }
@@ -945,6 +955,7 @@ struct AntigravityExtraAccountTests {
         #expect(env.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"))
         #expect(env.contains("AGY_ACP_FORCE_FILE_STORAGE=1"))
         #expect(env.contains("BROWSER=/usr/bin/false"))
+        #expect(env.contains("SSH_TTY=/dev/headroom-probe"))
         #expect(fake.text("usage.token").contains("id_token_email"))
         let link = try #require(extra.home.printTokenLink)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link) == "../antigravity-acp/antigravity-oauth-token")
@@ -968,6 +979,7 @@ struct AntigravityExtraAccountTests {
         let env = fake.text("usage.env")
         #expect(!env.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE="))
         #expect(!env.contains("AGY_ACP_FORCE_FILE_STORAGE="))
+        #expect(!env.contains("SSH_TTY="))
         #expect(env.contains("HOME=/Users/someone"))
     }
 

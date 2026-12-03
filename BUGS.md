@@ -561,6 +561,11 @@ that name. Still to do:
   epoch + `bucket_width=1d`) is still unverified because no OpenAI admin key was available.
   xAI validated separately. Diagnostic:
   `swift run Headroom --probe-spend <openai|anthropic|xai> [--key-file <path>]`.
+- **OpenAI paging added from the API reference, not from a live response (2026-12-02).** The
+  costs endpoint returns seven daily buckets unless `limit` says otherwise, so a month's total
+  stopped at its first week. The request now sends `limit=31` and follows `has_more` /
+  `next_page` with the `page` parameter, and a missing or repeated token reads stale instead of
+  showing a partial total. Still unverified against a real admin key.
 
 ## Codex extra-account persistence is blocked on a valid live refresh gate
 

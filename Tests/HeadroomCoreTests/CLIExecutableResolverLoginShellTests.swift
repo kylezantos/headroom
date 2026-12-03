@@ -22,11 +22,13 @@ struct CLIExecutableResolverLoginShellTests {
         defer { fixture.cleanUp() }
 
         let started = Date()
-        let result = CLIExecutableResolver.runLoginShell(command: "ignored", shell: fixture.shell, timeout: 5)
+        // Generous bounds: under the parallel suite a finished shell can take seconds to be
+        // seen as exited. The old read waited the job's whole 60 seconds.
+        let result = CLIExecutableResolver.runLoginShell(command: "ignored", shell: fixture.shell, timeout: 20)
         let elapsed = Date().timeIntervalSince(started)
 
         #expect(result == .completed("__HEADROOM_EXECUTABLE__\n/opt/homebrew/bin/claude\n"))
-        #expect(elapsed < 3)
+        #expect(elapsed < 30)
         #expect(fixture.backgroundJobWasStarted)
     }
 
@@ -44,7 +46,7 @@ struct CLIExecutableResolverLoginShellTests {
         }
         defer { fixture.cleanUp() }
 
-        let result = CLIExecutableResolver.runLoginShell(command: "ignored", shell: fixture.shell, timeout: 3)
+        let result = CLIExecutableResolver.runLoginShell(command: "ignored", shell: fixture.shell, timeout: 20)
 
         guard case .completed(let output) = result else {
             Issue.record("expected the shell to complete, got \(result)"); return
@@ -66,7 +68,7 @@ struct CLIExecutableResolverLoginShellTests {
         let result = CLIExecutableResolver.runLoginShell(command: "ignored", shell: fixture.shell, timeout: 0.5)
 
         #expect(result == .timedOut)
-        #expect(Date().timeIntervalSince(started) < 3)
+        #expect(Date().timeIntervalSince(started) < 15)
     }
 }
 

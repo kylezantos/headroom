@@ -35,6 +35,45 @@ struct APISpendProviderTests {
         #expect(fetcher.lastURL?.query?.contains("bucket_width=1d") == true)
     }
 
+    @Test func openAIAsksForTheWholePeriodNotTheDefaultSevenBuckets() async {
+        let fetcher = MockFetcher(status: 200, body: #"{"data":[]}"#)
+        let provider = OpenAIAPISpendProvider(credentials: store(.openAI), http: fetcher, now: { now })
+
+        _ = await provider.fetchSpend(period: .rolling30Days)
+
+        let items = fetcher.lastURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+        #expect(items.first { $0.name == "limit" }?.value == "31")
+    }
+
+    @Test func openAISumsEveryCostPage() async {
+        let firstPage = #"{"data":[{"results":[{"amount":{"value":1.5,"currency":"usd"}}]}],"has_more":true,"next_page":"page-2"}"#
+        let secondPage = #"{"data":[{"results":[{"amount":{"value":2.25,"currency":"usd"}}]}],"has_more":false,"next_page":null}"#
+        let fetcher = MockFetcher([
+            .success(HTTPResult(status: 200, body: Data(firstPage.utf8))),
+            .success(HTTPResult(status: 200, body: Data(secondPage.utf8))),
+        ])
+        let provider = OpenAIAPISpendProvider(credentials: store(.openAI), http: fetcher, now: { now })
+
+        let snapshot = await provider.fetchSpend(period: .currentMonth)
+
+        #expect(snapshot.freshness == .live)
+        #expect(snapshot.amount == 3.75)
+        #expect(fetcher.requestCount == 2)
+        let second = URLComponents(url: fetcher.requestedURLs[1], resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(second.first { $0.name == "page" }?.value == "page-2")
+        #expect(second.first { $0.name == "limit" }?.value == "31")
+    }
+
+    @Test func openAINeverShowsAPartialTotalWhenThePageTokenIsMissing() async {
+        let body = #"{"data":[{"results":[{"amount":{"value":1.5,"currency":"usd"}}]}],"has_more":true}"#
+        let provider = OpenAIAPISpendProvider(credentials: store(.openAI), http: MockFetcher(status: 200, body: body), now: { now })
+
+        let snapshot = await provider.fetchSpend(period: .currentMonth)
+
+        #expect(snapshot.freshness != .live)
+        #expect(snapshot.amount == nil)
+    }
+
     @Test func anthropicConvertsFractionalCentsToDollars() async {
         let json = """
         { "data": [

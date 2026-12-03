@@ -768,6 +768,14 @@ public final class SetupSessionCoordinator {
             invalidateWork(for: key, finalState: .failed(failure), releaseLoginSlot: true)
             return
         }
+        // `.connected` is a payoff a card settles only on a live reading. A login that lapses
+        // before any card shows it live would otherwise leave every Sign In, Open Workspace
+        // and Try Again on this row refused, so a non-live reading settles it like the chip
+        // does. The generation stays, so `settleConnected` keeps its own guard.
+        if state(for: key) == .connected {
+            states[key] = .idle
+            sessionModes.removeValue(forKey: key)
+        }
         guard let outcome = reason.providerSetupOutcome else { return }
         switch outcome {
         case .codexPermissionDenied, .codexMalformedAuth, .codexStorageMismatch,

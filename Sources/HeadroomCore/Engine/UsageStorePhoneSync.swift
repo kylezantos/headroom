@@ -12,9 +12,13 @@ extension UsageStore {
     }
 
     func companionCapture() -> CompanionPublishCapture {
+        companionCapture(enabled: syncToIPhoneEnabled)
+    }
+
+    public func companionCapture(enabled: Bool) -> CompanionPublishCapture {
         let stamp = CompanionWireDate(date: now()) ?? CompanionWireDate(epochSeconds: 0)!
         let chosen = max(1, Int(schedulerChosenInterval.rounded()))
-        guard syncToIPhoneEnabled else {
+        guard enabled else {
             return .disabled(at: stamp, chosenIntervalSeconds: chosen)
         }
 

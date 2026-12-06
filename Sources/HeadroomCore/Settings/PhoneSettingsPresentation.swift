@@ -130,11 +130,41 @@ public enum PhoneSettingsCopy {
     public static let demoActiveWidgetsUnavailable =
         "You are viewing sample data in the app. Widgets could not join Demo Mode on this install. Your real usage is unchanged."
     public static let demoVariantFooter = "Sample states for trying every screen. Nothing here reads or writes iCloud."
+    public static let directSyncSectionTitle = "Direct sync"
+    public static let directSyncPairButton = "Pair with Mac"
+    public static let directSyncSwitchButton = "Switch Mac"
+    public static let directSyncCheckMacButton = "Check Mac"
+    public static let directSyncUnpairButton = "Forget this Mac"
+    public static let directSyncPrivacyFooter =
+        "Direct sync talks straight to Headroom on your Mac over Tailscale or your local network. Sign-ins, passwords and API keys never leave your Mac."
+    public static let directSyncPairedFooter =
+        "Usage streams straight from your Mac when reachable, with automatic route failover."
+    public static let directSyncMenuBarStripTitle = "Show menu bar strip"
+    public static let directSyncMenuBarStripFooter =
+        "Shows each provider’s compact vessel pill across the top of Usage. Tap a pill to jump to its card."
+    public static let pairSheetTitle = "Pair with Mac"
+    public static let pairScanQRTitle = "Scan QR Code"
+    public static let pairScanQRSubtitle = "Open Headroom on your Mac › Settings › Widgets & iPhone › Pair iPhone"
+    public static let pairScannerUnavailable =
+        "Camera scanning isn’t available on this device. Paste the pairing link or enter your Mac’s Tailscale address below."
+    public static let pairAddressLabel = "Mac address or pairing link"
+    public static let pairCodeLabel = "One-time code"
+    public static let pairSubmitTitle = "Pair"
+    public static let pairSubmittingTitle = "Pairing…"
+    public static let pairDirectFooter =
+        "Paste a full pairing link into the address field to fill both fields automatically."
+    public static let pairInvalidQR = "That QR code didn’t contain a Headroom pairing link."
 
     static var all: [String] {
         whatSyncs + [
             updateMac, whatSyncsFooter, managedOnMac, widgetsFooter, widgetProvidersFooter,
             remindersFromMac, demoActive, demoActiveWidgetsUnavailable, demoVariantFooter,
+            directSyncSectionTitle, directSyncPairButton, directSyncSwitchButton,
+            directSyncCheckMacButton, directSyncUnpairButton, directSyncPrivacyFooter,
+            directSyncPairedFooter, directSyncMenuBarStripTitle, directSyncMenuBarStripFooter,
+            pairSheetTitle, pairScanQRTitle, pairScanQRSubtitle, pairScannerUnavailable,
+            pairAddressLabel, pairCodeLabel, pairSubmitTitle, pairSubmittingTitle,
+            pairDirectFooter, pairInvalidQR,
         ]
     }
 }

@@ -29,20 +29,85 @@ public struct CompanionPhoneSnapshotSource: Sendable {
     }
 
     /// Production composition for any phone process (app, widget extension, intents).
-    /// `demo`: when it returns a snapshot, nothing reads or writes iCloud or any cache (KTD21).
+    /// `demo`: when it returns a snapshot, nothing reads or writes Direct Sync, iCloud or any cache (KTD21).
     public static func production(
         appGroupIdentifier: String = WidgetSnapshotCache.appGroupSuiteName,
         demo: (@Sendable () -> CompanionResolvedSnapshot?)? = nil
     ) -> CompanionPhoneSnapshotSource {
         let store = UbiquitousKeyValueSyncStore()
+        let directStore = DirectSyncSnapshotStore.appGroup(appGroupIdentifier: appGroupIdentifier)
         guard CompanionLoaderAdoption.isEnabled else {
-            return build33(
+            let icloud = build33(
                 store: store, compatibilityCache: compatibilityCache(appGroupIdentifier: appGroupIdentifier),
                 coordinator: CompanionFileCacheCoordinator(appGroupIdentifier: appGroupIdentifier), demo: demo)
+            return combining(direct: directStore, icloud: icloud, demo: demo)
         }
-        return adopted(
+        let icloud = adopted(
             store: store, cache: appGroupCache(appGroupIdentifier: appGroupIdentifier, store: store),
             demo: demo)
+        return combining(direct: directStore, icloud: icloud, demo: demo)
+    }
+
+    /// Combines Direct Sync (Tailscale / LAN) with iCloud KVS (P0-3, P1-10):
+    /// - Demo short-circuits before either transport is touched.
+    /// - When paired over Direct Sync, Direct Sync resolves before any iCloud scope check so a
+    ///   direct-only iPhone never lands on "iCloud Not Available".
+    /// - If both transports hold content from the same Mac (`sourceID` matches), the higher
+    ///   generation wins; if `sourceID` differs, the explicitly paired Mac wins.
+    static func combining(
+        direct: DirectSyncSnapshotStore?,
+        icloud: CompanionPhoneSnapshotSource,
+        demo: (@Sendable () -> CompanionResolvedSnapshot?)? = nil
+    ) -> CompanionPhoneSnapshotSource {
+        guard let direct else { return icloud }
+        return CompanionPhoneSnapshotSource(
+            load: {
+                if let demo, let snapshot = demo() { return snapshot }
+                guard let profile = direct.pairedProfile else {
+                    return icloud.load()
+                }
+                let directSnapshot = direct.loadCached()
+                let icloudSnapshot = icloud.load()
+                return selectSnapshot(
+                    pairedSourceID: profile.sourceID,
+                    direct: directSnapshot,
+                    icloud: icloudSnapshot)
+            },
+            handle: { change in
+                icloud.handle(change)
+            })
+    }
+
+    /// Pure merge rule (P0-3, P1-10) exposed for unit testing.
+    static func selectSnapshot(
+        pairedSourceID: String,
+        direct: CompanionResolvedSnapshot?,
+        icloud: CompanionResolvedSnapshot
+    ) -> CompanionResolvedSnapshot {
+        if let direct, let directContent = direct.content {
+            if let icloudContent = icloud.content,
+                let icloudSource = icloudContent.sourceID,
+                icloudSource == pairedSourceID,
+                let directGen = directContent.generation,
+                let icloudGen = icloudContent.generation,
+                icloudGen > directGen
+            {
+                return icloud
+            }
+            return direct
+        }
+        if let icloudContent = icloud.content, icloudContent.sourceID == pairedSourceID {
+            return icloud
+        }
+        if let direct {
+            switch direct.state {
+            case .accountScopeUnavailable:
+                return CompanionResolvedSnapshot(state: .waiting(nil), diagnostics: direct.diagnostics)
+            default:
+                return direct
+            }
+        }
+        return CompanionResolvedSnapshot(state: .waiting(nil))
     }
 
     public func load() -> CompanionResolvedSnapshot {

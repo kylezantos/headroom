@@ -1199,7 +1199,7 @@ enum AppComposition {
         }
         let credentials = CredentialStore()
         let registry = AccountRegistry()
-        return UsageStore(
+        let store = UsageStore(
             providers: providers(credentials: credentials, registry: registry),
             apiSpendProviders: apiSpendProviders(credentials: credentials),
             preferences: preferences,
@@ -1218,6 +1218,24 @@ enum AppComposition {
             widgetExporter: widgetExporter(),
             phoneSyncExporter: phoneSyncExporter()
         )
+        if let directSync = directSyncCoordinator {
+            store.directSyncCoordinator = directSync
+            companionPhoneSync?.onStampedCapture = { [weak directSync] capture in
+                // P2-6: ignore iCloud's `.disabled` tombstone when Direct Sync is active independently.
+                guard capture.status == .enabled else { return }
+                directSync?.publishStampedCapture(capture)
+            }
+            directSync.bind(
+                captureProvider: { [weak store] in
+                    store?.companionCapture(enabled: true)
+                },
+                checkNowHandler: { request in
+                    CompanionSyncObservers.checkNow?.receiveDirectRequest(request)
+                        ?? DirectSyncCheckNowResponse(accepted: false, receipt: nil)
+                })
+            Task { await directSync.startIfEnabled() }
+        }
+        return store
     }
 
     /// Screenshot demo mode (`--demo`): fixed sample data wired into the real UI across
@@ -1710,6 +1728,19 @@ enum AppComposition {
     /// KTD8: the one coalesced v3 + v4 publisher per launch.
     @MainActor static let companionPhoneSync: CompanionPhoneSync? = makeCompanionPhoneSync()
 
+    /// Direct Sync (Tailscale & opt-in LAN) coordinator sharing the same `CompanionLineage`
+    /// as `companionPhoneSync` (P0-6). Inert under `--demo`, harnesses, and XCTest host.
+    @MainActor static let directSyncCoordinator: DirectSyncCoordinator? = makeDirectSyncCoordinator()
+
+    @MainActor private static func makeDirectSyncCoordinator() -> DirectSyncCoordinator? {
+        guard !usesInertPhoneSync() else { return nil }
+        let lineage = companionPhoneSync?.lineage ?? CompanionLineage(defaults: launchDefaults)
+        return DirectSyncCoordinator(
+            preferences: launchPreferences,
+            lineage: lineage,
+            macAppVersion: macAppVersion)
+    }
+
     /// U16 (KTD19) adds the CloudKit reminder poster here. It implements
     /// `CompanionSyncLifecycle`, so sync off purges its records after the KVS sweep and an
     /// iCloud account change resets its outbox; nothing else in this file changes.
@@ -1729,10 +1760,14 @@ enum AppComposition {
     ) -> CheckNowCoordinator? {
         guard !usesInertPhoneSync(arguments: arguments, environment: environment), companionPhoneSync != nil
         else { return nil }
-        return CheckNowCoordinator(
+        let coordinator = CheckNowCoordinator(
             store: UbiquitousKeyValueSyncStore(), host: store,
             ledger: CheckNowLedger(defaults: launchDefaults),
             configuration: .init(sourceID: CompanionLineage(defaults: launchDefaults).sourceID))
+        coordinator.onReceipt = { [weak directSync = directSyncCoordinator] receipt in
+            directSync?.broadcastCheckNowReceipt(receipt)
+        }
+        return coordinator
     }
 
     @MainActor private static func makeCompanionPhoneSync() -> CompanionPhoneSync? {

@@ -893,6 +893,10 @@ struct WidgetsSettingsPane: View {
                     }
             }
 
+            SettingsTile("Direct sync (Tailscale)") {
+                DirectSyncSettingsSection(store: store)
+            }
+
             // R16/KTD13: the styles a widget can take. Choosing one changes the preview only;
             // each widget picks its style in Edit Widget.
             SettingsTile("Widget styles") {

@@ -343,6 +343,73 @@ struct AntigravityGPUCreditsTests {
         #expect(mainUsed != nil && extraUsed != nil)
         #expect(mainUsed != extraUsed)
     }
+
+    // MARK: - ColabCLIGPUCreditsSource.runProcess (sleep-safe uptime timeout + SIGTERM grace)
+
+    @Test func runProcessUsesUptimeClockInsteadOfWallClock() throws {
+        // Synthetic uptime clock stays frozen while the child runs for 0.3s of wall time,
+        // simulating a Mac sleep/wake jump that must not prematurely kill `colab`.
+        let out = ColabCLIGPUCreditsSource.runProcess(
+            executable: "/bin/sh",
+            arguments: ["-c", "sleep 0.3; printf 'Current balance: 1234.50 compute units\\n'"],
+            timeout: 0.1,
+            termGrace: 0.5,
+            maxBytes: 4_096,
+            uptime: { 100.0 }
+        )
+        #expect(out.exitCode == 0)
+        #expect(String(data: out.stdout, encoding: .utf8)?.contains("1234.50") == true)
+    }
+
+    @Test func runProcessAllowsTermGraceBeforeSigkill() throws {
+        let marker = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-colab-grace-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: marker) }
+
+        // Child traps SIGTERM and takes 0.3s to finish (simulating an in-flight Keychain save).
+        // With the old 0.1s SIGKILL delay this marker was never written.
+        let script = """
+        trap 'sleep 0.3; printf done > "$1"; exit 0' TERM
+        while true; do sleep 0.05; done
+        """
+        let out = ColabCLIGPUCreditsSource.runProcess(
+            executable: "/bin/sh",
+            arguments: ["-c", script, "sh", marker.path],
+            timeout: 0.15,
+            termGrace: 1.5,
+            maxBytes: 4_096
+        )
+        #expect(out.exitCode == nil)
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "done")
+    }
+
+    @Test func runProcessEscalatesToSigkillWhenChildIgnoresTerm() {
+        let start = ProcessInfo.processInfo.systemUptime
+        let out = ColabCLIGPUCreditsSource.runProcess(
+            executable: "/bin/sh",
+            arguments: ["-c", "trap '' TERM; while true; do sleep 0.05; done"],
+            timeout: 0.15,
+            termGrace: 0.25,
+            maxBytes: 4_096
+        )
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        #expect(out.exitCode == nil)
+        #expect(elapsed < 3.0)
+    }
+
+    @Test func runProcessDrainsLargeStdoutAndCapsBytes() {
+        // Print > 80 KB (larger than macOS's 64 KB pipe buffer) so blocking-after-exit would deadlock.
+        let out = ColabCLIGPUCreditsSource.runProcess(
+            executable: "/bin/sh",
+            arguments: ["-c", "head -c 81920 /dev/zero | tr '\\0' 'A'"],
+            timeout: 5.0,
+            termGrace: 0.5,
+            maxBytes: 128
+        )
+        #expect(out.exitCode == 0)
+        #expect(out.stdout.count == 128)
+        #expect(out.stdout == Data(repeating: UInt8(ascii: "A"), count: 128))
+    }
 }
 
 private final class LockedBox<Value>: @unchecked Sendable {

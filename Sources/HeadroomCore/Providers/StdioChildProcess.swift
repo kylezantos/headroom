@@ -189,7 +189,7 @@ struct StdioChildProcess {
         kill(-pid, SIGTERM)
         if reapLeader(pid, within: 0.5), kill(-pid, 0) != 0 { return }
         kill(-pid, SIGKILL)
-        _ = reapLeader(pid, within: 0.5)
+        if !reapLeader(pid, within: 0.5) { ChildProcessReaper.reapWhenExited(pid) }
     }
 
     /// True once the leader is reaped, or was already reaped elsewhere.

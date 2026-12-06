@@ -85,3 +85,11 @@ A vessel drawn in faint halftone dots: its number is old, or there is no reading
 
 ### Reprint
 The Refresh button's loading state: a row of pills mirroring the menu bar, where each pill being re-read turns to a ghost and prints back in at its fresh level when its account lands.
+
+## Phone sync
+
+### Direct sync
+An opt-in private-network channel between Headroom for Mac and Headroom for iOS over Tailscale (or opt-in local Wi-Fi), paired with a single-use QR code or link and revocable per-device tokens.
+
+Direct sync streams lossless usage readings and check-now progress straight from the Mac without iCloud, writing into a dedicated scoped cache so iPhone widgets update alongside the app.
+

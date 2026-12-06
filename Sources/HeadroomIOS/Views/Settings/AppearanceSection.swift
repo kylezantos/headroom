@@ -16,6 +16,7 @@ struct AppearanceSection: View {
     private var display: ResolvedPhoneDisplay { store.resolve(mac: macDisplay) }
     private var matchesMac: Bool { store.preferences.matchesMac }
 
+    @AppStorage("headroom.ios.showMenuBarStrip") private var showsMenuBarStrip = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -24,6 +25,14 @@ struct AppearanceSection: View {
                 .listRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
             ThemeThumbnailRow(selection: $appearance)
                 .listRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 12, trailing: 14))
+        }
+
+        Section {
+            Toggle(PhoneSettingsCopy.directSyncMenuBarStripTitle, isOn: $showsMenuBarStrip)
+                .tint(PhoneSettingsStyle.switchTint())
+                .accessibilityIdentifier("headroom.settings.menuBarStrip")
+        } footer: {
+            Text(PhoneSettingsCopy.directSyncMenuBarStripFooter)
         }
 
         Section {

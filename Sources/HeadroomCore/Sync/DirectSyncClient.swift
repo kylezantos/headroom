@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// Typed failures from `DirectSyncClient` (P0-2: zero occurrences of banned phone words).
 public enum DirectSyncClientError: Error, Equatable, Sendable {
@@ -306,38 +307,28 @@ public final class DirectSyncClient: Sendable {
                     request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
+                    if Self.shouldUseDirectTailscaleSocket(for: url) {
+                        try await TailscaleNWHTTPClient.streamSSE(
+                            request: request,
+                            idleTimeoutSeconds: 120,
+                            onEvent: { rawEvent in
+                                Self.emitSSEEvent(rawEvent, to: continuation)
+                            })
+                        continuation.finish()
+                        return
+                    }
+
                     let (bytes, response) = try await streamSession.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else {
                         throw DirectSyncClientError.unreachable("Invalid stream response.")
                     }
-                    if http.statusCode == 401 {
-                        if http.value(forHTTPHeaderField: "X-Headroom-Direct-Sync") == "1" {
-                            throw DirectSyncClientError.unauthorized
-                        }
-                        throw DirectSyncClientError.unreachable("Unexpected 401 from non-Headroom host.")
-                    }
-                    if http.statusCode == 403 { throw DirectSyncClientError.funnelForbidden }
-                    guard (200..<300).contains(http.statusCode) else {
-                        throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "")
-                    }
+                    try Self.validateStreamStatus(http)
 
                     var parser = DirectSyncSSEParser()
                     for try await byte in bytes {
                         if Task.isCancelled { break }
                         guard let rawEvent = parser.feed(byte: byte) else { continue }
-                        let payloadData = Data(rawEvent.data.utf8)
-                        switch rawEvent.event {
-                        case "snapshot":
-                            if let bundle = try? JSONDecoder().decode(DirectSyncSnapshotBundle.self, from: payloadData) {
-                                continuation.yield(.snapshot(bundle))
-                            }
-                        case "check-now":
-                            if case .value(let receipt) = CompanionSyncCodec.decodeReceipt(payloadData) {
-                                continuation.yield(.checkNowReceipt(receipt))
-                            }
-                        default:
-                            break
-                        }
+                        Self.emitSSEEvent(rawEvent, to: continuation)
                     }
                     continuation.finish()
                 } catch is CancellationError {
@@ -350,6 +341,49 @@ public final class DirectSyncClient: Sendable {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    private static func validateStreamStatus(_ http: HTTPURLResponse) throws {
+        if http.statusCode == 401 {
+            if http.value(forHTTPHeaderField: "X-Headroom-Direct-Sync") == "1" {
+                throw DirectSyncClientError.unauthorized
+            }
+            throw DirectSyncClientError.unreachable("Unexpected 401 from non-Headroom host.")
+        }
+        if http.statusCode == 403 { throw DirectSyncClientError.funnelForbidden }
+        guard (200..<300).contains(http.statusCode) else {
+            throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "")
+        }
+    }
+
+    private static func emitSSEEvent(
+        _ rawEvent: DirectSyncSSEParser.RawEvent,
+        to continuation: AsyncThrowingStream<DirectSyncSSEMessage, Error>.Continuation
+    ) {
+        let payloadData = Data(rawEvent.data.utf8)
+        switch rawEvent.event {
+        case "snapshot":
+            if let bundle = try? JSONDecoder().decode(DirectSyncSnapshotBundle.self, from: payloadData) {
+                continuation.yield(.snapshot(bundle))
+            }
+        case "check-now":
+            if case .value(let receipt) = CompanionSyncCodec.decodeReceipt(payloadData) {
+                continuation.yield(.checkNowReceipt(receipt))
+            }
+        default:
+            break
+        }
+    }
+
+    /// iOS App Transport Security (`NSAllowsLocalNetworking`) exempts RFC1918/link-local/loopback
+    /// but treats Tailscale CGNAT `100.64.0.0/10` and ULA `fd7a:115c:a1e0::/48` as public hosts,
+    /// blocking `URLSession` plain HTTP even though the Tailscale tunnel is WireGuard-encrypted.
+    /// Routing verified Tailscale IP `http://` requests through `Network.framework` keeps ATS
+    /// strict for all non-tailnet hosts while allowing Tailscale IP routes to work without Serve.
+    static func shouldUseDirectTailscaleSocket(for url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "http", let host = url.host else { return false }
+        return TailscaleHostClassification.isTailscaleIPv4(host)
+            || TailscaleHostClassification.isTailscaleIPv6(host)
     }
 
     // MARK: - Internals
@@ -393,6 +427,9 @@ public final class DirectSyncClient: Sendable {
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if let url = request.url, Self.shouldUseDirectTailscaleSocket(for: url) {
+            return try await TailscaleNWHTTPClient.send(request: request, timeoutSeconds: 10)
+        }
         do {
             let (data, response) = try await requestSession.data(for: request)
             guard let http = response as? HTTPURLResponse else {
@@ -447,5 +484,356 @@ public final class DirectSyncClient: Sendable {
             }
         }
         return .unreachable(error.localizedDescription)
+    }
+}
+
+/// Minimal HTTP/1.1 + raw-byte SSE client over `Network.framework` (`NWConnection`), used solely
+/// for verified Tailscale WireGuard IP endpoints (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`) where
+/// iOS App Transport Security's `NSAllowsLocalNetworking` does not recognize RFC6598 CGNAT.
+enum TailscaleNWHTTPClient {
+    private static let maxHeaderBytes = 32 * 1024
+    private static let maxBodyBytes = 8 * 1024 * 1024
+    private static let headerTerminator = Data("\r\n\r\n".utf8)
+
+    private final class ConnectionBox: @unchecked Sendable {
+        let connection: NWConnection
+        let queue: DispatchQueue
+        private var finished = false
+        private var timer: DispatchSourceTimer?
+        private var onCancelAction: (@Sendable () -> Void)?
+        var buffer = Data()
+        var parsedResponse: HTTPURLResponse?
+        var expectedContentLength: Int?
+        var sseParser = DirectSyncSSEParser()
+
+        init(connection: NWConnection, queue: DispatchQueue) {
+            self.connection = connection
+            self.queue = queue
+        }
+
+        func registerCancel(_ action: @escaping @Sendable () -> Void) {
+            onCancelAction = action
+        }
+
+        func cancelFromTask() {
+            queue.async { [weak self] in
+                guard let self else { return }
+                let action = self.onCancelAction
+                action?()
+            }
+        }
+
+        func armTimeout(seconds: Double, onTimeout: @escaping @Sendable () -> Void) {
+            timer?.cancel()
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.schedule(deadline: .now() + seconds)
+            t.setEventHandler { [weak self] in
+                guard let self, !self.finished else { return }
+                onTimeout()
+            }
+            timer = t
+            t.resume()
+        }
+
+        func claimFinish() -> Bool {
+            if finished { return false }
+            finished = true
+            onCancelAction = nil
+            timer?.cancel()
+            timer = nil
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+            return true
+        }
+    }
+
+    static func send(
+        request: URLRequest,
+        timeoutSeconds: Double
+    ) async throws -> (Data, HTTPURLResponse) {
+        let (host, port, url, wireRequest) = try serialize(request: request, keepAlive: false)
+        let queue = DispatchQueue(label: "com.kylezantos.headroom.directsync.nw.req")
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        let box = ConnectionBox(connection: connection, queue: queue)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                @Sendable func finish(_ result: Result<(Data, HTTPURLResponse), Error>) {
+                    guard box.claimFinish() else { return }
+                    continuation.resume(with: result)
+                }
+
+                @Sendable func receiveNext() {
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, isComplete, error in
+                        if let data, !data.isEmpty {
+                            box.buffer.append(data)
+                        }
+                        if box.parsedResponse == nil {
+                            if let range = box.buffer.range(of: headerTerminator) {
+                                let headerData = box.buffer.subdata(in: box.buffer.startIndex..<range.lowerBound)
+                                let remainder = box.buffer.subdata(in: range.upperBound..<box.buffer.endIndex)
+                                box.buffer = remainder
+                                guard let (http, contentLength) = parseResponseHead(headerData, url: url) else {
+                                    finish(.failure(DirectSyncClientError.unreachable("Malformed HTTP response from Mac.")))
+                                    return
+                                }
+                                box.parsedResponse = http
+                                box.expectedContentLength = contentLength
+                            } else if box.buffer.count > maxHeaderBytes {
+                                finish(.failure(DirectSyncClientError.unreachable("HTTP response headers too large.")))
+                                return
+                            }
+                        }
+                        if let http = box.parsedResponse {
+                            if box.buffer.count > maxBodyBytes {
+                                finish(.failure(DirectSyncClientError.unreachable("HTTP response body too large.")))
+                                return
+                            }
+                            if let expected = box.expectedContentLength, box.buffer.count >= expected {
+                                let body = box.buffer.prefix(expected)
+                                finish(.success((Data(body), http)))
+                                return
+                            }
+                            if isComplete {
+                                finish(.success((box.buffer, http)))
+                                return
+                            }
+                        }
+                        if let error {
+                            finish(.failure(DirectSyncClientError.unreachable(error.localizedDescription)))
+                            return
+                        }
+                        if isComplete {
+                            finish(.failure(DirectSyncClientError.unreachable("Connection closed before response.")))
+                            return
+                        }
+                        receiveNext()
+                    }
+                }
+
+                queue.async {
+                    if Task.isCancelled {
+                        finish(.failure(CancellationError()))
+                        return
+                    }
+                    box.registerCancel {
+                        finish(.failure(CancellationError()))
+                    }
+                    box.armTimeout(seconds: timeoutSeconds) {
+                        finish(.failure(DirectSyncClientError.unreachable("Timed out reaching Mac over Tailscale.")))
+                    }
+                    connection.stateUpdateHandler = { state in
+                        switch state {
+                        case .ready:
+                            connection.send(content: wireRequest, completion: .contentProcessed { error in
+                                if let error {
+                                    finish(.failure(DirectSyncClientError.unreachable(error.localizedDescription)))
+                                    return
+                                }
+                                receiveNext()
+                            })
+                        case .failed(let error):
+                            finish(.failure(DirectSyncClientError.unreachable(error.localizedDescription)))
+                        case .cancelled:
+                            finish(.failure(CancellationError()))
+                        default:
+                            break
+                        }
+                    }
+                    connection.start(queue: queue)
+                }
+            }
+        } onCancel: {
+            box.cancelFromTask()
+        }
+    }
+
+    static func streamSSE(
+        request: URLRequest,
+        idleTimeoutSeconds: Double,
+        onEvent: @escaping @Sendable (DirectSyncSSEParser.RawEvent) -> Void
+    ) async throws {
+        let (host, port, url, wireRequest) = try serialize(request: request, keepAlive: true)
+        let queue = DispatchQueue(label: "com.kylezantos.headroom.directsync.nw.sse")
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        let box = ConnectionBox(connection: connection, queue: queue)
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                @Sendable func finish(_ result: Result<Void, Error>) {
+                    guard box.claimFinish() else { return }
+                    continuation.resume(with: result)
+                }
+
+                @Sendable func feedSSE(_ bytes: Data) {
+                    guard !bytes.isEmpty else { return }
+                    for rawEvent in box.sseParser.feed(data: bytes) {
+                        onEvent(rawEvent)
+                    }
+                }
+
+                @Sendable func receiveNext() {
+                    box.armTimeout(seconds: idleTimeoutSeconds) {
+                        finish(.failure(DirectSyncClientError.unreachable("Tailscale event stream timed out.")))
+                    }
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, isComplete, error in
+                        if let data, !data.isEmpty {
+                            if box.parsedResponse == nil {
+                                box.buffer.append(data)
+                                if let range = box.buffer.range(of: headerTerminator) {
+                                    let headerData = box.buffer.subdata(in: box.buffer.startIndex..<range.lowerBound)
+                                    let remainder = box.buffer.subdata(in: range.upperBound..<box.buffer.endIndex)
+                                    box.buffer.removeAll(keepingCapacity: false)
+                                    guard let (http, _) = parseResponseHead(headerData, url: url) else {
+                                        finish(.failure(DirectSyncClientError.unreachable("Malformed SSE response from Mac.")))
+                                        return
+                                    }
+                                    if http.statusCode == 401 {
+                                        if http.value(forHTTPHeaderField: "X-Headroom-Direct-Sync") == "1" {
+                                            finish(.failure(DirectSyncClientError.unauthorized))
+                                        } else {
+                                            finish(.failure(DirectSyncClientError.unreachable("Unexpected 401 from non-Headroom host.")))
+                                        }
+                                        return
+                                    }
+                                    if http.statusCode == 403 {
+                                        finish(.failure(DirectSyncClientError.funnelForbidden))
+                                        return
+                                    }
+                                    guard (200..<300).contains(http.statusCode) else {
+                                        finish(.failure(DirectSyncClientError.httpError(statusCode: http.statusCode, message: "")))
+                                        return
+                                    }
+                                    box.parsedResponse = http
+                                    feedSSE(remainder)
+                                } else if box.buffer.count > maxHeaderBytes {
+                                    finish(.failure(DirectSyncClientError.unreachable("SSE response headers too large.")))
+                                    return
+                                }
+                            } else {
+                                feedSSE(data)
+                            }
+                        }
+                        if let error {
+                            finish(.failure(DirectSyncClientError.unreachable(error.localizedDescription)))
+                            return
+                        }
+                        if isComplete {
+                            if box.parsedResponse == nil {
+                                finish(.failure(DirectSyncClientError.unreachable("Event stream closed before headers.")))
+                            } else {
+                                finish(.success(()))
+                            }
+                            return
+                        }
+                        receiveNext()
+                    }
+                }
+
+                queue.async {
+                    if Task.isCancelled {
+                        finish(.failure(CancellationError()))
+                        return
+                    }
+                    box.registerCancel {
+                        finish(.failure(CancellationError()))
+                    }
+                    box.armTimeout(seconds: 10) {
+                        finish(.failure(DirectSyncClientError.unreachable("Timed out opening Tailscale event stream.")))
+                    }
+                    connection.stateUpdateHandler = { state in
+                        switch state {
+                        case .ready:
+                            connection.send(content: wireRequest, completion: .contentProcessed { error in
+                                if let error {
+                                    finish(.failure(DirectSyncClientError.unreachable(error.localizedDescription)))
+                                    return
+                                }
+                                receiveNext()
+                            })
+                        case .failed(let error):
+                            finish(.failure(DirectSyncClientError.unreachable(error.localizedDescription)))
+                        case .cancelled:
+                            finish(.failure(CancellationError()))
+                        default:
+                            break
+                        }
+                    }
+                    connection.start(queue: queue)
+                }
+            }
+        } onCancel: {
+            box.cancelFromTask()
+        }
+    }
+
+    private static func serialize(
+        request: URLRequest,
+        keepAlive: Bool
+    ) throws -> (host: String, port: NWEndpoint.Port, url: URL, wire: Data) {
+        guard let url = request.url, let rawHost = url.host else {
+            throw DirectSyncClientError.invalidURL
+        }
+        let portNumber = UInt16(url.port ?? 80)
+        guard let port = NWEndpoint.Port(rawValue: portNumber) else {
+            throw DirectSyncClientError.invalidURL
+        }
+        let cleanHost = TailscaleHostClassification.normalizedIPAddress(rawHost)
+        let hostHeaderHost = cleanHost.contains(":") ? "[\(cleanHost)]" : cleanHost
+        let hostHeader = portNumber == 80 ? hostHeaderHost : "\(hostHeaderHost):\(portNumber)"
+        let method = request.httpMethod ?? "GET"
+        var path = url.path.isEmpty ? "/" : url.path
+        if let query = url.query, !query.isEmpty {
+            path += "?\(query)"
+        }
+        var lines: [String] = [
+            "\(method) \(path) HTTP/1.1",
+            "Host: \(hostHeader)",
+            "Connection: \(keepAlive ? "keep-alive" : "close")",
+        ]
+        let body = request.httpBody ?? Data()
+        if let headers = request.allHTTPHeaderFields {
+            for (name, value) in headers {
+                let lower = name.lowercased()
+                if lower == "host" || lower == "connection" || lower == "content-length" { continue }
+                let safeName = name.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+                let safeValue = value.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+                lines.append("\(safeName): \(safeValue)")
+            }
+        }
+        if !body.isEmpty || method == "POST" {
+            lines.append("Content-Length: \(body.count)")
+        }
+        var wire = Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+        wire.append(body)
+        return (cleanHost, port, url, wire)
+    }
+
+    private static func parseResponseHead(_ headerData: Data, url: URL) -> (HTTPURLResponse, Int?)? {
+        guard let text = String(data: headerData, encoding: .utf8) else { return nil }
+        let lines = text.components(separatedBy: "\r\n")
+        guard let statusLine = lines.first else { return nil }
+        let parts = statusLine.split(separator: " ", maxSplits: 2)
+        guard parts.count >= 2, parts[0].hasPrefix("HTTP/"), let statusCode = Int(parts[1]) else {
+            return nil
+        }
+        var headers: [String: String] = [:]
+        var contentLength: Int?
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+            let val = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            headers[key] = val
+            if key.lowercased() == "content-length", let len = Int(val), len >= 0 {
+                contentLength = len
+            }
+        }
+        guard let http = HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        ) else { return nil }
+        return (http, contentLength)
     }
 }

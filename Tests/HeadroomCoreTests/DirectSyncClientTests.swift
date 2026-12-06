@@ -142,5 +142,82 @@ struct DirectSyncClientTests {
         return try CompanionPublishImage.losslessDirectBundle(
             capture: capture, sourceID: sourceID, serverName: "Work MacBook")
     }
+
+    @Test("TailscaleNWHTTPClient targets only Tailscale WireGuard HTTP IPs and completes REST + SSE")
+    func tailscaleNWHTTPClientRESTAndSSE() async throws {
+        // Routing policy: only plain HTTP to verified Tailscale CGNAT / ULA IPs uses NWConnection.
+        #expect(DirectSyncClient.shouldUseDirectTailscaleSocket(for: URL(string: "http://100.98.176.68:48712/api/v1/health")!))
+        #expect(DirectSyncClient.shouldUseDirectTailscaleSocket(for: URL(string: "http://[fd7a:115c:a1e0::e801:b08d]:48712/api/v1/health")!))
+        #expect(!DirectSyncClient.shouldUseDirectTailscaleSocket(for: URL(string: "https://mac.tail2b.ts.net/api/v1/health")!))
+        #expect(!DirectSyncClient.shouldUseDirectTailscaleSocket(for: URL(string: "http://192.168.1.20:48712/api/v1/health")!))
+        #expect(!DirectSyncClient.shouldUseDirectTailscaleSocket(for: URL(string: "http://127.0.0.1:48712/api/v1/health")!))
+        #expect(!DirectSyncClient.shouldUseDirectTailscaleSocket(for: URL(string: "http://8.8.8.8:48712/api/v1/health")!))
+
+        let sourceID = UUID().uuidString.lowercased()
+        let auth = DirectSyncAuthStore(fileURL: nil)
+        let server = DirectSyncServer(
+            sourceID: sourceID,
+            authStore: auth,
+            policy: DirectSyncServer.Policy(
+                serverName: "NW Test Mac",
+                macAppVersion: "1.8.5"))
+        let port = try await server.start(port: 0)
+        defer { server.stop() }
+
+        let base = "http://127.0.0.1:\(port)"
+        let grant = auth.mintPairingGrant()
+
+        // 1. Discovery via NWConnection
+        var discoverReq = URLRequest(url: URL(string: "\(base)/.well-known/headroom/environment")!)
+        discoverReq.httpMethod = "GET"
+        let (discData, discHTTP) = try await TailscaleNWHTTPClient.send(request: discoverReq, timeoutSeconds: 5)
+        #expect(discHTTP.statusCode == 200)
+        #expect(discHTTP.value(forHTTPHeaderField: "X-Headroom-Direct-Sync") == "1")
+        let descriptor = try JSONDecoder().decode(DirectSyncEnvironmentDescriptor.self, from: discData)
+        #expect(descriptor.sourceID == sourceID)
+
+        // 2. Pair exchange via NWConnection
+        var pairReq = URLRequest(url: URL(string: "\(base)/api/v1/pair/exchange")!)
+        pairReq.httpMethod = "POST"
+        pairReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        pairReq.httpBody = try JSONEncoder().encode(DirectSyncPairExchangeRequest(
+            code: grant.code,
+            deviceID: "nw-iphone",
+            deviceName: "Matt's iPhone",
+            deviceModel: "iPhone"))
+        let (pairData, pairHTTP) = try await TailscaleNWHTTPClient.send(request: pairReq, timeoutSeconds: 5)
+        #expect(pairHTTP.statusCode == 200)
+        let pairResp = try JSONDecoder().decode(DirectSyncPairExchangeResponse.self, from: pairData)
+
+        // 3. Live SSE over NWConnection
+        let bundle = try makeBundle(sourceID: sourceID, generation: 11, percent: 88, now: Date())
+        server.publishSnapshot(bundle)
+
+        var sseReq = URLRequest(url: URL(string: "\(base)/api/v1/events")!)
+        sseReq.httpMethod = "GET"
+        sseReq.setValue("Bearer \(pairResp.accessToken)", forHTTPHeaderField: "Authorization")
+        sseReq.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+
+        let immutableSSEReq = sseReq
+        let received = AsyncStream<DirectSyncSSEParser.RawEvent> { continuation in
+            let task = Task {
+                _ = try? await TailscaleNWHTTPClient.streamSSE(
+                    request: immutableSSEReq,
+                    idleTimeoutSeconds: 10,
+                    onEvent: { event in
+                        continuation.yield(event)
+                    })
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        var iterator = received.makeAsyncIterator()
+        let firstEvent = await iterator.next()
+        #expect(firstEvent?.event == "snapshot")
+        let decoded = try JSONDecoder().decode(
+            DirectSyncSnapshotBundle.self,
+            from: Data((firstEvent?.data ?? "").utf8))
+        #expect(decoded.generation == 11)
+    }
 }
 #endif

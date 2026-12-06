@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Parsed read-only balance from Google's official `colab` CLI (`colab --auth=oauth2 usage`).
@@ -81,7 +82,7 @@ public enum ColabUsageParser {
 
 /// Official `colab` CLI reader (`google-colab-cli`), strictly read-only (`colab --auth=oauth2 usage`).
 /// Owns no credentials, never reads OAuth files or cookies, discards stderr, and bounds both
-/// wall clock and stdout so a broken CLI can never stall Antigravity polling.
+/// awake runtime and stdout so a broken CLI can never stall Antigravity polling.
 public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
     public struct CommandOutput: Sendable, Equatable {
         public let exitCode: Int32?
@@ -96,7 +97,8 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
     public typealias ResolveExecutable = @Sendable (_ name: String) -> String?
     public typealias RunCommand = @Sendable (_ executable: String, _ arguments: [String], _ timeout: TimeInterval, _ maxBytes: Int) -> CommandOutput
 
-    private static let timeoutSeconds: TimeInterval = 12
+    private static let timeoutSeconds: TimeInterval = 20
+    private static let termGraceSeconds: TimeInterval = 2.0
     private static let stdoutCapBytes = 4_096
 
     private let resolveExecutable: ResolveExecutable
@@ -148,14 +150,38 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
         timeout: TimeInterval,
         maxBytes: Int
     ) -> CommandOutput {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = CLIExecutableResolver.resolveLoginPath(
             fallback: env["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         )
-        process.environment = env
+        return runProcess(
+            executable: executable,
+            arguments: arguments,
+            environment: env,
+            timeout: timeout,
+            termGrace: termGraceSeconds,
+            maxBytes: maxBytes,
+            uptime: { ProcessInfo.processInfo.systemUptime }
+        )
+    }
+
+    /// Runs a child process bounded by awake uptime rather than wall-clock `Date()` so Mac
+    /// sleep/wake never falsely times out `colab` mid-OAuth-refresh (where `keyring`'s macOS
+    /// backend deletes and re-adds the Keychain item non-atomically). Drains stdout while
+    /// running, allows a real `SIGTERM` grace window before `SIGKILL`, and reaps the child.
+    static func runProcess(
+        executable: String,
+        arguments: [String],
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        timeout: TimeInterval,
+        termGrace: TimeInterval = termGraceSeconds,
+        maxBytes: Int,
+        uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) -> CommandOutput {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.environment = environment
 
         let stdoutPipe = Pipe()
         process.standardOutput = stdoutPipe
@@ -168,18 +194,74 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
             return CommandOutput(exitCode: nil, stdout: Data())
         }
 
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
+        // Close the write end in the parent so EOF is observed as soon as the child exits.
+        try? stdoutPipe.fileHandleForWriting.close()
+        let readFD = stdoutPipe.fileHandleForReading.fileDescriptor
+        var captured = Data()
+        var pipeOpen = true
+
+        func drainReadable(waitMs: Int32) {
+            guard pipeOpen else {
+                if waitMs > 0 { Thread.sleep(forTimeInterval: TimeInterval(waitMs) / 1_000) }
+                return
+            }
+            var descriptor = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&descriptor, 1, waitMs)
+            guard ready > 0 else { return }
+            var chunk = [UInt8](repeating: 0, count: 4_096)
+            let count = Darwin.read(readFD, &chunk, chunk.count)
+            if count > 0 {
+                let remaining = max(0, maxBytes - captured.count)
+                if remaining > 0 {
+                    captured.append(contentsOf: chunk.prefix(min(count, remaining)))
+                }
+            } else if count == 0 || (errno != EINTR && errno != EAGAIN) {
+                pipeOpen = false
+            }
         }
+
+        let deadline = uptime() + timeout
+        while process.isRunning && uptime() < deadline {
+            drainReadable(waitMs: 50)
+        }
+
         if process.isRunning {
             process.terminate()
-            Thread.sleep(forTimeInterval: 0.1)
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            let graceDeadline = uptime() + max(0, termGrace)
+            while process.isRunning && uptime() < graceDeadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                let reapDeadline = uptime() + 0.5
+                while process.isRunning && uptime() < reapDeadline {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                if process.isRunning {
+                    Thread.detachNewThread { process.waitUntilExit() }
+                }
+            }
+            try? stdoutPipe.fileHandleForReading.close()
             return CommandOutput(exitCode: nil, stdout: Data())
         }
 
-        let data = stdoutPipe.fileHandleForReading.readData(ofLength: maxBytes)
-        return CommandOutput(exitCode: process.terminationStatus, stdout: data)
+        // Child exited; drain any bytes already buffered in the pipe without blocking.
+        while pipeOpen {
+            var descriptor = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+            guard Darwin.poll(&descriptor, 1, 0) > 0 else { break }
+            var chunk = [UInt8](repeating: 0, count: 4_096)
+            let count = Darwin.read(readFD, &chunk, chunk.count)
+            if count > 0 {
+                let remaining = max(0, maxBytes - captured.count)
+                if remaining > 0 {
+                    captured.append(contentsOf: chunk.prefix(min(count, remaining)))
+                }
+            } else {
+                break
+            }
+        }
+        try? stdoutPipe.fileHandleForReading.close()
+        process.waitUntilExit()
+        return CommandOutput(exitCode: process.terminationStatus, stdout: captured)
     }
 }

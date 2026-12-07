@@ -4,6 +4,81 @@ Non-blocking items. The earlier OAuth/Keychain-token approach and its U9 spike a
 Anthropic prohibits and blocks third-party subscription-OAuth use, so Claude now reads the
 official `claude` CLI's `/usage` panel instead.
 
+## December code audit: found, not fixed (2026-12-02)
+
+Eight read-only audits (engine, setup, probes, sync, Mac UI, iOS and widgets, copy). Fixed in
+#277 to #283. What is left, none of it reproduced live unless it says so:
+
+- **Waiting on Kyle's decision (each changes something a user sees):**
+  - Antigravity: a `/credits` call that hits the sign-in prompt right after a good `/usage`
+    read discards the reading and, on a user request, saves "signed out". AGENTS.md says a
+    credits failure never fails the usage reading; a test pins the current behaviour.
+  - A retained spend total is shown under the new month's label after a failed fetch across the
+    month boundary, and after switching between "Current month" and "Last 30 days"
+    (`UsageStore` spend retention).
+  - With every subscription off on the Mac, the Lock Screen widget maps an empty provider list
+    to "Sync is off" (`LockScreenWidgetRecipe`) and the home widgets draw an empty tile. The
+    phone app and Siri handle the state correctly.
+  - Launch at login discards a failed or approval-pending registration; the switch stays on
+    until Settings reopens (`SettingsView`, `try? launchControl.setEnabled`).
+  - Popover card text on system `.tertiary` / `.secondary` instead of the checked inks
+    (DESIGN.md rule 3): setup-card notes, "Fetching usage…", emails, the footer refresh receipt.
+  - Siri never passes the phone's own Spark switch to `UsageAnswerComposer`, so with "Match my
+    Mac" off it follows the Mac's.
+  - The large widget's "From Mac · N ago" footer dates the manifest, not the oldest shown
+    reading; `CompanionFreshnessRule.updatedAt` exists for this and nothing calls it.
+  - Stop Waiting & Remove deletes an account folder while its CLI may still be signing in.
+  - Settings › Menu Bar wraps seven cards six over one with truncated names; AGENTS.md says
+    four over three. `MenuBarPillArrangerTests` pins six over one.
+  - The copy audit's 30 wording items (raw failure text in spend rows and the Mac's large
+    widget, retired words in VoiceOver labels, five names for Codex's storage mismatch).
+- **Login-shell lookups are repeated and some run on the main thread.** Each CLI spawn resolves
+  PATH through a full interactive login shell: 2 to 4 per Claude poll, 4 to 5 per Cursor poll.
+  At launch the Cursor path and one Grok path per account resolve on the main thread, even with
+  those providers off, and Grok's path is fixed at launch, so a later install reads "not
+  installed" until relaunch. A process-wide cached PATH refreshed on user actions would cover
+  it; measure before and after.
+- **The header waiting clock re-renders the whole popover once a second** during a built-in
+  Claude or Codex handoff (`waitingClockNow` is root `@State`). Move it into the header slot and
+  compare body counts.
+- **A layout or meter-format change replans after the next open's first frame**, or not at all
+  for Micro to Full: `PopoverPlanModel.setLayout` loads no saved heights.
+- **The continuity cache is decoded twice and rewritten on every merge**, and holds 64 records
+  where five multi-account providers at the tested envelope are 102 accounts.
+- **A switched-off provider's in-flight result still merges** and is evaluated for reminders
+  (`acceptsResult` does not check the surface switch).
+- **A failed account removal can strand queued refresh work**, leaving "Refreshing…" up until
+  the next engine tick; during the launch refresh the engine has not started.
+- **Widget countdown text freezes when WidgetKit reloads late.** A timeline holds 15 minutes of
+  entries; past that, "Resets in 6m" stays until the reload or the reset + 10 min entry.
+  `WidgetTimelineScheduleTests` pins the 15.
+- **The phone's "Updated" can lag nearly two intervals** for an idle single-account provider:
+  the publisher rewrites a key when an observation advances by a full interval, and a faster
+  probe lands a second short.
+- **Effective-interval changes force a flush that skips the 60 s spacing.** May feed the
+  unresolved 6.93 writes a minute entry below.
+- **Two narrow publisher races:** `republishNow` can replace a newer pending capture with an
+  older one, and a check-now finish racing sync-off can write a receipt after the sweep.
+- **No raw spawn site sets close-on-spawn**, so one lane's child can inherit another's PTY or
+  pipe and hold it open.
+- **Claude print-mode timeouts kill only `claude`**, not helpers it started; `CLIVersionReader`
+  already spawns its own process group.
+- **A garbled PTY capture can produce a ghost model row** ("Current week (Fab e)" beside
+  "Current week (Fable)"); only the "all models" misread is guarded.
+- **Closing Terminal after an already-confirmed sign-in replays "Confirming…" and the Connected
+  chip** for handoffs whose CLI stays open (Claude's Open Workspace, Cursor's trust windows).
+- **Sign Out & Set Up Again back to the same account repeats reminders already sent this
+  cycle**, and replays the banked-reset reveal.
+- **Removing an account during "Preparing" can leave an empty orphan folder.**
+- **A cancelled pill-shelf drag may leave a card lifted** (`dragged` and `drop` are plain
+  `@State`, cleared only in `onEnded`). Not reproduced.
+- **Copilot re-reads a changed session file whole** (up to about 1 MB) and scans the session
+  folder twice per poll.
+- **A paused Antigravity stays paused** when the cause was not the `agy` binary (for example a
+  skill that takes over `/usage`); only a changed binary lifts it.
+- **"Current month" for API spend starts at local midnight** while both vendors bucket by UTC
+  day.
+
 ## Credential environment variables in probes (2026-11-17)
 
 The Claude probe drops an inherited `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` (#244, issue
@@ -69,11 +144,12 @@ Review requests went to the author on #242 and #246; these items are ours.
   test's deadline before deciding whether this is a process-lifecycle bug or timing sensitivity;
   do not weaken the assertion. Initial failing run: GitHub Actions `43629168227`.
 
-- The Claude PTY fallback's teardown (`ClaudeUsageCLIProbe.runBlocking`) signals the child and waits
-  on it, unbounded after SIGKILL, before it closes the terminal: the order that left a
-  `cursor-agent` zombie on every Cursor probe (#273). No Claude zombie has been seen and the
-  path runs only for CLIs below the print-mode floor. Check it against a real old CLI before
-  reordering; its Ctrl-C write needs the terminal open.
+- The Claude PTY fallback's teardown (`ClaudeUsageCLIProbe.runBlocking`) now keeps Ctrl-C and
+  SIGTERM with the terminal open, then SIGKILLs, closes the terminal, waits 0.5 s and hands a
+  still-exiting child to `ChildProcessReaper`, as the Cursor probe does (#273). Not yet run
+  against a real `claude` on the PTY path. On Darwin, a SIGKILLed child with output queued on a
+  held terminal took about 0.6 s to exit and about 8 ms once the terminal was closed (python
+  `pty.fork` experiment), so the old blocking wait cost about 0.6 s rather than hanging.
 
 ## Follow the default login: open items (2026-11-10)
 
@@ -561,6 +637,11 @@ that name. Still to do:
   epoch + `bucket_width=1d`) is still unverified because no OpenAI admin key was available.
   xAI validated separately. Diagnostic:
   `swift run Headroom --probe-spend <openai|anthropic|xai> [--key-file <path>]`.
+- **OpenAI paging added from the API reference, not from a live response (2026-12-02).** The
+  costs endpoint returns seven daily buckets unless `limit` says otherwise, so a month's total
+  stopped at its first week. The request now sends `limit=31` and follows `has_more` /
+  `next_page` with the `page` parameter, and a missing or repeated token reads stale instead of
+  showing a partial total. Still unverified against a real admin key.
 
 ## Codex extra-account persistence is blocked on a valid live refresh gate
 

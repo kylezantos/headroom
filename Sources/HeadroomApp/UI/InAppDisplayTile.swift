@@ -27,9 +27,7 @@ struct InAppDisplayTile: View {
     @Binding var accountLayout: AccountLayout
     @Binding var showCodexSparkCountersInApp: Bool
     @Binding var showsAntigravityFiveHourWindows: Bool
-    @Binding var antigravityGPUCreditsMode: AntigravityGPUCreditsMode
-    @Binding var antigravityColabTier: ColabComputeTier
-    @Binding var antigravityGPUCreditsRefillDay: Int?
+    @Binding var showsAntigravityColabCredits: Bool
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -147,47 +145,17 @@ struct InAppDisplayTile: View {
                     store.setShowsAntigravityFiveHourWindows(newValue)
                 }
 
-                VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
-                    SettingsGroupLabel(Self.antigravityGPUCreditsTitle)
-
-                    Picker(Self.antigravityGPUCreditsTitle, selection: $antigravityGPUCreditsMode) {
-                        ForEach(AntigravityGPUCreditsMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
+                Toggle(isOn: $showsAntigravityColabCredits) {
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                        Text(Self.antigravityColabTitle)
+                        SettingsHelpText(text: Self.antigravityColabHelp)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .onChange(of: antigravityGPUCreditsMode) { _, newValue in
-                        store.setAntigravityGPUCreditsMode(newValue)
-                    }
-
-                    SettingsHelpText(text: Self.antigravityGPUCreditsHelp)
+                }
+                .onChange(of: showsAntigravityColabCredits) { _, newValue in
+                    store.setShowsAntigravityColabCredits(newValue)
                 }
 
-                if antigravityGPUCreditsMode != .off {
-                    HStack(spacing: 12) {
-                        Picker("Colab plan", selection: $antigravityColabTier) {
-                            ForEach(ColabComputeTier.allCases) { tier in
-                                Text(tier.label).tag(tier)
-                            }
-                        }
-                        .onChange(of: antigravityColabTier) { _, newValue in
-                            store.setAntigravityColabTier(newValue)
-                        }
-                    }
-
-                    HStack(spacing: 12) {
-                        Picker("Monthly refill day", selection: $antigravityGPUCreditsRefillDay) {
-                            Text("Not set").tag(Optional<Int>.none)
-                            ForEach(1...31, id: \.self) { day in
-                                Text(Self.ordinalDay(day)).tag(Optional(day))
-                            }
-                        }
-                        .onChange(of: antigravityGPUCreditsRefillDay) { _, newValue in
-                            store.setAntigravityGPUCreditsRefillDay(newValue)
-                        }
-                    }
-
+                if showsAntigravityColabCredits {
                     let antigravityAccounts = store.accounts(for: .antigravity)
                     if antigravityAccounts.count > 1 {
                         VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
@@ -211,20 +179,15 @@ struct InAppDisplayTile: View {
     static let antigravityFiveHourTitle = "Show 5-hour windows"
     static let antigravityFiveHourHelp =
         "Antigravity’s Gemini and Other 5-hour limits, everywhere they appear: the popover, menu bar, widgets, iPhone and reminders. When off, they still show if no weekly limit has a number."
-    static let antigravityGPUCreditsTitle = "Antigravity GPU credits"
-    static let antigravityGPUCreditsHelp =
-        "Reads your Google Colab compute-unit balance via the official colab CLI and shows remaining percentage against your 3-month (90-day) tank. Replace Other · Weekly falls back to Other · Weekly if Colab is unavailable."
+    static let antigravityColabTitle = "Show Colab GPU balance"
+    static let antigravityColabHelp =
+        "Your Google Colab compute units, read with the colab command-line tool and shown under Antigravity in the popover. It’s a balance, so it has no meter and never appears in the menu bar, widgets, iPhone or reminders."
 
     static let antigravityColabCommandsTitle = "Colab command per account"
     static let antigravityColabCommandPlaceholder = "Path to this account’s colab command"
     static let antigravityColabCommandsHelp =
-        "Each Google account has its own Colab login. The main account uses colab; give each added account a colab command signed in to that account, such as a wrapper that keeps its login in its own Keychain item. An added account with no command shows no GPU credits."
+        "Each Google account has its own Colab login. The main account uses colab; give each added account a colab command signed in to that account, such as a wrapper that keeps its login in its own Keychain item. An added account with no command shows no Colab balance."
 
-    private static func ordinalDay(_ day: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .ordinal
-        return formatter.string(from: NSNumber(value: day)) ?? "\(day)"
-    }
 
     private var columns: [GridItem] {
         Array(

@@ -46,6 +46,13 @@ how they read and sync usage data, and what this website measures.
   include your account email. These are the CLI’s processes and files; Headroom does not read
   those logs. If signed out, Headroom keeps the CLI from opening a Google sign-in page, stops
   the check, and checks again only when you ask (Refresh, Try Again or a sign-in through Headroom).
+- Colab GPU balance is optional and off by default. If you turn on "Show Colab GPU balance",
+  Headroom runs Google's official Colab command-line tool (`colab usage`) on your Mac after each
+  Antigravity check; the tool makes the request to Google with your own Colab sign-in. Headroom
+  reads no Colab credential or Keychain item, does not keep what the tool prints to its error
+  output, and keeps only the compute-unit balance, which it shows in the Mac popover and never
+  sends to your iPhone. Like any run of the tool, it may check the Python package index (PyPI) for a newer
+  version of itself.
 - **API spend is optional and off by default.** If you enable it, the reporting
   keys you enter are stored in the macOS Keychain on your Mac and used only to call
   the providers' official cost endpoints directly.

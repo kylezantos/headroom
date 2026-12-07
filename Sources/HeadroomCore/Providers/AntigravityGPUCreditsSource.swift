@@ -21,7 +21,7 @@ public enum AntigravityGPUCreditsReading: Sendable, Equatable {
     case unavailable
 }
 
-/// Injectable seam consumed by `AntigravityProvider` when `AntigravityGPUCreditsMode != .off`.
+/// Injectable seam consumed by `AntigravityProvider` while `showsAntigravityColabCredits` is on.
 public protocol AntigravityGPUCreditsSource: Sendable {
     func capture() async -> AntigravityGPUCreditsReading
 }
@@ -148,13 +148,10 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
             return executable.map { ($0, ["--auth=oauth2", "usage"]) }
         }
         guard isBuiltIn else { return nil }
-        if let colabPath = resolveExecutable("colab") {
-            return (colabPath, ["--auth=oauth2", "usage"])
-        }
-        if let uvxPath = resolveExecutable("uvx") {
-            return (uvxPath, ["--from", "google-colab-cli", "colab", "--auth=oauth2", "usage"])
-        }
-        return nil
+        // Only an installed `colab`. No `uvx` fallback: it would run whatever version PyPI
+        // serves on every poll, under a Python that may not hold the user's Colab login, and
+        // the timeout stops `uvx` but not the `colab` it starts.
+        return resolveExecutable("colab").map { ($0, ["--auth=oauth2", "usage"]) }
     }
 
     public static func defaultResolve(_ name: String) -> String? {
@@ -286,5 +283,25 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
         try? stdoutPipe.fileHandleForReading.close()
         process.waitUntilExit()
         return CommandOutput(exitCode: process.terminationStatus, stdout: captured)
+    }
+}
+
+/// The words and number the popover's Colab line prints (`UsageSnapshot.colabComputeUnits`).
+/// A balance with no limit and no reset, so it has no percentage, meter or countdown.
+public enum ColabBalanceText {
+    public static let label = "Colab GPU"
+    /// Printed after the number in the suffix column, where a meter prints "left".
+    public static let term = "units"
+    public static let help =
+        "Your Google Colab compute-unit balance, read with the colab command-line tool. Colab reports no limit or reset, so there is no meter."
+
+    /// Whole units, rounded down so the line never claims more than the account holds.
+    public static func units(_ value: Double, locale: Locale = .current) -> String {
+        let whole = max(0, value.rounded(.down))
+        return whole.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(locale))
+    }
+
+    public static func spoken(_ value: Double, locale: Locale = .current) -> String {
+        "\(label) balance, \(units(value, locale: locale)) compute units"
     }
 }

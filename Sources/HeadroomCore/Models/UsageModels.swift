@@ -493,6 +493,12 @@ public struct UsageSnapshot: Sendable, Equatable {
     /// only OpenCode's signed-in workspace without Go (KTD7, OpenCode plan). Nil on every
     /// other reading.
     public let planStatus: PlanStatus?
+    /// The Colab compute-unit balance for this Antigravity account's Google account, read
+    /// through the official `colab` CLI only while Settings › In-App Display turns it on. A
+    /// balance, not a limit: it has no window, no percentage and no reset, so no meter, menu
+    /// bar, widget, phone or reminder reads it. Only the Mac popover's Standard card shows
+    /// it. Nil when off, unread, or for any other provider.
+    public let colabComputeUnits: Double?
 
     /// KTD7 (OpenCode plan): a stored value, so its raw value is permanent once shipped.
     public enum PlanStatus: String, Sendable, Equatable, Codable {
@@ -521,7 +527,8 @@ public struct UsageSnapshot: Sendable, Equatable {
         capturedAt: Date?,
         freshness: Freshness,
         identity: AccountIdentityOutcome? = nil,
-        planStatus: PlanStatus? = nil
+        planStatus: PlanStatus? = nil,
+        colabComputeUnits: Double? = nil
     ) {
         self.providerID = providerID
         self.windows = windows
@@ -533,6 +540,7 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.freshness = freshness
         self.identity = identity
         self.planStatus = planStatus
+        self.colabComputeUnits = colabComputeUnits
     }
 
     /// `--probe-codex` line. Three live states stay distinguishable: an integer
@@ -592,7 +600,8 @@ public struct UsageSnapshot: Sendable, Equatable {
             capturedAt: capturedAt,
             freshness: .stale(reason),
             identity: identity,
-            planStatus: planStatus
+            planStatus: planStatus,
+            colabComputeUnits: colabComputeUnits
         )
     }
 
@@ -608,7 +617,8 @@ public struct UsageSnapshot: Sendable, Equatable {
             capturedAt: capturedAt,
             freshness: freshness,
             identity: identity,
-            planStatus: planStatus
+            planStatus: planStatus,
+            colabComputeUnits: colabComputeUnits
         )
     }
 
@@ -623,7 +633,26 @@ public struct UsageSnapshot: Sendable, Equatable {
             capturedAt: capturedAt,
             freshness: freshness,
             identity: identity,
-            planStatus: planStatus
+            planStatus: planStatus,
+            colabComputeUnits: colabComputeUnits
+        )
+    }
+
+    /// The same reading with a different Colab balance (nil hides the line).
+    public func withColabComputeUnits(_ units: Double?) -> UsageSnapshot {
+        guard units != colabComputeUnits else { return self }
+        return UsageSnapshot(
+            providerID: providerID,
+            windows: windows,
+            planLabel: planLabel,
+            accountEmail: accountEmail,
+            bankedResets: bankedResets,
+            codexResetCreditsField: codexResetCreditsField,
+            capturedAt: capturedAt,
+            freshness: freshness,
+            identity: identity,
+            planStatus: planStatus,
+            colabComputeUnits: units
         )
     }
 
@@ -640,7 +669,8 @@ public struct UsageSnapshot: Sendable, Equatable {
             capturedAt: capturedAt,
             freshness: freshness ?? self.freshness,
             identity: identity,
-            planStatus: planStatus
+            planStatus: planStatus,
+            colabComputeUnits: colabComputeUnits
         )
     }
 }

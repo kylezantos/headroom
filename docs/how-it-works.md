@@ -37,6 +37,11 @@ and polling never sends a model prompt or spends your allowance.
   reads only the email from the sign-in file `agy` saved in Headroom's folder. These are
   Antigravity allowances,
   not Gemini app, Gemini CLI or Gemini API usage.
+  “Show Colab GPU balance” in Settings → Appearance (off by default) adds your Google Colab
+  compute-unit balance under each Antigravity account in the popover, read with the official
+  `colab` command-line tool. Colab reports a balance with no limit or reset, so it shows as a
+  number with no meter and never reaches the menu bar, widgets, iPhone or reminders. An added
+  Antigravity account needs its own `colab` command, set under “Colab command per account”.
 - **GitHub Copilot** is off by default; turn it on in Settings → Accounts. It shows one monthly
   AI credit meter for the account signed in to the official `copilot` CLI. Headroom asks the
   CLI's local server for the monthly allowance (no prompt, no session, no credits spent) and

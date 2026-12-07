@@ -211,9 +211,7 @@ struct AppearanceSettingsPane: View {
     @Binding var accountLayout: AccountLayout
     @Binding var showCodexSparkCountersInApp: Bool
     @Binding var showsAntigravityFiveHourWindows: Bool
-    @Binding var antigravityGPUCreditsMode: AntigravityGPUCreditsMode
-    @Binding var antigravityColabTier: ColabComputeTier
-    @Binding var antigravityGPUCreditsRefillDay: Int?
+    @Binding var showsAntigravityColabCredits: Bool
     let onAppearanceChange: (AppearancePreference) -> Void
     let onMeterStyleChange: (MeterStyle) -> Void
 
@@ -262,9 +260,7 @@ struct AppearanceSettingsPane: View {
                 accountLayout: $accountLayout,
                 showCodexSparkCountersInApp: $showCodexSparkCountersInApp,
                 showsAntigravityFiveHourWindows: $showsAntigravityFiveHourWindows,
-                antigravityGPUCreditsMode: $antigravityGPUCreditsMode,
-                antigravityColabTier: $antigravityColabTier,
-                antigravityGPUCreditsRefillDay: $antigravityGPUCreditsRefillDay
+                showsAntigravityColabCredits: $showsAntigravityColabCredits
             )
         }
     }

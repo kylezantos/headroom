@@ -320,8 +320,6 @@ struct ProviderCardView: View {
     var hasReadingOnRecord: (AccountKey) -> Bool = { _ in true }
     /// Antigravity's "Show 5-hour windows" switch, for the same reason.
     var showsAntigravityFiveHourWindows: Bool = true
-    /// Antigravity's optional Colab GPU credits mode (`Off` / `Replace Other · Weekly` / `Add`).
-    var antigravityGPUCreditsMode: AntigravityGPUCreditsMode = .off
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsConnectedChip = false
@@ -441,8 +439,7 @@ struct ProviderCardView: View {
         capabilityStatus: ProviderCapabilityStatus?,
         accountLayout: AccountLayout = .standard,
         showsCodexSparkCounters: Bool = false,
-        showsAntigravityFiveHourWindows: Bool = true,
-        antigravityGPUCreditsMode: AntigravityGPUCreditsMode = .off
+        showsAntigravityFiveHourWindows: Bool = true
     ) -> [PopoverColumnSlot] {
         let presentation = capabilityPresentation(providerID: providerID, entries: entries, capabilityStatus: capabilityStatus)
         guard splitsByAccount(entries: entries, presentation: presentation) else {
@@ -453,8 +450,7 @@ struct ProviderCardView: View {
             && compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
-                antigravityGPUCreditsMode: antigravityGPUCreditsMode
+                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
             ) != nil
         return drawnAccounts(entries: entries, presentation: presentation).enumerated().map { index, entry in
             PopoverColumnSlot(
@@ -472,8 +468,7 @@ struct ProviderCardView: View {
     static func compactColumns(
         entries: [ProviderAccountEntry],
         showsCodexSparkCounters: Bool,
-        showsAntigravityFiveHourWindows: Bool = true,
-        antigravityGPUCreditsMode: AntigravityGPUCreditsMode = .off
+        showsAntigravityFiveHourWindows: Bool = true
     ) -> [WindowKind]? {
         let recipes = entries.map { entry in
             CompactAccountRowRecipe(
@@ -483,8 +478,7 @@ struct ProviderCardView: View {
                 now: Date(),
                 requiresStandardSection: compactRowNeedsStandardSection(entry.account),
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
-                antigravityGPUCreditsMode: antigravityGPUCreditsMode
+                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
             )
         }.filter { !$0.fallsBackToStandard }
         guard !recipes.isEmpty else { return nil }
@@ -905,8 +899,7 @@ struct ProviderCardView: View {
             ? Self.compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
-                antigravityGPUCreditsMode: antigravityGPUCreditsMode
+                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
             )
             : nil
         return VStack(alignment: .leading, spacing: 0) {
@@ -962,7 +955,6 @@ struct ProviderCardView: View {
             requiresStandardSection: compactRowNeedsStandardSection(entry.account),
             showsCodexSparkCounters: showsCodexSparkCounters,
             showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
-            antigravityGPUCreditsMode: antigravityGPUCreditsMode,
             isRemembered: entry.isRemembered,
             lastReadAt: entry.lastReadAt
         )
@@ -1292,7 +1284,8 @@ struct ProviderCardView: View {
             dimmed: dimmed,
             meterStyle: meterStyle,
             arrivalKey: meterArrivalKey,
-            providerID: providerID
+            providerID: providerID,
+            colabComputeUnits: snapshot.colabComputeUnits
         )
         .padding(.leading, tuning.meterContentInset)
         .padding(.trailing, tuning.meterContentInset)
@@ -2291,6 +2284,9 @@ struct UsageBarsStack: View {
     var dimsLabels: Bool = false
     /// CA-P4: names the provider in an empty row's tooltip.
     var providerID: ProviderID? = nil
+    /// The Antigravity account's Colab balance (`UsageSnapshot.colabComputeUnits`, already
+    /// nil when Settings turns it off). Drawn as one number line under the meters.
+    var colabComputeUnits: Double? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.headroomTuning) private var tuning
@@ -2337,6 +2333,10 @@ struct UsageBarsStack: View {
                     )
                     .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
                 }
+                if let colabComputeUnits {
+                    ColabBalanceRow(units: colabComputeUnits, meterStyle: meterStyle, dimmed: dimmed || dimsLabels)
+                        .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
+                }
             }
             // RI1: a poll that adds or ages out a row is otherwise an unanimated update, so
             // the row's fade never ran and the rows below it jumped. Keyed on the kinds only,
@@ -2345,7 +2345,57 @@ struct UsageBarsStack: View {
                 HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
                 value: windows.map(\.kind)
             )
+            .animation(
+                HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
+                value: colabComputeUnits == nil
+            )
         }
+    }
+}
+
+/// The Colab balance under an Antigravity account's meters: the meter row's label and numeral
+/// type with no gauge, because a balance has no limit to fill against and no reset. The
+/// number ends on the meters' numeral axis; "units" sits where they print "left" and may run
+/// past the reserved suffix column, which is sized for the meters' terms (CA-P11).
+struct ColabBalanceRow: View {
+    let units: Double
+    let meterStyle: MeterStyle
+    let dimmed: Bool
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.headroomTuning) private var tuning
+
+    var body: some View {
+        let percentWeight = HeadroomTuning.weight(tuning.percentWeight)
+        HStack(alignment: .firstTextBaseline, spacing: tuning.meterGap) {
+            Text(ColabBalanceText.label)
+                .font(.system(size: tuning.labelSize, weight: HeadroomTuning.weight(tuning.labelWeight)))
+                .foregroundStyle(dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(ProviderStyle.meterLabelInk(scheme: scheme)))
+                .lineLimit(1)
+                // OA1: the same optical leading the meter labels above take, so "Colab" starts
+                // on their x rather than its round C sitting ~2pt in.
+                .widgetOpticalLeading(
+                    ColabBalanceText.label, size: tuning.labelSize, weight: HeadroomTuning.weight(tuning.labelWeight)
+                )
+            Spacer(minLength: tuning.meterGap)
+            HStack(alignment: .firstTextBaseline, spacing: MeterSuffixColumn.gap) {
+                Text(ColabBalanceText.units(units))
+                    .font(.system(size: tuning.percentSize, weight: percentWeight).monospacedDigit())
+                    .foregroundStyle(dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                MeterSuffixLabel(term: "", isVisible: false)
+                    .overlay(alignment: .leading) {
+                        Text(ColabBalanceText.term)
+                            .font(.system(size: MeterSuffixColumn.size))
+                            .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+            }
+            .fixedSize()
+        }
+        .help(ColabBalanceText.help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ColabBalanceText.spoken(units))
     }
 }
 

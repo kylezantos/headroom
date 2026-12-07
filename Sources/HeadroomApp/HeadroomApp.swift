@@ -1612,9 +1612,7 @@ enum AppComposition {
                 command: { preferences.antigravityColabCommand(for: accountID) },
                 isBuiltIn: account.isBuiltIn
             ),
-            gpuCreditsMode: { preferences.antigravityGPUCreditsMode },
-            colabTier: { preferences.antigravityColabTier },
-            gpuCreditsRefillDay: { preferences.antigravityGPUCreditsRefillDay }
+            showsColabCredits: { preferences.showsAntigravityColabCredits }
         )
     }
 

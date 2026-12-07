@@ -19,11 +19,8 @@ public struct AntigravityProvider: UsageProvider {
     private let source: any AntigravityUsageSource
     private let home: AntigravityAccountHome
     private let gpuCreditsSource: (any AntigravityGPUCreditsSource)?
-    private let gpuCreditsMode: @Sendable () -> AntigravityGPUCreditsMode
-    private let colabTier: @Sendable () -> ColabComputeTier
-    private let gpuCreditsRefillDay: @Sendable () -> Int?
+    private let showsColabCredits: @Sendable () -> Bool
     private let locale: Locale
-    private let calendar: Calendar
     private let now: @Sendable () -> Date
 
     /// - Parameter home: required, with no default: an extra account must never fall back to
@@ -33,22 +30,16 @@ public struct AntigravityProvider: UsageProvider {
         accountID: AccountID = .primary,
         home: AntigravityAccountHome,
         gpuCreditsSource: (any AntigravityGPUCreditsSource)? = nil,
-        gpuCreditsMode: @escaping @Sendable () -> AntigravityGPUCreditsMode = { .off },
-        colabTier: @escaping @Sendable () -> ColabComputeTier = { .aiUltra },
-        gpuCreditsRefillDay: @escaping @Sendable () -> Int? = { nil },
+        showsColabCredits: @escaping @Sendable () -> Bool = { false },
         locale: Locale = .current,
-        calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.source = source
         self.accountID = accountID
         self.home = home
         self.gpuCreditsSource = gpuCreditsSource
-        self.gpuCreditsMode = gpuCreditsMode
-        self.colabTier = colabTier
-        self.gpuCreditsRefillDay = gpuCreditsRefillDay
+        self.showsColabCredits = showsColabCredits
         self.locale = locale
-        self.calendar = calendar
         self.now = now
     }
 
@@ -56,52 +47,25 @@ public struct AntigravityProvider: UsageProvider {
         switch await source.capture(home: home) {
         case .usage(let usage):
             let capturedAt = now()
-            var resultWindows = Self.windows(for: usage.buckets)
-            if gpuCreditsMode() != .off,
-               let gpuCreditsSource,
-               case .balance(let credits) = await gpuCreditsSource.capture()
-            {
-                resultWindows.append(
-                    Self.gpuCreditsWindow(
-                        credits: credits,
-                        tier: colabTier(),
-                        refillDay: gpuCreditsRefillDay(),
-                        now: capturedAt,
-                        calendar: calendar
-                    )
-                )
+            // Colab is read only after a live Antigravity read, and a Colab failure never
+            // fails it: the card just shows no Colab line this time.
+            var colabUnits: Double?
+            if showsColabCredits(), let gpuCreditsSource,
+               case .balance(let credits) = await gpuCreditsSource.capture() {
+                colabUnits = credits.balanceUnits
             }
             return UsageSnapshot(
                 providerID: id,
-                windows: resultWindows,
+                windows: Self.windows(for: usage.buckets),
                 planLabel: creditsLabel(usage.credits),
                 accountEmail: usage.email,
                 capturedAt: capturedAt,
-                freshness: .live
+                freshness: .live,
+                colabComputeUnits: colabUnits
             )
         case .failed(let failure):
             return .stale(for: id, reason: failure.failureReason)
         }
-    }
-
-    static func gpuCreditsWindow(
-        credits: AntigravityGPUCredits,
-        tier: ColabComputeTier,
-        refillDay: Int?,
-        now: Date,
-        calendar: Calendar = .current
-    ) -> UsageWindow {
-        let capacity = max(1, tier.threeMonthCapacity)
-        let remainingFraction = min(1, max(0, credits.balanceUnits / capacity))
-        let utilization = min(100, max(0, (1 - remainingFraction) * 100))
-        let nextRefill = refillDay.flatMap {
-            AntigravityGPUCreditsWindow.nextMonthlyRefillDate(day: $0, after: now, calendar: calendar)
-        }
-        return UsageWindow(
-            kind: AntigravityGPUCreditsWindow.windowKind,
-            utilization: utilization,
-            resetSchedule: nextRefill.map(ResetSchedule.scheduled) ?? .unresolved(.absent)
-        )
     }
 
     /// The row a bucket becomes. These labels are stored window IDs and must never change.

@@ -882,12 +882,24 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     staging reads `--version` and, below it, refuses before any Terminal opens with
     `antigravityAddAccountUpdateRequired` ("Adding a Google account needs agy 1.5.18 or newer").
     An unreadable version stages, as OpenCode's does. The built-in sign-in is never gated.
-  - Colab GPU credits per account. Each Google account has its own Colab login, so each
-    Antigravity account reads its own `colab` command (`Preferences.antigravityColabCommand`,
-    Settings › In-App Display › Colab command per account, shown once there is a second
-    account). The built-in account uses `colab` when it has none; an added account with none
-    shows no GPU row, never another account's balance. A wrapper that sets the CLI's keyring
-    service (and its sessions file) keeps that account's Colab login in its own Keychain item.
+  - Colab GPU balance (Dec 2026, off by default). Settings › In-App Display › "Show Colab GPU
+    balance" (`Preferences.showsAntigravityColabCredits`) makes each live Antigravity read also
+    run the official `colab --auth=oauth2 usage` (`ColabCLIGPUCreditsSource`: an installed
+    `colab` only, no `uvx` fallback, 12 s, 4 KB, stderr dropped) and puts the balance on
+    `UsageSnapshot.colabComputeUnits`. It is a balance with no limit and no reset, so it is
+    never a `UsageWindow`: no meter, percentage, countdown, menu-bar value, widget, phone key
+    or reminder reads it. Only the Mac popover's Standard card draws it, as one number line
+    under the meters (`ColabBalanceRow`, copy in `ColabBalanceText`); Compact omits it.
+    `appDisplaySnapshot` drops it while the switch is off. A Colab failure never fails the
+    reading, it only drops the line; a failed Antigravity read keeps the last balance dimmed
+    (continuity). Each Google account has its own Colab login, so each Antigravity account
+    reads its own `colab` command (`Preferences.antigravityColabCommand`, "Colab command per
+    account", shown once there is a second account). The built-in account uses `colab` when it
+    has none; an added account with none shows no line, never another account's balance. A
+    wrapper that sets the CLI's keyring service (and its sessions file) keeps that account's
+    Colab login in its own Keychain item. #263 first shipped this as a meter against a guessed
+    plan total with a refill-day "reset"; both were removed before release because Colab
+    reports neither.
   - The floor is 1.5.9, the version the bucket shape was captured on; older shapes are
     unverified. Demos, harnesses and the XCTest host never start `agy`
     (`AppComposition.usesInertAntigravity`).

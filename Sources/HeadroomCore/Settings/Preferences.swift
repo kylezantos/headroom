@@ -31,9 +31,7 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         static let showCodexSparkCountersInApp = "showCodexSparkCountersInApp"
         static let showCodexSparkCountersInWidgets = "showCodexSparkCountersInWidgets"
         static let showsAntigravityFiveHourWindows = "showsAntigravityFiveHourWindows"
-        static let antigravityGPUCreditsMode = "antigravityGPUCreditsMode"
-        static let antigravityColabTier = "antigravityColabTier"
-        static let antigravityGPUCreditsRefillDay = "antigravityGPUCreditsRefillDay"
+        static let showsAntigravityColabCredits = "showsAntigravityColabCredits"
         static let antigravityColabCommands = "antigravityColabCommands"
         static let antigravityStoppedClient = "antigravityStoppedClient"
         static let antigravitySignedOut = "antigravitySignedOut"
@@ -294,51 +292,20 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         nonmutating set { defaults.set(newValue, forKey: Key.showsAntigravityFiveHourWindows) }
     }
 
-    /// Default **off**: never spawns `colab` until the user opts in to showing Colab GPU
-    /// compute-unit credits inside the Antigravity card (either replacing Other · Weekly or
-    /// adding a row).
-    public var antigravityGPUCreditsMode: AntigravityGPUCreditsMode {
-        get {
-            guard let raw = defaults.string(forKey: Key.antigravityGPUCreditsMode),
-                  let mode = AntigravityGPUCreditsMode(rawValue: raw)
-            else { return .off }
-            return mode
-        }
-        nonmutating set { defaults.set(newValue.rawValue, forKey: Key.antigravityGPUCreditsMode) }
-    }
-
-    /// Colab monthly allotment tier used for the 90-day (3-month) tank denominator.
-    public var antigravityColabTier: ColabComputeTier {
-        get {
-            guard let raw = defaults.string(forKey: Key.antigravityColabTier),
-                  let tier = ColabComputeTier(rawValue: raw)
-            else { return .aiUltra }
-            return tier
-        }
-        nonmutating set { defaults.set(newValue.rawValue, forKey: Key.antigravityColabTier) }
-    }
-
-    /// Optional monthly refill day (`1...31`) powering the countdown next to GPU Credits.
-    public var antigravityGPUCreditsRefillDay: Int? {
-        get {
-            guard defaults.object(forKey: Key.antigravityGPUCreditsRefillDay) != nil else { return nil }
-            let day = defaults.integer(forKey: Key.antigravityGPUCreditsRefillDay)
-            return (1...31).contains(day) ? day : nil
-        }
-        nonmutating set {
-            if let day = newValue, (1...31).contains(day) {
-                defaults.set(day, forKey: Key.antigravityGPUCreditsRefillDay)
-            } else {
-                defaults.removeObject(forKey: Key.antigravityGPUCreditsRefillDay)
-            }
-        }
+    /// Default **off**: Headroom never runs `colab` until the user turns this on. When on, each
+    /// Antigravity card shows its Google account's Colab compute-unit balance as a number line
+    /// (`UsageSnapshot.colabComputeUnits`). Colab reports a balance with no limit and no reset,
+    /// so it is never a meter, a window, a menu-bar value or a reminder.
+    public var showsAntigravityColabCredits: Bool {
+        get { defaults.bool(forKey: Key.showsAntigravityColabCredits) }
+        nonmutating set { defaults.set(newValue, forKey: Key.showsAntigravityColabCredits) }
     }
 
     /// The `colab` command each Antigravity account reads its GPU credits with, keyed by
     /// account ID. Each Google account has its own Colab login, so an extra account names its
     /// own command (for example a wrapper that keeps its login in its own Keychain item). The
     /// built-in account uses `colab` when it has no entry; an extra account with no entry
-    /// shows no GPU row rather than another account's balance.
+    /// shows no Colab line rather than another account's balance.
     public func antigravityColabCommand(for accountID: AccountID) -> String? {
         let commands = defaults.dictionary(forKey: Key.antigravityColabCommands) as? [String: String]
         let value = commands?[accountID.raw]?.trimmingCharacters(in: .whitespacesAndNewlines)

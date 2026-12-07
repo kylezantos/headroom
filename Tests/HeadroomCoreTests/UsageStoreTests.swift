@@ -1932,6 +1932,31 @@ struct UsageStoreTests {
         #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
     }
 
+    /// The Colab balance is a reading field, shown only through `appDisplaySnapshot` while the
+    /// switch is on. It never becomes a window, so the menu bar and every export are unchanged.
+    @Test func colabBalanceShowsOnlyInTheAppSnapshotWhileOn() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        let rows = antigravityRows()
+        let reading = UsageSnapshot(
+            providerID: .antigravity, windows: rows.windows, planLabel: nil,
+            capturedAt: rows.capturedAt, freshness: .live, colabComputeUnits: 12
+        )
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: reading),
+        ], preferences: preferences)
+        await store.refreshAll()
+
+        #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == nil)
+        store.setShowsAntigravityColabCredits(true)
+        #expect(preferences.showsAntigravityColabCredits)
+        #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == 12)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+        #expect(store.menuBarSummary.detail?.contains("Colab") != true)
+        store.setShowsAntigravityColabCredits(false)
+        #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == nil)
+    }
+
     @Test func hidingAntigravityFiveHourWindowsNeverHidesEveryRow() async {
         let preferences = freshPreferences()
         preferences.setSurfaceEnabled(true, for: .antigravitySubscription)

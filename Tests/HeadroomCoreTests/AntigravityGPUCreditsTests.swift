@@ -30,16 +30,6 @@ private final class SpyGPUCreditsSource: AntigravityGPUCreditsSource, @unchecked
 
 @Suite(.serialized)
 struct AntigravityGPUCreditsTests {
-    private let utc: Calendar = {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
-        return cal
-    }()
-
-    private func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date {
-        utc.date(from: DateComponents(year: y, month: m, day: d, hour: h))!
-    }
-
     // MARK: - ColabUsageParser
 
     @Test func parsesStandardColabUsageOutput() {
@@ -71,7 +61,9 @@ struct AntigravityGPUCreditsTests {
 
     // MARK: - ColabCLIGPUCreditsSource (injectable runner, zero real CLI spawns)
 
-    @Test func cliSourcePrefersColabAndFallsBackToUvx() async {
+    /// Only an installed `colab` runs. There is no `uvx` fallback: it would run whatever
+    /// PyPI serves on every poll, and the timeout stops `uvx` but not the `colab` it starts.
+    @Test func cliSourceRunsOnlyAnInstalledColab() async {
         let capturedArgs = LockedBox<[String]>([])
         let colabSource = ColabCLIGPUCreditsSource(
             resolveExecutable: { $0 == "colab" ? "/opt/homebrew/bin/colab" : nil },
@@ -80,20 +72,16 @@ struct AntigravityGPUCreditsTests {
                 return .init(exitCode: 0, stdout: Data("Current balance: 2608.04 compute units\n".utf8))
             }
         )
-        let r1 = await colabSource.capture()
-        #expect(r1 == .balance(AntigravityGPUCredits(balanceUnits: 2608.04)))
+        #expect(await colabSource.capture() == .balance(AntigravityGPUCredits(balanceUnits: 2608.04)))
         #expect(capturedArgs.get() == ["/opt/homebrew/bin/colab", "--auth=oauth2", "usage"])
 
-        let uvxSource = ColabCLIGPUCreditsSource(
+        let ran = LockedBox(false)
+        let uvxOnly = ColabCLIGPUCreditsSource(
             resolveExecutable: { $0 == "uvx" ? "/opt/homebrew/bin/uvx" : nil },
-            runCommand: { exe, args, _, _ in
-                capturedArgs.set([exe] + args)
-                return .init(exitCode: 0, stdout: Data("Current balance: 500.00 compute units\n".utf8))
-            }
+            runCommand: { _, _, _, _ in ran.set(true); return .init(exitCode: 0, stdout: Data()) }
         )
-        let r2 = await uvxSource.capture()
-        #expect(r2 == .balance(AntigravityGPUCredits(balanceUnits: 500)))
-        #expect(capturedArgs.get() == ["/opt/homebrew/bin/uvx", "--from", "google-colab-cli", "colab", "--auth=oauth2", "usage"])
+        #expect(await uvxOnly.capture() == .unavailable)
+        #expect(ran.get() == false)
 
         let failSource = ColabCLIGPUCreditsSource(
             resolveExecutable: { _ in "/opt/homebrew/bin/colab" },
@@ -102,178 +90,103 @@ struct AntigravityGPUCreditsTests {
         #expect(await failSource.capture() == .unavailable)
     }
 
-    // MARK: - 3-Month Tank & Refill Date Math
+    // MARK: - Provider: a balance, never a window
 
-    @Test func threeMonthTankCalculatesRemainingPercentAndClamps() {
-        let now = date(2026, 11, 25)
-        let win = AntigravityProvider.gpuCreditsWindow(
-            credits: AntigravityGPUCredits(balanceUnits: 2_608.04),
-            tier: .aiUltra,
-            refillDay: 1,
-            now: now,
-            calendar: utc
-        )
-        #expect(win.kind == AntigravityGPUCreditsWindow.windowKind)
-        #expect(abs(win.percentRemaining - (2_608.04 / 6_000.0 * 100.0)) < 0.01)
-        #expect(win.resetSchedule.deadline == date(2026, 12, 1, 0))
+    private static let usage = AntigravityUsage(
+        buckets: [
+            AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.63, resetsAt: nil),
+            AntigravityBucket(pool: .claudeAndGPT, window: .weekly, remainingFraction: 1.0, resetsAt: nil),
+        ],
+        credits: 0
+    )
 
-        // Over 3-month tank clamps to 100% remaining (0% utilization)
-        let full = AntigravityProvider.gpuCreditsWindow(
-            credits: AntigravityGPUCredits(balanceUnits: 7_500),
-            tier: .aiUltra,
-            refillDay: nil,
-            now: now,
-            calendar: utc
-        )
-        #expect(full.utilization == 0)
-        #expect(full.resetSchedule == .unresolved(.absent))
+    private func provider(
+        _ reading: AntigravityGPUCreditsReading, shows: Bool,
+        home: AntigravityAccountHome = .builtIn
+    ) -> (AntigravityProvider, SpyGPUCreditsSource) {
+        let spy = SpyGPUCreditsSource(reading: reading)
+        return (AntigravityProvider(
+            source: StubAntigravitySource(captureResult: .usage(Self.usage)),
+            home: home,
+            gpuCreditsSource: spy,
+            showsColabCredits: { shows },
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        ), spy)
     }
 
-    @Test func nextMonthlyRefillDateClampsShortMonthsAndRollsForward() {
-        // Nov 25 -> day 28 is still this month
-        #expect(
-            AntigravityGPUCreditsWindow.nextMonthlyRefillDate(day: 28, after: date(2026, 11, 25), calendar: utc)
-                == date(2026, 11, 28, 0)
-        )
-        // Jan 31 noon -> next month is Feb 2026 (28 days), clamped to Feb 28
-        #expect(
-            AntigravityGPUCreditsWindow.nextMonthlyRefillDate(day: 31, after: date(2026, 1, 31), calendar: utc)
-                == date(2026, 2, 28, 0)
-        )
-        // Invalid days return nil
-        #expect(AntigravityGPUCreditsWindow.nextMonthlyRefillDate(day: 0, after: date(2026, 11, 25), calendar: utc) == nil)
-        #expect(AntigravityGPUCreditsWindow.nextMonthlyRefillDate(day: 32, after: date(2026, 11, 25), calendar: utc) == nil)
+    @Test func offNeverRunsColab() async {
+        let (p, spy) = provider(.balance(AntigravityGPUCredits(balanceUnits: 2_608)), shows: false)
+        let snapshot = await p.fetchSnapshot()
+        #expect(spy.calls == 0)
+        #expect(snapshot.colabComputeUnits == nil)
+        #expect(snapshot.windows.count == 2)
     }
 
-    // MARK: - Provider & Visibility Filtering
-
-    @Test func providerNeverCallsGPUSourceWhenOffAndFailsOpenWhenUnavailable() async {
-        let now = date(2026, 11, 25)
-        let usage = AntigravityUsage(
-            buckets: [
-                AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.63, resetsAt: date(2026, 11, 30)),
-                AntigravityBucket(pool: .claudeAndGPT, window: .weekly, remainingFraction: 1.0, resetsAt: nil),
-            ],
-            credits: 0
-        )
-
-        let spyOff = SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: 2_608)))
-        let pOff = AntigravityProvider(
-            source: StubAntigravitySource(captureResult: .usage(usage)),
-            home: .builtIn,
-            gpuCreditsSource: spyOff,
-            gpuCreditsMode: { .off },
-            now: { now }
-        )
-        let snapOff = await pOff.fetchSnapshot()
-        #expect(spyOff.calls == 0)
-        #expect(snapOff.windows.count == 2)
-
-        let spyFail = SpyGPUCreditsSource(reading: .unavailable)
-        let pFail = AntigravityProvider(
-            source: StubAntigravitySource(captureResult: .usage(usage)),
-            home: .builtIn,
-            gpuCreditsSource: spyFail,
-            gpuCreditsMode: { .replaceOtherWeekly },
-            now: { now }
-        )
-        let snapFail = await pFail.fetchSnapshot()
-        #expect(spyFail.calls == 1)
-        #expect(snapFail.freshness == .live)
-        // Unavailable GPU credits falls back to showing Other · Weekly
-        let visibleFail = AntigravityFiveHourWindows.visibleSnapshot(
-            snapFail, showsFiveHourWindows: false, gpuCreditsMode: .replaceOtherWeekly
-        )
-        #expect(visibleFail.windows.map(\.kind) == [
+    /// The balance rides on the reading, not in its windows, so no meter, menu bar, widget,
+    /// phone key or reminder can pick it up.
+    @Test func onCarriesTheBalanceAndAddsNoWindow() async {
+        let (p, spy) = provider(.balance(AntigravityGPUCredits(balanceUnits: 2_349)), shows: true)
+        let snapshot = await p.fetchSnapshot()
+        #expect(spy.calls == 1)
+        #expect(snapshot.colabComputeUnits == 2_349)
+        #expect(snapshot.windows.map(\.kind) == [
             AntigravityProvider.windowKind(.gemini, .weekly),
             AntigravityProvider.windowKind(.claudeAndGPT, .weekly),
         ])
     }
 
-    @Test func replaceOtherWeeklyAndAddModesFilterConsistently() async {
-        let now = date(2026, 11, 25)
-        let usage = AntigravityUsage(
-            buckets: [
-                AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.63, resetsAt: date(2026, 11, 30)),
-                AntigravityBucket(pool: .claudeAndGPT, window: .weekly, remainingFraction: 1.0, resetsAt: nil),
-            ],
-            credits: 0
-        )
-        let spy = SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: 2_608.04)))
-        let provider = AntigravityProvider(
-            source: StubAntigravitySource(captureResult: .usage(usage)),
+    @Test func aColabFailureLeavesTheReadingLiveWithNoBalance() async {
+        let (p, spy) = provider(.unavailable, shows: true)
+        let snapshot = await p.fetchSnapshot()
+        #expect(spy.calls == 1)
+        #expect(snapshot.freshness == .live)
+        #expect(snapshot.colabComputeUnits == nil)
+        #expect(snapshot.windows.count == 2)
+    }
+
+    @Test func aFailedAntigravityReadNeverRunsColab() async {
+        let spy = SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: 1)))
+        let p = AntigravityProvider(
+            source: StubAntigravitySource(captureResult: .failed(.signedOut)),
             home: .builtIn,
             gpuCreditsSource: spy,
-            gpuCreditsMode: { .replaceOtherWeekly },
-            colabTier: { .aiUltra },
-            gpuCreditsRefillDay: { 1 },
-            calendar: utc,
-            now: { now }
+            showsColabCredits: { true }
         )
-        let raw = await provider.fetchSnapshot()
-        #expect(raw.windows.count == 3)
+        _ = await p.fetchSnapshot()
+        #expect(spy.calls == 0)
+    }
 
-        let replaced = AntigravityFiveHourWindows.visibleSnapshot(
-            raw, showsFiveHourWindows: false, gpuCreditsMode: .replaceOtherWeekly
+    @Test func snapshotTransformsKeepTheBalance() {
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity, windows: [], planLabel: nil, capturedAt: Date(),
+            freshness: .live, colabComputeUnits: 12
         )
-        #expect(replaced.windows.map(\.kind) == [
-            AntigravityProvider.windowKind(.gemini, .weekly),
-            AntigravityGPUCreditsWindow.windowKind,
-        ])
+        #expect(snapshot.markedStale(.transient("x")).colabComputeUnits == 12)
+        #expect(snapshot.replacingWindows([]).colabComputeUnits == 12)
+        #expect(snapshot.withAccountEmail("a@b.c").colabComputeUnits == 12)
+        #expect(snapshot.withIdentity(nil).colabComputeUnits == 12)
+        #expect(snapshot.withColabComputeUnits(nil).colabComputeUnits == nil)
+    }
 
-        let added = AntigravityFiveHourWindows.visibleSnapshot(
-            raw, showsFiveHourWindows: false, gpuCreditsMode: .add
-        )
-        #expect(added.windows.map(\.kind) == [
-            AntigravityProvider.windowKind(.gemini, .weekly),
-            AntigravityProvider.windowKind(.claudeAndGPT, .weekly),
-            AntigravityGPUCreditsWindow.windowKind,
-        ])
-
-        let hidden = AntigravityFiveHourWindows.visibleSnapshot(
-            raw, showsFiveHourWindows: false, gpuCreditsMode: .off
-        )
-        #expect(hidden.windows.map(\.kind) == [
-            AntigravityProvider.windowKind(.gemini, .weekly),
-            AntigravityProvider.windowKind(.claudeAndGPT, .weekly),
-        ])
-
-        // Compact row picks up GPU short label cleanly in Replace mode
-        let compact = CompactAccountRowRecipe(
-            snapshot: raw,
-            meterStyle: .default,
-            percentageMode: .remaining,
-            now: now,
-            requiresStandardSection: false,
-            showsCodexSparkCounters: false,
-            showsAntigravityFiveHourWindows: false,
-            antigravityGPUCreditsMode: .replaceOtherWeekly
-        )
-        #expect(compact.shownWindows.map { CompactAccountRowRecipe.shortLabel(for: $0.window.kind) } == ["Gemini wk", "GPU"])
+    @Test func balanceTextRoundsDownAndGroups() {
+        let us = Locale(identifier: "en_US")
+        #expect(ColabBalanceText.units(2_734.54, locale: us) == "2,734")
+        #expect(ColabBalanceText.units(2_349, locale: us) == "2,349")
+        #expect(ColabBalanceText.units(0.9, locale: us) == "0")
+        #expect(ColabBalanceText.units(-3, locale: us) == "0")
+        #expect(ColabBalanceText.spoken(2_349, locale: us) == "Colab GPU balance, 2,349 compute units")
     }
 
     // MARK: - Preferences Round-Trip
 
     @Test func preferencesDefaultOffAndPersistRoundTrip() {
-        let suite = "headroom.test.gpucredits.\(UUID().uuidString)"
+        let suite = "headroom.test.colabcredits.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-
         let prefs = Preferences(defaults: defaults)
-        #expect(prefs.antigravityGPUCreditsMode == .off)
-        #expect(prefs.antigravityColabTier == .aiUltra)
-        #expect(prefs.antigravityGPUCreditsRefillDay == nil)
-
-        prefs.antigravityGPUCreditsMode = .replaceOtherWeekly
-        prefs.antigravityColabTier = .proPlus
-        prefs.antigravityGPUCreditsRefillDay = 15
-
-        #expect(prefs.antigravityGPUCreditsMode == .replaceOtherWeekly)
-        #expect(prefs.antigravityColabTier == .proPlus)
-        #expect(prefs.antigravityGPUCreditsRefillDay == 15)
-
-        prefs.antigravityGPUCreditsRefillDay = nil
-        #expect(prefs.antigravityGPUCreditsRefillDay == nil)
+        #expect(prefs.showsAntigravityColabCredits == false)
+        prefs.showsAntigravityColabCredits = true
+        #expect(Preferences(defaults: defaults).showsAntigravityColabCredits == true)
     }
 
     // MARK: - Per-account Colab command
@@ -322,26 +235,13 @@ struct AntigravityGPUCreditsTests {
 
     /// Each account's card gets the balance its own source read.
     @Test func eachAccountShowsItsOwnColabBalance() async {
-        let usage = AntigravityUsage(
-            buckets: [AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.5, resetsAt: nil)],
-            credits: nil
-        )
-        func snapshot(_ units: Double, home: AntigravityAccountHome) async -> UsageSnapshot {
-            await AntigravityProvider(
-                source: StubAntigravitySource(captureResult: .usage(usage)),
-                home: home,
-                gpuCreditsSource: SpyGPUCreditsSource(reading: .balance(AntigravityGPUCredits(balanceUnits: units))),
-                gpuCreditsMode: { .add },
-                colabTier: { .aiUltra }
-            ).fetchSnapshot()
-        }
-        let main = await snapshot(2_349, home: .builtIn)
-        let extra = await snapshot(2_734.54, home: .isolated(root: "/tmp/headroom-agy/extra"))
-        let gpu = AntigravityGPUCreditsWindow.windowKind
-        let mainUsed = main.windows.first { $0.kind == gpu }?.utilization
-        let extraUsed = extra.windows.first { $0.kind == gpu }?.utilization
-        #expect(mainUsed != nil && extraUsed != nil)
-        #expect(mainUsed != extraUsed)
+        let main = await provider(.balance(AntigravityGPUCredits(balanceUnits: 2_349)), shows: true).0.fetchSnapshot()
+        let extra = await provider(
+            .balance(AntigravityGPUCredits(balanceUnits: 2_734.54)), shows: true,
+            home: .isolated(root: "/tmp/headroom-agy/extra")
+        ).0.fetchSnapshot()
+        #expect(main.colabComputeUnits == 2_349)
+        #expect(extra.colabComputeUnits == 2_734.54)
     }
 
     // MARK: - ColabCLIGPUCreditsSource.runProcess (sleep-safe uptime timeout + SIGTERM grace)
@@ -375,7 +275,9 @@ struct AntigravityGPUCreditsTests {
         let out = ColabCLIGPUCreditsSource.runProcess(
             executable: "/bin/sh",
             arguments: ["-c", script, "sh", marker.path],
-            timeout: 0.15,
+            // Long enough for `sh` to install its trap under a loaded parallel run: at 0.15 s
+            // the SIGTERM could land before the trap existed, and the marker was never written.
+            timeout: 1.0,
             termGrace: 1.5,
             maxBytes: 4_096
         )

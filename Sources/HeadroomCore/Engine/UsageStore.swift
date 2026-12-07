@@ -141,10 +141,9 @@ public final class UsageStore {
     public private(set) var showCodexSparkCountersInWidgets: Bool
     /// Antigravity's "Show 5-hour windows" switch, one value for every surface.
     public private(set) var showsAntigravityFiveHourWindows: Bool
-    /// Antigravity's optional Colab GPU credits mode (`Off` / `Replace Other · Weekly` / `Add`).
-    public private(set) var antigravityGPUCreditsMode: AntigravityGPUCreditsMode
-    public private(set) var antigravityColabTier: ColabComputeTier
-    public private(set) var antigravityGPUCreditsRefillDay: Int?
+    /// Settings › In-App Display › "Show Colab GPU balance" (`Preferences.showsAntigravityColabCredits`).
+    /// Mac popover only: the balance never reaches the menu bar, widgets, phone or reminders.
+    public private(set) var showsAntigravityColabCredits: Bool
     /// KTD14: notification preferences, mirrored so the Notifications pane edits through
     /// the store the way `meterStyle` does.
     public private(set) var useItUpRemindersEnabled: Bool
@@ -391,9 +390,7 @@ public final class UsageStore {
         self.showCodexSparkCountersInApp = preferences.showCodexSparkCountersInApp
         self.showCodexSparkCountersInWidgets = preferences.showCodexSparkCountersInWidgets
         self.showsAntigravityFiveHourWindows = preferences.showsAntigravityFiveHourWindows
-        self.antigravityGPUCreditsMode = preferences.antigravityGPUCreditsMode
-        self.antigravityColabTier = preferences.antigravityColabTier
-        self.antigravityGPUCreditsRefillDay = preferences.antigravityGPUCreditsRefillDay
+        self.showsAntigravityColabCredits = preferences.showsAntigravityColabCredits
         self.useItUpRemindersEnabled = preferences.useItUpRemindersEnabled
         self.bankedResetNotificationsEnabled = preferences.bankedResetNotificationsEnabled
         self.reminderRules = preferences.reminderRules
@@ -829,8 +826,7 @@ public final class UsageStore {
                 from: snapshot(for: id),
                 shouldShow: showCodexSparkCountersInApp
             ),
-            showsFiveHourWindows: showsAntigravityFiveHourWindows,
-            gpuCreditsMode: antigravityGPUCreditsMode
+            showsFiveHourWindows: showsAntigravityFiveHourWindows
         ).fiveHourFirst().windows
     }
 
@@ -854,30 +850,21 @@ public final class UsageStore {
         exportPhoneSyncSnapshot()
     }
 
-    public func setAntigravityGPUCreditsMode(_ mode: AntigravityGPUCreditsMode) {
-        guard antigravityGPUCreditsMode != mode else { return }
-        let wasOff = antigravityGPUCreditsMode == .off
-        preferences.antigravityGPUCreditsMode = mode
-        antigravityGPUCreditsMode = mode
-        exportWidgetSnapshot()
-        exportPhoneSyncSnapshot()
-        if wasOff && mode != .off && providerOrder.contains(.antigravity) {
-            refreshProviderNow(.antigravity)
-        }
-    }
-
-    public func setAntigravityColabTier(_ tier: ColabComputeTier) {
-        guard antigravityColabTier != tier else { return }
-        preferences.antigravityColabTier = tier
-        antigravityColabTier = tier
-        if antigravityGPUCreditsMode != .off && providerOrder.contains(.antigravity) {
+    /// Turning it on reads Antigravity now so the line appears without waiting for a poll.
+    /// Turning it off takes effect on the next read; the popover hides the line at once. No
+    /// phone or widget export: nothing outside the Mac popover shows the balance.
+    public func setShowsAntigravityColabCredits(_ shows: Bool) {
+        guard showsAntigravityColabCredits != shows else { return }
+        preferences.showsAntigravityColabCredits = shows
+        showsAntigravityColabCredits = shows
+        if shows && providerOrder.contains(.antigravity) {
             refreshProviderNow(.antigravity)
         }
     }
 
     /// The `colab` command one Antigravity account reads its GPU credits with
     /// (`Preferences.antigravityColabCommand`). Nil means `colab` for the built-in account and
-    /// no GPU row for an extra one.
+    /// no Colab line for an extra one.
     public func antigravityColabCommand(for accountID: AccountID) -> String? {
         preferences.antigravityColabCommand(for: accountID)
     }
@@ -885,17 +872,7 @@ public final class UsageStore {
     public func setAntigravityColabCommand(_ command: String?, for accountID: AccountID) {
         guard preferences.antigravityColabCommand(for: accountID) != command?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
         preferences.setAntigravityColabCommand(command, for: accountID)
-        if antigravityGPUCreditsMode != .off && providerOrder.contains(.antigravity) {
-            refreshProviderNow(.antigravity)
-        }
-    }
-
-    public func setAntigravityGPUCreditsRefillDay(_ day: Int?) {
-        let normalized = day.flatMap { (1...31).contains($0) ? $0 : nil }
-        guard antigravityGPUCreditsRefillDay != normalized else { return }
-        preferences.antigravityGPUCreditsRefillDay = normalized
-        antigravityGPUCreditsRefillDay = normalized
-        if antigravityGPUCreditsMode != .off && providerOrder.contains(.antigravity) {
+        if showsAntigravityColabCredits && providerOrder.contains(.antigravity) {
             refreshProviderNow(.antigravity)
         }
     }
@@ -1341,8 +1318,7 @@ public final class UsageStore {
                 rules: reminderRules,
                 scope: reminderScope,
                 showCodexSparkCounters: showCodexSparkCountersInApp,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
-                antigravityGPUCreditsMode: antigravityGPUCreditsMode
+                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
             ),
             bankedResetsEnabled: bankedResetNotificationsEnabled
         )
@@ -1454,16 +1430,18 @@ public final class UsageStore {
     }
 
     public func appDisplaySnapshot(for key: AccountKey) -> UsageSnapshot {
-        fiveHourFirst(
+        let display = fiveHourFirst(
             AntigravityFiveHourWindows.visibleSnapshot(
                 filterCodexSparkCounters(
                     from: snapshot(for: key),
                     shouldShow: preferences.showCodexSparkCountersInApp
                 ),
-                showsFiveHourWindows: preferences.showsAntigravityFiveHourWindows,
-                gpuCreditsMode: preferences.antigravityGPUCreditsMode
+                showsFiveHourWindows: preferences.showsAntigravityFiveHourWindows
             )
         )
+        // Read through the observed mirror, so turning the switch off hides the line at once
+        // rather than after the next Antigravity read.
+        return showsAntigravityColabCredits ? display : display.withColabComputeUnits(nil)
     }
 
     public func appDisplaySnapshot(for id: ProviderID) -> UsageSnapshot {
@@ -1521,7 +1499,6 @@ public final class UsageStore {
             widgetProviderSelection: resolvedWidgetProviderSelection(),
             showsCodexSparkCounters: preferences.showCodexSparkCountersInWidgets,
             showsAntigravityFiveHourWindows: preferences.showsAntigravityFiveHourWindows,
-            antigravityGPUCreditsMode: preferences.antigravityGPUCreditsMode,
             apiSpendSnapshots: apiSpendSnapshots,
             apiSpendProviderOrder: apiSpendProviderOrder,
             generatedAt: generatedAt

@@ -476,7 +476,8 @@ struct AccountSectionView: View {
             compactResetNotReadLines: kind?.compactResetNotReadLines ?? [],
             showsWindowState: kind?.showsWindowState ?? true,
             dimsLabels: kind?.dimsWholeRow ?? false,
-            providerID: account.providerID
+            providerID: account.providerID,
+            colabComputeUnits: snapshot.colabComputeUnits
         )
         .padding(.leading, tuning.meterContentInset)
         .padding(.trailing, tuning.meterContentInset)

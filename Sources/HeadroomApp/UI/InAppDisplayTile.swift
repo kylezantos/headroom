@@ -190,7 +190,7 @@ struct InAppDisplayTile: View {
 
     static let antigravityFiveHourTitle = "Show 5-hour windows"
     static let antigravityFiveHourHelp =
-        "Antigravity’s Gemini and Other 5-hour limits, everywhere they appear: the popover, menu bar, widgets, iPhone and reminders. When off, they still show if no weekly limit has a number."
+        "Antigravity’s Gemini and Other 5-hour limits, everywhere they appear: the popover, menu bar, widgets, iPhone and reminders. When off, they still show if no other Antigravity limit has a number."
     static let antigravityOtherWeeklyTitle = "Show Claude & GPT weekly row"
     static let antigravityOtherWeeklyHelp =
         "Antigravity’s Claude and GPT weekly limit. Hidden everywhere: popover, menu bar, widgets, iPhone and reminders."

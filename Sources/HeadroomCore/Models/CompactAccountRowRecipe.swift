@@ -108,6 +108,13 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
     /// CA-P3: a dimmed engine row's "Last read 14 min ago" (or "Not refreshed"), from the
     /// snapshot's capture time, the same words its Standard chip prints.
     public let staleReadLabel: String
+    /// Colab refill plan (KTD7, R5): the whole-unit Colab balance ("2,349") an Antigravity row
+    /// prints in the card's Colab column, beside the meter cells rather than as one of them:
+    /// it is not a window, so it never counts toward `maximumShownWindows`, the "+N" overflow
+    /// or KTD15's limit slot. Set only while the row draws meters and its snapshot carries a
+    /// balance, which `UsageStore.appDisplaySnapshot` drops while "Show Colab GPU balance" is
+    /// off. No bar and no refill countdown; the tooltip and VoiceOver value name it.
+    public let colabBalanceText: String?
 
     public var fallsBackToStandard: Bool { content == .standardFallback }
 
@@ -188,6 +195,7 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
             self.overflowCount = 0
             self.tooltip = ""
             self.accessibilityValue = ""
+            self.colabBalanceText = nil
             return
         }
 
@@ -218,8 +226,26 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
                 showsWindowState: !isRemembered, now: now
             )
         }
-        self.tooltip = lines.map(\.tooltip).joined(separator: "\n")
-        self.accessibilityValue = lines.map(\.spoken).joined(separator: "; ")
+        let colabText = snapshot.providerID == .antigravity
+            ? snapshot.colabComputeUnits.map { ColabBalanceText.units($0, locale: locale) }
+            : nil
+        self.colabBalanceText = colabText
+        // KTD7: the tooltip and VoiceOver value name the balance after the windows.
+        let colabLine = colabText.map { "\(ColabBalanceText.label) \($0) \(ColabBalanceText.term)" }
+        self.tooltip = (lines.map(\.tooltip) + [colabLine].compactMap { $0 }).joined(separator: "\n")
+        self.accessibilityValue = (lines.map(\.spoken) + [colabLine].compactMap { $0 }).joined(separator: "; ")
+    }
+
+    /// KTD7: the Compact card's Colab column header.
+    public static let colabColumnTitle = "Colab"
+
+    /// KTD7: a Compact card header column's words. A card piece with a Colab column drops the
+    /// left/used term ("Gemini 5h") to make room for it; every other card keeps it ("5h left").
+    public static func columnHeader(
+        for kind: WindowKind, percentageMode: UsagePercentageMode, showsColabColumn: Bool
+    ) -> String {
+        let label = shortLabel(for: kind)
+        return showsColabColumn ? label : "\(label) \(percentageMode.term)"
     }
 
     /// One Compact cell under a header column. `ownLabel` is set when the window sits under a

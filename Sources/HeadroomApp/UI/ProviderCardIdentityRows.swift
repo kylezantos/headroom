@@ -477,7 +477,7 @@ struct AccountSectionView: View {
             showsWindowState: kind?.showsWindowState ?? true,
             dimsLabels: kind?.dimsWholeRow ?? false,
             providerID: account.providerID,
-            colabComputeUnits: snapshot.colabComputeUnits
+            colab: entry.colabRecipe(dimmed: dimmed, now: now)
         )
         .padding(.leading, tuning.meterContentInset)
         .padding(.trailing, tuning.meterContentInset)

@@ -121,10 +121,14 @@ struct PopoverView: View {
                 uniquingKeysWith: { first, _ in first }
             )
             : [:]
+        // Colab refill plan (KTD3): read off the observed mirror, and only for Antigravity, so a
+        // typed billing day redraws its card and no other card depends on it.
+        let colabBillingDays = providerID == .antigravity ? store.antigravityColabBillingDays : [:]
         return rows.map { row in
             ProviderAccountEntry(
                 account: row.account, snapshot: store.appDisplaySnapshot(for: row.key), kind: row.kind,
-                lastReadAt: row.isRemembered ? lastReadAt[row.key] : nil
+                lastReadAt: row.isRemembered ? lastReadAt[row.key] : nil,
+                colabBillingDay: colabBillingDays[row.account.id]
             )
         }
     }

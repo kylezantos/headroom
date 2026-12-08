@@ -169,6 +169,17 @@ struct InAppDisplayTile: View {
 
                 if showsAntigravityColabCredits {
                     let antigravityAccounts = store.accounts(for: .antigravity)
+                    // R3: one billing day per Google account, shown for a single account too.
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
+                        ForEach(antigravityAccounts, id: \.key) { account in
+                            ColabBillingDayField(
+                                accountName: store.desktopAccountName(for: account),
+                                stored: store.antigravityColabBillingDay(for: account.id),
+                                commit: { store.setAntigravityColabBillingDay($0, for: account.id) }
+                            )
+                        }
+                        SettingsHelpText(text: Self.colabBillingDayHelp)
+                    }
                     if antigravityAccounts.count > 1 {
                         VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
                             SettingsGroupLabel(Self.antigravityColabCommandsTitle)
@@ -197,6 +208,9 @@ struct InAppDisplayTile: View {
     static let antigravityColabTitle = "Show Colab GPU balance"
     static let antigravityColabHelp =
         "Your Google Colab compute units, read with the colab command-line tool and shown under Antigravity in the popover. It’s a balance, so it has no meter and never appears in the menu bar, widgets, iPhone or reminders."
+
+    static let colabBillingDayHelp =
+        "Colab adds units each month on the day your plan began. With two plans, enter the day the larger one arrives."
 
     static let antigravityColabCommandsTitle = "Colab command per account"
     static let antigravityColabCommandPlaceholder = "Path to this account’s colab command"
@@ -449,6 +463,58 @@ struct InAppDisplayTile: View {
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
     }
+}
+
+/// One Antigravity account's Colab billing day (R3), a whole number 1 to 31. Saved on Return
+/// or when focus leaves the field, like `AntigravityColabCommandField`: empty clears it, and
+/// anything else that is not a day reverts to the saved one.
+struct ColabBillingDayField: View {
+    let accountName: String
+    /// The store's mirror, so a revert and an outside change show the saved day.
+    let stored: Int?
+    let commit: (Int?) -> Void
+
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    /// Wide enough for "31" in the field's rounded border (mockup v2, item 6).
+    private static let fieldWidth: CGFloat = 46
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("Billing day: \(accountName)")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 12)
+            TextField("–", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .multilineTextAlignment(.center)
+                .monospacedDigit()
+                .frame(width: Self.fieldWidth)
+                .focused($focused)
+                .onSubmit(save)
+                .onChange(of: focused) { _, isFocused in if !isFocused { save() } }
+                .accessibilityLabel("Colab billing day for \(accountName)")
+        }
+        .onAppear { text = Self.text(for: stored) }
+        .onChange(of: stored) { _, newValue in if !focused { text = Self.text(for: newValue) } }
+    }
+
+    private func save() {
+        let result = Self.commitResult(for: text, stored: stored)
+        text = Self.text(for: result)
+        if result != stored { commit(result) }
+    }
+
+    /// What committing `text` saves: nil for an empty field, the typed day when it is one
+    /// (`ColabRefillSchedule.billingDay(from:)`), otherwise the saved day unchanged.
+    static func commitResult(for text: String, stored: Int?) -> Int? {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+        return ColabRefillSchedule.billingDay(from: text) ?? stored
+    }
+
+    static func text(for day: Int?) -> String { day.map(String.init) ?? "" }
 }
 
 /// One Antigravity account's `colab` command. Saved on Return or when focus leaves the field.

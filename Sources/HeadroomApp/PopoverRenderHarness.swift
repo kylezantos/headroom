@@ -336,6 +336,7 @@ enum PopoverRenderHarness {
     static func multiStore(for scenario: MultiAccountScenario) -> UsageStore {
         let pairs = popoverPairs(for: scenario)
         let preferences = renderPreferences(mode: .remaining)
+        AppComposition.demoSeedColab(preferences, scenario: scenario)
         for providerID in Set(pairs.map(\.account.providerID)) {
             if let surface = UsageSurface.subscription(for: providerID) {
                 preferences.setSurfaceEnabled(true, for: surface)
@@ -658,6 +659,14 @@ enum PopoverRenderHarness {
                 preferences.setSurfaceEnabled(false, for: .grokSubscription)
             }
         }
+        if pane == .appearance {
+            // Colab refill plan U3: In-App Display offers its Antigravity switches only while
+            // Antigravity is tracked, so the Appearance capture tracks it with the Colab switch
+            // on and a billing day, and the billing-day field and both row switches show.
+            preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+            preferences.showsAntigravityColabCredits = true
+            preferences.setAntigravityColabBillingDay(DemoFixture.antigravityColabBillingDay, for: .primary)
+        }
         if notifications == .custom {
             // The mockup's "Customised" state: both switches on, three rules, 5-hour ticked.
             preferences.useItUpRemindersEnabled = true
@@ -721,7 +730,10 @@ enum PopoverRenderHarness {
                 providers: [
                     DemoUsageProvider(id: .claude, displayName: "Claude", snapshot: snapshot(.claude, DemoFixture.claudeSnapshot)),
                     DemoUsageProvider(id: .codex, displayName: "Codex", snapshot: snapshot(.codex, DemoFixture.codexSnapshot)),
-                ] + (pane == .menuBar ? [
+                ] + (pane == .appearance ? [
+                    DemoUsageProvider(id: .antigravity, displayName: "Antigravity",
+                                      snapshot: DemoFixture.antigravityColabSnapshot()),
+                ] : []) + (pane == .menuBar ? [
                     DemoUsageProvider(id: .grok, displayName: "Grok", snapshot: snapshot(.grok, DemoFixture.grokSnapshot)),
                     DemoUsageProvider(id: .cursor, displayName: "Cursor", snapshot: snapshot(.cursor, DemoFixture.cursorSnapshot)),
                     DemoUsageProvider(id: .antigravity, displayName: "Antigravity", snapshot: snapshot(.antigravity, DemoFixture.antigravitySnapshot)),

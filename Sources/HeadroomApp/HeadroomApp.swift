@@ -1285,6 +1285,7 @@ enum AppComposition {
         prefs.accountTitleInk = demoAccountTitleInk()
         prefs.accountLayout = demoAccountLayout()
         prefs.showsAntigravityOtherWeeklyRow = demoShowsAntigravityOtherWeeklyRow()
+        demoSeedColab(prefs, scenario: scenario)
         prefs.useEmailAsAccountName = ProcessInfo.processInfo.arguments.contains("--email-account-names")
         prefs.expandAccountsHorizontally = !ProcessInfo.processInfo.arguments.contains("--vertical-accounts")
         prefs.showMenuBarPercentage = true
@@ -1433,6 +1434,15 @@ enum AppComposition {
     /// demos and harnesses. Absent reseeds the default (on), as `demoMeterStyle` does.
     static func demoShowsAntigravityOtherWeeklyRow(arguments: [String] = CommandLine.arguments) -> Bool {
         !arguments.contains("--hide-antigravity-other-weekly")
+    }
+
+    /// Colab refill plan U3: `six-providers` poses the Colab line, so the demo and the render
+    /// harness turn "Show Colab GPU balance" on and type the built-in account's billing day.
+    /// Every other scenario keeps the default (off, no day).
+    static func demoSeedColab(_ prefs: Preferences, scenario: DemoFixture.MultiAccountScenario) {
+        guard scenario == .sixProviders else { return }
+        prefs.showsAntigravityColabCredits = true
+        prefs.setAntigravityColabBillingDay(DemoFixture.antigravityColabBillingDay, for: .primary)
     }
 
     /// One provider instance per configured account, in registry order (built-in first).

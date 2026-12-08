@@ -34,6 +34,9 @@ struct CompactAccountRow: View {
     /// The card header's columns. Each window sits under its own kind, so an account showing
     /// only a weekly window keeps it under "wk" beside its neighbours.
     let columns: [WindowKind]
+    /// KTD7: the card piece has a Colab column, so every row holds its slot, printed or not,
+    /// and the meter cells stay under their headers.
+    var showsColabColumn: Bool = false
     let bankedResets: Int?
     let percentageMode: UsagePercentageMode
     let now: Date
@@ -49,6 +52,10 @@ struct CompactAccountRow: View {
     /// One fixed width per cell, Segmented's 38pt gauge plus the 15pt "100%" column, so cells
     /// and header labels line up down the card whatever each row shows.
     static let cellWidth: CGFloat = 84
+    /// KTD7 (mockup v2, item 5): the Colab column, sized for a four-digit grouped balance
+    /// ("2,349") in the cells' 15pt numeral. A five-digit one spills into the 12pt gap before
+    /// it rather than truncating.
+    static let colabColumnWidth: CGFloat = 48
 
     var body: some View {
         let _ = BenchCounters.hit("CompactAccountRow")
@@ -128,7 +135,22 @@ struct CompactAccountRow: View {
                         .frame(width: Self.cellWidth, alignment: .trailing)
                 }
             }
+            if showsColabColumn {
+                colabCell
+            }
         }
+    }
+
+    /// KTD7 (R5): the balance alone, in the cells' numeral (`UsageBarView`'s Compact cell,
+    /// 15 semibold), with no bar and no countdown. Blank on a row without one, so the
+    /// column keeps its place.
+    private var colabCell: some View {
+        Text(recipe.colabBalanceText ?? "")
+            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+            .foregroundStyle(recipe.isDimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            .lineLimit(1)
+            .fixedSize()
+            .frame(width: Self.colabColumnWidth, alignment: .trailing)
     }
 
     private var tooltip: String {
@@ -200,7 +222,8 @@ private struct CompactIdentityLayout: Layout {
 
 /// The Compact card's one header line (Kyle, 2026-10-13): the provider's name over the account
 /// names, and each column's window name with the left/used term ("5h left", "wk used")
-/// right-aligned over its numbers, all in tertiary 11pt above one hairline. Every label sits over
+/// right-aligned over its numbers (KTD7: "Gemini 5h", "Other 5h", "Colab" when the piece has a
+/// Colab column), all in tertiary 11pt above one hairline. Every label sits over
 /// what it describes, and a split card's second piece still says whose accounts it holds. Fixed
 /// height, because the column planner counts it once per card piece.
 struct CompactCardHeader: View {
@@ -208,6 +231,9 @@ struct CompactCardHeader: View {
     let providerName: String
     let columns: [WindowKind]
     let percentageMode: UsagePercentageMode
+    /// KTD7: a "Colab" column after the windows, when any row in this card piece prints a
+    /// balance. The window headers then drop their left/used term to make room.
+    var showsColabColumn: Bool = false
 
     /// 16pt line, 6pt to the hairline, 4pt to the first row.
     static let height: CGFloat = 26
@@ -224,9 +250,15 @@ struct CompactCardHeader: View {
                 Spacer(minLength: 0)
                 HStack(spacing: CompactAccountRow.cellGap) {
                     ForEach(Array(columns.enumerated()), id: \.offset) { _, kind in
-                        Text("\(CompactAccountRowRecipe.shortLabel(for: kind)) \(percentageMode.term)")
+                        Text(CompactAccountRowRecipe.columnHeader(
+                            for: kind, percentageMode: percentageMode, showsColabColumn: showsColabColumn))
                             .lineLimit(1)
                             .frame(width: CompactAccountRow.cellWidth, alignment: .trailing)
+                    }
+                    if showsColabColumn {
+                        Text(CompactAccountRowRecipe.colabColumnTitle)
+                            .lineLimit(1)
+                            .frame(width: CompactAccountRow.colabColumnWidth, alignment: .trailing)
                     }
                 }
             }

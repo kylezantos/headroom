@@ -31,7 +31,17 @@ struct ProviderAccountEntry: Identifiable {
     /// carried here so the row draws its "Last read …" tag without a store read of its own.
     /// Nil on every engine row.
     var lastReadAt: Date? = nil
+    /// Colab refill plan (KTD3): the account's typed Colab billing day, read off
+    /// `UsageStore.antigravityColabBillingDays` (the observed mirror) so a new day redraws the
+    /// refill countdown on the next pass with no refresh. Nil off Antigravity.
+    var colabBillingDay: Int? = nil
     var id: AccountID { account.id }
+
+    /// The account's Colab line (`ColabBalanceRecipe`), or nil when its reading carries no
+    /// balance (off Antigravity, or "Show Colab GPU balance" off).
+    func colabRecipe(dimmed: Bool, now: Date) -> ColabBalanceRecipe? {
+        ColabBalanceRecipe(snapshot: snapshot, billingDay: colabBillingDay, dimmed: dimmed, now: now)
+    }
     var isRemembered: Bool { kind == .remembered }
 }
 
@@ -353,9 +363,10 @@ struct ProviderCardView: View {
                 multiAccountBody
             } else if let recipe = singleAccountCompactRecipe {
                 let columns = recipe.shownWindows.map(\.window.kind)
+                let showsColab = recipe.colabBalanceText != nil
                 VStack(alignment: .leading, spacing: 0) {
                     CompactCardHeader(providerID: providerID, providerName: displayName, columns: columns,
-                                      percentageMode: percentageMode)
+                                      percentageMode: percentageMode, showsColabColumn: showsColab)
                     compactRow(
                         for: primaryEntry,
                         recipe: recipe,
@@ -363,7 +374,8 @@ struct ProviderCardView: View {
                         // MB4: Compact's single-account row says it too.
                         showsMenuBarSourceGlyph: singleAccountFeedsMenuBar(primaryEntry),
                         providerAccounts: entries.map(\.account),
-                        columns: columns
+                        columns: columns,
+                        showsColabColumn: showsColab
                     )
                 }
             } else {
@@ -902,25 +914,35 @@ struct ProviderCardView: View {
                 antigravityRowVisibility: antigravityRowVisibility
             )
             : nil
+        let drawn = inFragment(entries)
+        // Each row's recipe once per pass, shared by the Colab column decision and the row.
+        let compactRecipes: [AccountID: CompactAccountRowRecipe] = isCompact
+            ? Dictionary(
+                drawn.compactMap { entry in compactRecipe(for: entry).map { (entry.id, $0) } },
+                uniquingKeysWith: { first, _ in first })
+            : [:]
+        // KTD7: the piece gets a Colab column when any of its rows prints a balance.
+        let showsColab = compactRecipes.values.contains { $0.colabBalanceText != nil }
         return VStack(alignment: .leading, spacing: 0) {
             if let columns {
                 CompactCardHeader(providerID: providerID, providerName: displayName, columns: columns,
-                                  percentageMode: percentageMode)
+                                  percentageMode: percentageMode, showsColabColumn: showsColab)
             }
             ColumnItemsStack(
                 spacing: isCompact ? CompactAccountRow.rowGap : tuning.accountGap,
                 report: onMeasureColumnItem
             ) {
-                ForEach(inFragment(entries)) { entry in
+                ForEach(drawn) { entry in
                     Group {
-                        if isCompact, let recipe = compactRecipe(for: entry) {
+                        if isCompact, let recipe = compactRecipes[entry.id] {
                             compactRow(
                                 for: entry,
                                 recipe: recipe,
                                 isMenuBarAccount: isMainAccountRow(entry),
                                 showsMenuBarSourceGlyph: feedsMenuBar(entry.account),
                                 providerAccounts: providerAccounts,
-                                columns: columns ?? recipe.shownWindows.map(\.window.kind)
+                                columns: columns ?? recipe.shownWindows.map(\.window.kind),
+                                showsColabColumn: showsColab
                             )
                         } else {
                             accountSection(
@@ -978,7 +1000,8 @@ struct ProviderCardView: View {
         isMenuBarAccount: Bool,
         showsMenuBarSourceGlyph: Bool = false,
         providerAccounts: [ProviderAccount],
-        columns: [WindowKind]
+        columns: [WindowKind],
+        showsColabColumn: Bool = false
     ) -> some View {
         let account = entry?.account ?? primaryAccount
         // The single-account card titles itself the way `accountIdentityRow` does.
@@ -1003,6 +1026,7 @@ struct ProviderCardView: View {
             showsMenuBarSourceGlyph: showsMenuBarSourceGlyph,
             recipe: recipe,
             columns: columns,
+            showsColabColumn: showsColabColumn,
             bankedResets: entry?.snapshot.bankedResets,
             percentageMode: percentageMode,
             now: now,
@@ -1285,7 +1309,8 @@ struct ProviderCardView: View {
             meterStyle: meterStyle,
             arrivalKey: meterArrivalKey,
             providerID: providerID,
-            colabComputeUnits: snapshot.colabComputeUnits
+            colab: ColabBalanceRecipe(
+                snapshot: snapshot, billingDay: primaryEntry?.colabBillingDay, dimmed: dimmed, now: now)
         )
         .padding(.leading, tuning.meterContentInset)
         .padding(.trailing, tuning.meterContentInset)
@@ -2284,9 +2309,10 @@ struct UsageBarsStack: View {
     var dimsLabels: Bool = false
     /// CA-P4: names the provider in an empty row's tooltip.
     var providerID: ProviderID? = nil
-    /// The Antigravity account's Colab balance (`UsageSnapshot.colabComputeUnits`, already
-    /// nil when Settings turns it off). Drawn as one number line under the meters.
-    var colabComputeUnits: Double? = nil
+    /// The Antigravity account's Colab line (`UsageSnapshot.colabComputeUnits`, already nil
+    /// when Settings turns it off), decided by Core's `ColabBalanceRecipe`. Drawn as one number
+    /// line under the meters (`ColabBalanceRow`, KTD4).
+    var colab: ColabBalanceRecipe? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.headroomTuning) private var tuning
@@ -2333,8 +2359,8 @@ struct UsageBarsStack: View {
                     )
                     .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
                 }
-                if let colabComputeUnits {
-                    ColabBalanceRow(units: colabComputeUnits, meterStyle: meterStyle, dimmed: dimmed || dimsLabels)
+                if let colab {
+                    ColabBalanceRow(recipe: colab, dimmed: dimmed, dimsLabels: dimsLabels)
                         .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
                 }
             }
@@ -2347,55 +2373,9 @@ struct UsageBarsStack: View {
             )
             .animation(
                 HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
-                value: colabComputeUnits == nil
+                value: colab == nil
             )
         }
-    }
-}
-
-/// The Colab balance under an Antigravity account's meters: the meter row's label and numeral
-/// type with no gauge, because a balance has no limit to fill against and no reset. The
-/// number ends on the meters' numeral axis; "units" sits where they print "left" and may run
-/// past the reserved suffix column, which is sized for the meters' terms (CA-P11).
-struct ColabBalanceRow: View {
-    let units: Double
-    let meterStyle: MeterStyle
-    let dimmed: Bool
-
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.headroomTuning) private var tuning
-
-    var body: some View {
-        let percentWeight = HeadroomTuning.weight(tuning.percentWeight)
-        HStack(alignment: .firstTextBaseline, spacing: tuning.meterGap) {
-            Text(ColabBalanceText.label)
-                .font(.system(size: tuning.labelSize, weight: HeadroomTuning.weight(tuning.labelWeight)))
-                .foregroundStyle(dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(ProviderStyle.meterLabelInk(scheme: scheme)))
-                .lineLimit(1)
-                // OA1: the same optical leading the meter labels above take, so "Colab" starts
-                // on their x rather than its round C sitting ~2pt in.
-                .widgetOpticalLeading(
-                    ColabBalanceText.label, size: tuning.labelSize, weight: HeadroomTuning.weight(tuning.labelWeight)
-                )
-            Spacer(minLength: tuning.meterGap)
-            HStack(alignment: .firstTextBaseline, spacing: MeterSuffixColumn.gap) {
-                Text(ColabBalanceText.units(units))
-                    .font(.system(size: tuning.percentSize, weight: percentWeight).monospacedDigit())
-                    .foregroundStyle(dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-                MeterSuffixLabel(term: "", isVisible: false)
-                    .overlay(alignment: .leading) {
-                        Text(ColabBalanceText.term)
-                            .font(.system(size: MeterSuffixColumn.size))
-                            .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-            }
-            .fixedSize()
-        }
-        .help(ColabBalanceText.help)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ColabBalanceText.spoken(units))
     }
 }
 

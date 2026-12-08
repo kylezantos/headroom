@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Observation
 @testable import HeadroomCore
 
 /// U6 test scenarios: concurrent population, per-provider isolation, continuity on
@@ -2031,6 +2032,107 @@ struct UsageStoreTests {
         #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == nil)
     }
 
+    /// Colab refill plan R5: with the switch on, a runtime running and a billing day typed, the
+    /// menu bar, the widget projection and use-it-up reminders read exactly what they read
+    /// with no Colab at all. Only the app snapshot carries the balance.
+    @Test func colabBalanceRuntimeAndBillingDayReachNoMenuBarWidgetOrReminder() async {
+        let now = Date()
+        let rows = UsageSnapshot(
+            providerID: .antigravity,
+            windows: [
+                UsageWindow(kind: .other("Gemini 5h"), utilization: 90, resetsAt: now.addingTimeInterval(3_600)),
+                UsageWindow(kind: .other("Gemini weekly"), utilization: 20, resetsAt: now.addingTimeInterval(2 * 86_400)),
+                UsageWindow(kind: .other("Other 5h"), utilization: 80, resetsAt: now.addingTimeInterval(3_600)),
+                UsageWindow(kind: .other("Other weekly"), utilization: 10, resetsAt: now.addingTimeInterval(2 * 86_400)),
+            ],
+            planLabel: "1,200 credits", capturedAt: now, freshness: .live)
+        let withColab = UsageSnapshot(
+            providerID: .antigravity, windows: rows.windows, planLabel: rows.planLabel,
+            capturedAt: rows.capturedAt, freshness: .live,
+            colabComputeUnits: 2_349, colabActiveRuntimes: 1, colabUnitsPerHour: 13)
+        func makeStore(colab: Bool) async -> UsageStore {
+            let preferences = freshPreferences()
+            preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+            preferences.menuBarFillSource = .providers([.antigravity])
+            if colab {
+                preferences.showsAntigravityColabCredits = true
+                preferences.setAntigravityColabBillingDay(10, for: .primary)
+            }
+            let store = UsageStore(providers: [
+                StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: colab ? withColab : rows),
+            ], preferences: preferences)
+            await store.refreshAll()
+            return store
+        }
+        let plain = await makeStore(colab: false)
+        let colab = await makeStore(colab: true)
+        #expect(colab.appDisplaySnapshot(for: .antigravity).colabComputeUnits == 2_349)
+        #expect(colab.antigravityColabBillingDay(for: .primary) == 10)
+
+        #expect(colab.menuBarMeters == plain.menuBarMeters)
+        #expect(colab.menuBarSummary == plain.menuBarSummary)
+
+        func widgets(_ store: UsageStore) -> WidgetSnapshotEnvelope {
+            WidgetSnapshotProjector.project(
+                snapshots: [.antigravity: store.snapshot(for: .antigravity)],
+                providerOrder: [.antigravity], displayNames: [.antigravity: "Antigravity"],
+                renewalDate: { _ in nil }, widgetsEnabled: true, generatedAt: now)
+        }
+        #expect(widgets(colab) == widgets(plain))
+
+        let settings = UseItUpSettings(
+            isEnabled: true, rules: [ReminderRule(amount: 3, unit: .days, threshold: 1)],
+            scope: Set(ReminderScope.allCases), showCodexSparkCounters: false)
+        func reminders(_ store: UsageStore) -> [UseItUpProposal] {
+            UseItUpEvaluator.evaluate(
+                snapshot: store.snapshot(for: .antigravity),
+                account: AccountKey(providerID: .antigravity, accountID: .primary),
+                settings: settings, ledger: [], now: now)
+        }
+        #expect(!reminders(plain).isEmpty)
+        #expect(reminders(colab) == reminders(plain))
+    }
+
+    /// Colab refill plan KTD3: typing a billing day changes the observed mirror, and the
+    /// line's recipe read from it gains the countdown on the next pass, with no new read.
+    @Test func typingABillingDayRedrawsTheColabLineWithoutARead() async throws {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.showsAntigravityColabCredits = true
+        let rows = antigravityRows()
+        let provider = CountingSnapshotProvider(
+            id: .antigravity,
+            snapshot: UsageSnapshot(
+                providerID: .antigravity, windows: rows.windows, planLabel: nil,
+                capturedAt: rows.capturedAt, freshness: .live, colabComputeUnits: 2_349.7))
+        let store = UsageStore(providers: [provider], preferences: preferences)
+        await store.refreshAll()
+        let reads = provider.fetchCount
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9)))
+        func line() -> ColabBalanceRecipe? {
+            ColabBalanceRecipe(
+                snapshot: store.appDisplaySnapshot(for: .antigravity),
+                billingDay: store.antigravityColabBillingDays[.primary],
+                dimmed: false, now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+        }
+        #expect(line()?.numberText == "2,349")
+        #expect(line()?.countdownText == nil)
+
+        let changed = ObservationFlag()
+        withObservationTracking { _ = store.antigravityColabBillingDays } onChange: { changed.set() }
+        store.setAntigravityColabBillingDay(10, for: .primary)
+        #expect(changed.isSet)
+        #expect(line()?.countdownText == "3d")
+        #expect(line()?.tooltipText == "Refills Dec 10. Unused units carry over.")
+        #expect(provider.fetchCount == reads)
+
+        store.setAntigravityColabBillingDay(nil, for: .primary)
+        #expect(line()?.countdownText == nil)
+    }
+
     /// KTD3: each Antigravity account's billing day is observed on the store, so the card
     /// redraws at once; one account's day never shows on another, and the next refill day
     /// follows the typed day.
@@ -3284,4 +3386,28 @@ private final class AccountMutableStubProvider: UsageProvider, @unchecked Sendab
 private struct SignOutTestStorage: AccountStorageManaging {
     func ensureDirectories(for account: ProviderAccount) -> Result<Void, AccountStorageFailure> { .success(()) }
     func removeDirectories(for account: ProviderAccount) async -> Result<Void, AccountStorageFailure> { .success(()) }
+}
+
+/// Colab refill plan U3: serves one snapshot and counts the reads, so a test can show a
+/// change redrew without one.
+private final class CountingSnapshotProvider: UsageProvider, @unchecked Sendable {
+    let id: ProviderID
+    let displayName = "Counting"
+    private let snapshot: UsageSnapshot
+    private let lock = NSLock()
+    private var count = 0
+    var fetchCount: Int { lock.withLock { count } }
+    init(id: ProviderID, snapshot: UsageSnapshot) { self.id = id; self.snapshot = snapshot }
+    func fetchSnapshot() async -> UsageSnapshot {
+        lock.withLock { count += 1 }
+        return snapshot
+    }
+}
+
+/// Records that `withObservationTracking`'s change handler ran.
+private final class ObservationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }

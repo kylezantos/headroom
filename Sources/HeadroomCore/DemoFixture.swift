@@ -858,7 +858,9 @@ extension DemoFixture {
                 demoAccount(provider: .codex, id: "codex-main", label: "Personal", plan: "Prolite", fiveHour: 9, weekly: 36, builtIn: true),
                 builtInProviderPair(provider: .grok, snapshot: grokSnapshot),
                 builtInProviderPair(provider: .cursor, snapshot: cursorSnapshot),
-                builtInProviderPair(provider: .antigravity, snapshot: antigravitySnapshot),
+                // Colab refill plan U3: a Colab balance with one runtime running; the demo and
+                // the render harness turn the switch on and type a billing day for it.
+                builtInProviderPair(provider: .antigravity, snapshot: antigravityColabSnapshot()),
                 builtInProviderPair(provider: .copilot, snapshot: copilotSnapshot),
                 builtInProviderPair(provider: .opencode, snapshot: opencodeSnapshot),
             ]

@@ -320,6 +320,100 @@ struct PopoverColumnsSizingTests {
         #expect(hidden?.map(\.persistentID) == ["other:Gemini weekly", "other:Other 5h"])
     }
 
+    // MARK: Colab line (Colab refill plan U3)
+
+    private func colabStore(billingDay: Int?, showsColab: Bool = true) async -> UsageStore {
+        let suite = "headroom.tests.colab.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let preferences = Preferences(defaults: defaults)
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.showsAntigravityColabCredits = showsColab
+        if let billingDay { preferences.setAntigravityColabBillingDay(billingDay, for: .primary) }
+        let store = UsageStore(
+            providers: [
+                DemoUsageProvider(id: .claude, displayName: "Claude", snapshot: DemoFixture.claudeSnapshot),
+                DemoUsageProvider(id: .antigravity, displayName: "Antigravity",
+                                  snapshot: DemoFixture.antigravityColabSnapshot()),
+            ],
+            preferences: preferences
+        )
+        await store.refreshAll()
+        return store
+    }
+
+    /// KTD3: the card's entries carry Antigravity's typed billing day from the store's mirror,
+    /// so a new day changes the line's recipe on the next pass. Other providers carry none.
+    @Test func cardEntriesCarryTheColabBillingDayFromTheStore() async throws {
+        let store = await colabStore(billingDay: nil)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9)))
+
+        let before = try #require(PopoverView.accountEntries(for: .antigravity, in: store).first)
+        #expect(before.colabBillingDay == nil)
+        let line = try #require(before.colabRecipe(dimmed: false, now: now))
+        #expect(line.countdownText == nil)
+        #expect(line.spokenText.contains("2,349") || line.spokenText.contains("2349"))
+
+        store.setAntigravityColabBillingDay(10, for: .primary)
+        let after = try #require(PopoverView.accountEntries(for: .antigravity, in: store).first)
+        #expect(after.colabBillingDay == 10)
+        let refill = try #require(after.colabRecipe(dimmed: false, now: now))
+        #expect(refill.countdownText == "3d")
+        // R4: the tooltip explains the refill and carry-over, then Colab's running report.
+        #expect(refill.tooltipText?.hasPrefix("Refills ") == true)
+        #expect(refill.tooltipText?.contains("Unused units carry over.") == true)
+        #expect(refill.tooltipText?.contains("1 runtime running, 13 units an hour.") == true)
+        // A dimmed (kept) balance keeps its countdown but never the running report.
+        let dimmed = try #require(after.colabRecipe(dimmed: true, now: now))
+        #expect(dimmed.countdownText == "3d")
+        #expect(dimmed.tooltipText?.contains("runtime") == false)
+
+        #expect(PopoverView.accountEntries(for: .claude, in: store).allSatisfy { $0.colabBillingDay == nil })
+        #expect(PopoverView.accountEntries(for: .claude, in: store).first?.colabRecipe(dimmed: false, now: now) == nil)
+    }
+
+    /// R1: with the switch off the display snapshot drops the balance, so there is no line even
+    /// with a billing day typed.
+    @Test func noColabLineWhileTheSwitchIsOff() async throws {
+        let store = await colabStore(billingDay: 10, showsColab: false)
+        let entry = try #require(PopoverView.accountEntries(for: .antigravity, in: store).first)
+        #expect(entry.colabBillingDay == 10)
+        #expect(entry.colabRecipe(dimmed: false, now: Date()) == nil)
+    }
+
+    /// KTD7 / risks: the Colab column is not a window, so Compact's header columns and the
+    /// planner's repeated header height are the same with the switch on or off.
+    @Test func colabColumnChangesNoCompactColumnOrHeaderHeight() async throws {
+        let on = await colabStore(billingDay: 10)
+        let off = await colabStore(billingDay: 10, showsColab: false)
+        let onEntries = PopoverView.accountEntries(for: .antigravity, in: on)
+        let offEntries = PopoverView.accountEntries(for: .antigravity, in: off)
+        #expect(ProviderCardView.compactColumns(entries: onEntries, showsCodexSparkCounters: false)
+            == ProviderCardView.compactColumns(entries: offEntries, showsCodexSparkCounters: false))
+        let slotsOn = ProviderCardView.columnSlots(
+            providerID: .antigravity, entries: onEntries, capabilityStatus: nil, accountLayout: .compact)
+        let slotsOff = ProviderCardView.columnSlots(
+            providerID: .antigravity, entries: offEntries, capabilityStatus: nil, accountLayout: .compact)
+        #expect(slotsOn == slotsOff)
+    }
+
+    /// R3: the Settings field saves a whole day 1 to 31, clears on empty and reverts anything
+    /// else to the saved day.
+    @Test func billingDayFieldCommitsValidDaysClearsOnEmptyAndRevertsTheRest() {
+        #expect(ColabBillingDayField.commitResult(for: "10", stored: nil) == 10)
+        #expect(ColabBillingDayField.commitResult(for: " 31 ", stored: 4) == 31)
+        #expect(ColabBillingDayField.commitResult(for: "", stored: 4) == nil)
+        #expect(ColabBillingDayField.commitResult(for: "   ", stored: 4) == nil)
+        #expect(ColabBillingDayField.commitResult(for: "32", stored: 4) == 4)
+        #expect(ColabBillingDayField.commitResult(for: "0", stored: nil) == nil)
+        #expect(ColabBillingDayField.commitResult(for: "tenth", stored: 9) == 9)
+        #expect(ColabBillingDayField.commitResult(for: "1.5", stored: 9) == 9)
+        #expect(ColabBillingDayField.text(for: 7) == "7")
+        #expect(ColabBillingDayField.text(for: nil) == "")
+    }
+
     @Test func aSingleAccountCardIsOneWholeSlot() {
         let slots = ProviderCardView.columnSlots(providerID: .codex, entries: entries(.codex, 1), capabilityStatus: nil)
         #expect(slots.map(\.id) == ["card:codex"])

@@ -285,23 +285,3 @@ public struct ColabCLIGPUCreditsSource: AntigravityGPUCreditsSource {
         return CommandOutput(exitCode: process.terminationStatus, stdout: captured)
     }
 }
-
-/// The words and number the popover's Colab line prints (`UsageSnapshot.colabComputeUnits`).
-/// A balance with no limit and no reset, so it has no percentage, meter or countdown.
-public enum ColabBalanceText {
-    public static let label = "Colab GPU"
-    /// Printed after the number in the suffix column, where a meter prints "left".
-    public static let term = "units"
-    public static let help =
-        "Your Google Colab compute-unit balance, read with the colab command-line tool. Colab reports no limit or reset, so there is no meter."
-
-    /// Whole units, rounded down so the line never claims more than the account holds.
-    public static func units(_ value: Double, locale: Locale = .current) -> String {
-        let whole = max(0, value.rounded(.down))
-        return whole.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(locale))
-    }
-
-    public static func spoken(_ value: Double, locale: Locale = .current) -> String {
-        "\(label) balance, \(units(value, locale: locale)) compute units"
-    }
-}

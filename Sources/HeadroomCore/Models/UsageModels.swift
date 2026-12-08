@@ -499,6 +499,13 @@ public struct UsageSnapshot: Sendable, Equatable {
     /// bar, widget, phone or reminder reads it. Only the Mac popover's Standard card shows
     /// it. Nil when off, unread, or for any other provider.
     public let colabComputeUnits: Double?
+    /// Colab's running report from the same `colab usage` read as `colabComputeUnits`: active
+    /// runtimes and their units an hour (KTD2, Colab refill plan). It describes the moment of
+    /// the read, for the Mac tooltip only: the continuity cache never keeps it, a balance
+    /// kept from an earlier read has none, and it never enters the phone capture. Nil when
+    /// Colab reported none or there is no balance.
+    public let colabActiveRuntimes: Int?
+    public let colabUnitsPerHour: Double?
 
     /// KTD7 (OpenCode plan): a stored value, so its raw value is permanent once shipped.
     public enum PlanStatus: String, Sendable, Equatable, Codable {
@@ -528,7 +535,9 @@ public struct UsageSnapshot: Sendable, Equatable {
         freshness: Freshness,
         identity: AccountIdentityOutcome? = nil,
         planStatus: PlanStatus? = nil,
-        colabComputeUnits: Double? = nil
+        colabComputeUnits: Double? = nil,
+        colabActiveRuntimes: Int? = nil,
+        colabUnitsPerHour: Double? = nil
     ) {
         self.providerID = providerID
         self.windows = windows
@@ -541,6 +550,8 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.identity = identity
         self.planStatus = planStatus
         self.colabComputeUnits = colabComputeUnits
+        self.colabActiveRuntimes = colabActiveRuntimes
+        self.colabUnitsPerHour = colabUnitsPerHour
     }
 
     /// `--probe-codex` line. Three live states stay distinguishable: an integer
@@ -601,7 +612,9 @@ public struct UsageSnapshot: Sendable, Equatable {
             freshness: .stale(reason),
             identity: identity,
             planStatus: planStatus,
-            colabComputeUnits: colabComputeUnits
+            colabComputeUnits: colabComputeUnits,
+            colabActiveRuntimes: colabActiveRuntimes,
+            colabUnitsPerHour: colabUnitsPerHour
         )
     }
 
@@ -618,7 +631,9 @@ public struct UsageSnapshot: Sendable, Equatable {
             freshness: freshness,
             identity: identity,
             planStatus: planStatus,
-            colabComputeUnits: colabComputeUnits
+            colabComputeUnits: colabComputeUnits,
+            colabActiveRuntimes: colabActiveRuntimes,
+            colabUnitsPerHour: colabUnitsPerHour
         )
     }
 
@@ -634,13 +649,17 @@ public struct UsageSnapshot: Sendable, Equatable {
             freshness: freshness,
             identity: identity,
             planStatus: planStatus,
-            colabComputeUnits: colabComputeUnits
+            colabComputeUnits: colabComputeUnits,
+            colabActiveRuntimes: colabActiveRuntimes,
+            colabUnitsPerHour: colabUnitsPerHour
         )
     }
 
-    /// The same reading with a different Colab balance (nil hides the line).
+    /// The same reading with a different Colab balance. Nil hides the line and drops the
+    /// running report with it; a new balance keeps the running report.
     public func withColabComputeUnits(_ units: Double?) -> UsageSnapshot {
-        guard units != colabComputeUnits else { return self }
+        let clearsRunning = units == nil && (colabActiveRuntimes != nil || colabUnitsPerHour != nil)
+        guard units != colabComputeUnits || clearsRunning else { return self }
         return UsageSnapshot(
             providerID: providerID,
             windows: windows,
@@ -652,7 +671,9 @@ public struct UsageSnapshot: Sendable, Equatable {
             freshness: freshness,
             identity: identity,
             planStatus: planStatus,
-            colabComputeUnits: units
+            colabComputeUnits: units,
+            colabActiveRuntimes: units == nil ? nil : colabActiveRuntimes,
+            colabUnitsPerHour: units == nil ? nil : colabUnitsPerHour
         )
     }
 
@@ -670,7 +691,9 @@ public struct UsageSnapshot: Sendable, Equatable {
             freshness: freshness ?? self.freshness,
             identity: identity,
             planStatus: planStatus,
-            colabComputeUnits: colabComputeUnits
+            colabComputeUnits: colabComputeUnits,
+            colabActiveRuntimes: colabActiveRuntimes,
+            colabUnitsPerHour: colabUnitsPerHour
         )
     }
 }

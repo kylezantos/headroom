@@ -34,6 +34,7 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         static let showsAntigravityOtherWeeklyRow = "showsAntigravityOtherWeeklyRow"
         static let showsAntigravityColabCredits = "showsAntigravityColabCredits"
         static let antigravityColabCommands = "antigravityColabCommands"
+        static let antigravityColabBillingDays = "antigravityColabBillingDays"
         static let antigravityStoppedClient = "antigravityStoppedClient"
         static let antigravitySignedOut = "antigravitySignedOut"
         static let syncToIPhoneEnabled = "syncToIPhoneEnabled"
@@ -337,6 +338,35 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         if let trimmed, !trimmed.isEmpty { commands[accountID.raw] = trimmed } else { commands[accountID.raw] = nil }
         if commands.isEmpty { defaults.removeObject(forKey: Key.antigravityColabCommands) }
         else { defaults.set(commands, forKey: Key.antigravityColabCommands) }
+    }
+
+    /// The day of the month each Antigravity account's Google account gets its Colab grant,
+    /// typed by the user and keyed by account ID (KTD3, Colab refill plan). The only source of
+    /// the Colab line's refill countdown: Colab reports no date. Values outside 1...31 are
+    /// never stored and never read.
+    public var antigravityColabBillingDays: [AccountID: Int] {
+        var days: [AccountID: Int] = [:]
+        for (raw, day) in storedColabBillingDays where ColabRefillSchedule.billingDays.contains(day) {
+            days[AccountID(raw)] = day
+        }
+        return days
+    }
+
+    public func antigravityColabBillingDay(for accountID: AccountID) -> Int? {
+        storedColabBillingDays[accountID.raw].flatMap { ColabRefillSchedule.billingDays.contains($0) ? $0 : nil }
+    }
+
+    /// Nil or a day outside 1...31 clears the entry.
+    public func setAntigravityColabBillingDay(_ day: Int?, for accountID: AccountID) {
+        var days = storedColabBillingDays
+        if let day, ColabRefillSchedule.billingDays.contains(day) { days[accountID.raw] = day }
+        else { days[accountID.raw] = nil }
+        if days.isEmpty { defaults.removeObject(forKey: Key.antigravityColabBillingDays) }
+        else { defaults.set(days, forKey: Key.antigravityColabBillingDays) }
+    }
+
+    private var storedColabBillingDays: [String: Int] {
+        (defaults.dictionary(forKey: Key.antigravityColabBillingDays) as? [String: Int]) ?? [:]
     }
 
     /// The Antigravity safety stop (`AntigravityCaptureFailure.unsupportedClient`), encoded by

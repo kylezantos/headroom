@@ -1,0 +1,145 @@
+import Foundation
+
+/// The words and number the Colab line prints (`UsageSnapshot.colabComputeUnits`).
+/// A balance with no limit and no reset, so it has no percentage or meter. Lives in `Models/`
+/// so the Mac and both iOS targets compile one copy (KTD4).
+public enum ColabBalanceText {
+    public static let label = "Colab GPU"
+    /// Printed after the number in the suffix column, where a meter prints "left".
+    public static let term = "units"
+    public static let help =
+        "Your Google Colab compute-unit balance, read with the colab command-line tool. Colab reports no limit or reset, so there is no meter."
+
+    /// Whole units, rounded down so the line never claims more than the account holds.
+    public static func units(_ value: Double, locale: Locale = .current) -> String {
+        let whole = max(0, value.rounded(.down))
+        return whole.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(locale))
+    }
+
+    public static func spoken(_ value: Double, locale: Locale = .current) -> String {
+        "\(label) balance, \(units(value, locale: locale)) compute units"
+    }
+}
+
+/// When the next monthly Colab grant lands, from the billing day the user typed (R3). The only
+/// source of a refill date: Colab reports none, so nothing here is ever a "reset".
+public enum ColabRefillSchedule {
+    public static let billingDays = 1...31
+
+    /// A typed billing day, or nil for blank, non-numeric or out-of-range text.
+    public static func billingDay(from text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let day = Int(trimmed), billingDays.contains(day) else { return nil }
+        return day
+    }
+
+    /// The start of the next refill day on or after the start of today, with the billing day
+    /// clamped to each month's length (31 is Feb 28, or 29 in a leap year). Nil for a day
+    /// outside 1...31.
+    public static func nextRefillDay(billingDay: Int, now: Date, calendar: Calendar = .current) -> Date? {
+        guard billingDays.contains(billingDay) else { return nil }
+        let today = calendar.startOfDay(for: now)
+        guard let thisMonth = clampedDay(billingDay, inMonthOf: today, calendar: calendar) else { return nil }
+        if !(thisMonth < today) { return thisMonth }
+        guard let firstOfThisMonth = calendar.dateInterval(of: .month, for: today)?.start,
+              let firstOfNextMonth = calendar.date(byAdding: .month, value: 1, to: firstOfThisMonth)
+        else { return nil }
+        return clampedDay(billingDay, inMonthOf: firstOfNextMonth, calendar: calendar)
+    }
+
+    private static func clampedDay(_ billingDay: Int, inMonthOf date: Date, calendar: Calendar) -> Date? {
+        guard let days = calendar.range(of: .day, in: .month, for: date) else { return nil }
+        var components = calendar.dateComponents([.era, .year, .month], from: date)
+        components.day = min(billingDay, days.upperBound - 1)
+        return calendar.date(from: components).map(calendar.startOfDay(for:))
+    }
+}
+
+/// The Colab line's one decision, shared by the Mac card and the phone (KTD4): the balance
+/// number, the refill countdown that fills the countdown slot, the tooltip and the spoken
+/// text. Every value is Colab's own report or a date the user typed.
+///
+/// - The countdown is the refill only (R2): "Nd" like a meter's day countdown, "today" on
+///   the day, nil without a billing day. It counts calendar days, not elapsed time.
+/// - The tooltip explains the refill and carry-over (R4). Colab's running report (active
+///   runtimes and their burn rate) joins it only for a live balance: a dimmed, kept balance
+///   describes an earlier moment, so its running report is never shown.
+/// - Nil tooltip when there is neither a refill day nor a running report: the card already
+///   says everything.
+public struct ColabBalanceRecipe: Sendable, Equatable {
+    public let numberText: String
+    public let countdownText: String?
+    public let tooltipText: String?
+    public let spokenText: String
+
+    public init(
+        balance: Double,
+        activeRuntimes: Int?,
+        unitsPerHour: Double?,
+        nextRefillDay: Date?,
+        dimmed: Bool,
+        now: Date,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) {
+        numberText = ColabBalanceText.units(balance, locale: locale)
+
+        var refillSentence: String?
+        countdownText = nextRefillDay.flatMap { refillDay in
+            let days = calendar.dateComponents(
+                [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: refillDay)
+            ).day
+            guard let days, !(days < 0) else { return nil }
+            // One formatter per recipe (snappiness), only when a refill day exists.
+            let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+                .month(.abbreviated).day()
+            refillSentence = "Refills \(refillDay.formatted(style)). Unused units carry over."
+            return days == 0 ? "today" : "\(days)d"
+        }
+
+        let running = dimmed ? nil : Self.runningSentence(
+            activeRuntimes: activeRuntimes, unitsPerHour: unitsPerHour, locale: locale
+        )
+        let parts = [refillSentence, running].compactMap { $0 }
+        tooltipText = parts.isEmpty ? nil : parts.joined(separator: " ")
+
+        let balanceSpoken = ColabBalanceText.spoken(balance, locale: locale)
+        spokenText = tooltipText.map { "\(balanceSpoken). \($0)" } ?? balanceSpoken
+    }
+
+    /// The recipe for a snapshot's Colab balance, or nil when the reading carries none.
+    public init?(
+        snapshot: UsageSnapshot,
+        billingDay: Int?,
+        dimmed: Bool,
+        now: Date,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) {
+        guard let balance = snapshot.colabComputeUnits else { return nil }
+        self.init(
+            balance: balance,
+            activeRuntimes: snapshot.colabActiveRuntimes,
+            unitsPerHour: snapshot.colabUnitsPerHour,
+            nextRefillDay: billingDay.flatMap {
+                ColabRefillSchedule.nextRefillDay(billingDay: $0, now: now, calendar: calendar)
+            },
+            dimmed: dimmed,
+            now: now,
+            calendar: calendar,
+            locale: locale
+        )
+    }
+
+    /// "1 runtime running, 13 units an hour." Whole units rounded to nearest, "under 1" for a
+    /// positive rate below one, and the count alone when Colab reports no positive rate.
+    static func runningSentence(activeRuntimes: Int?, unitsPerHour: Double?, locale: Locale) -> String? {
+        guard let count = activeRuntimes, count > 0 else { return nil }
+        let runtimes = count == 1 ? "1 runtime running" : "\(count) runtimes running"
+        guard let rate = unitsPerHour, rate.isFinite, rate > 0 else { return "\(runtimes)." }
+        if rate < 1 { return "\(runtimes), under 1 unit an hour." }
+        let whole = rate.rounded()
+        let text = whole.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(locale))
+        return "\(runtimes), \(text) \(whole == 1 ? "unit" : "units") an hour."
+    }
+}

@@ -2031,6 +2031,76 @@ struct UsageStoreTests {
         #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == nil)
     }
 
+    /// KTD3: each Antigravity account's billing day is observed on the store, so the card
+    /// redraws at once; one account's day never shows on another, and the next refill day
+    /// follows the typed day.
+    @Test func colabBillingDayIsPerAccountAndObserved() async throws {
+        let defaults = freshSignOutDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.setAntigravityColabBillingDay(5, for: .primary)
+        let rows = antigravityRows()
+        let store = UsageStore(
+            providers: [StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: rows)],
+            preferences: preferences,
+            accountRegistry: AccountRegistry(defaults: defaults),
+            accountStorage: SignOutTestStorage(),
+            providerFactory: { account in
+                AccountMutableStubProvider(id: account.providerID, accountID: account.id, snapshot: rows)
+            }
+        )
+        #expect(store.antigravityColabBillingDays == [.primary: 5])
+        let added = try #require(store.addAccount(for: .antigravity))
+        #expect(store.antigravityColabBillingDay(for: added.id) == nil)
+
+        store.setAntigravityColabBillingDay(10, for: added.id)
+        #expect(store.antigravityColabBillingDay(for: added.id) == 10)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+        #expect(preferences.antigravityColabBillingDay(for: added.id) == 10)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9)))
+        #expect(store.nextColabRefillDay(for: added.id, now: now, calendar: calendar)
+            == calendar.date(from: DateComponents(year: 2026, month: 12, day: 10)))
+        #expect(store.nextColabRefillDay(for: .primary, now: now, calendar: calendar)
+            == calendar.date(from: DateComponents(year: 2027, month: 1, day: 5)))
+
+        store.setAntigravityColabBillingDay(40, for: added.id)
+        #expect(store.antigravityColabBillingDay(for: added.id) == nil)
+        #expect(store.nextColabRefillDay(for: added.id, now: now, calendar: calendar) == nil)
+        #expect(preferences.antigravityColabBillingDay(for: added.id) == nil)
+    }
+
+    /// KTD3: removing an added account purges its billing day; stopping tracking of the
+    /// built-in keeps it, so resuming shows the same refill countdown.
+    @Test func removingAnAccountPurgesItsBillingDayAndStopTrackingKeepsTheBuiltIns() async throws {
+        let defaults = freshSignOutDefaults()
+        let preferences = Preferences(defaults: defaults)
+        let rows = antigravityRows()
+        let store = UsageStore(
+            providers: [StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: rows)],
+            preferences: preferences,
+            accountRegistry: AccountRegistry(defaults: defaults),
+            accountStorage: SignOutTestStorage(),
+            providerFactory: { account in
+                AccountMutableStubProvider(id: account.providerID, accountID: account.id, snapshot: rows)
+            }
+        )
+        let added = try #require(store.addAccount(for: .antigravity))
+        store.setAntigravityColabBillingDay(10, for: added.id)
+        store.setAntigravityColabBillingDay(5, for: .primary)
+
+        #expect(await store.stopTrackingBuiltInAccount(for: .antigravity) == .removed)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+        #expect(store.resumeTrackingBuiltInAccount(for: .antigravity) != nil)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+
+        #expect(await store.removeAccount(added.key) == .removed)
+        #expect(store.antigravityColabBillingDay(for: added.id) == nil)
+        #expect(preferences.antigravityColabBillingDay(for: added.id) == nil)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+    }
+
     @Test func hidingAntigravityFiveHourWindowsNeverHidesEveryRow() async {
         let preferences = freshPreferences()
         preferences.setSurfaceEnabled(true, for: .antigravitySubscription)

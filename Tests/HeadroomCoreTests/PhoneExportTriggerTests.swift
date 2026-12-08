@@ -250,6 +250,21 @@ struct PhoneExportTriggerTests {
         #expect(accounts(phone.last, "antigravity").first?.windows.map(\.kindName) == all)
     }
 
+    /// KTD3 (Colab refill countdown): a billing day reaches the phone's refill line, so setting
+    /// or clearing one writes one export; an unchanged value writes none.
+    @Test func theColabBillingDaySetterExportsOnce() async throws {
+        let (f, _) = fixture()
+        await f.store.refreshAll()
+        var count = f.phone.captures.count
+        f.store.setAntigravityColabBillingDay(10, for: .primary)
+        #expect(f.phone.captures.count == count + 1)
+        count = f.phone.captures.count
+        f.store.setAntigravityColabBillingDay(10, for: .primary)
+        #expect(f.phone.captures.count == count)
+        f.store.setAntigravityColabBillingDay(nil, for: .primary)
+        #expect(f.phone.captures.count == count + 1)
+    }
+
     /// CA-MB1 (KTD7): the menu-bar marks preference is Mac-only, so choosing it never marks
     /// the phone path dirty, whichever way it is set.
     @Test func theMenuBarMarksPreferenceNeverReachesThePhone() async throws {

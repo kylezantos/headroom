@@ -168,6 +168,83 @@ struct AntigravityGPUCreditsTests {
         #expect(snapshot.withColabComputeUnits(nil).colabComputeUnits == nil)
     }
 
+    /// KTD2: Colab's running report rides beside the balance for the Mac tooltip only.
+    @Test func onCarriesTheRunningReportBesideTheBalance() async {
+        let (p, _) = provider(
+            .balance(AntigravityGPUCredits(balanceUnits: 1_450.5, usageRatePerHour: 11.2, activeAssignments: 1)),
+            shows: true
+        )
+        let snapshot = await p.fetchSnapshot()
+        #expect(snapshot.colabComputeUnits == 1_450.5)
+        #expect(snapshot.colabActiveRuntimes == 1)
+        #expect(snapshot.colabUnitsPerHour == 11.2)
+    }
+
+    @Test func offOrAColabFailureCarriesNoRunningReport() async {
+        let reading = AntigravityGPUCreditsReading.balance(
+            AntigravityGPUCredits(balanceUnits: 1, usageRatePerHour: 3, activeAssignments: 2)
+        )
+        let off = await provider(reading, shows: false).0.fetchSnapshot()
+        #expect(off.colabActiveRuntimes == nil)
+        #expect(off.colabUnitsPerHour == nil)
+        let failed = await provider(.unavailable, shows: true).0.fetchSnapshot()
+        #expect(failed.colabActiveRuntimes == nil)
+        #expect(failed.colabUnitsPerHour == nil)
+    }
+
+    @Test func snapshotTransformsKeepTheRunningReportAndClearingTheBalanceClearsIt() {
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity, windows: [], planLabel: nil, capturedAt: Date(),
+            freshness: .live, colabComputeUnits: 12, colabActiveRuntimes: 2, colabUnitsPerHour: 26.4
+        )
+        for transformed in [
+            snapshot.markedStale(.transient("x")),
+            snapshot.replacingWindows([]),
+            snapshot.withAccountEmail("a@b.c"),
+            snapshot.withIdentity(nil),
+            snapshot.withColabComputeUnits(13),
+        ] {
+            #expect(transformed.colabActiveRuntimes == 2)
+            #expect(transformed.colabUnitsPerHour == 26.4)
+        }
+        let cleared = snapshot.withColabComputeUnits(nil)
+        #expect(cleared.colabComputeUnits == nil)
+        #expect(cleared.colabActiveRuntimes == nil)
+        #expect(cleared.colabUnitsPerHour == nil)
+    }
+
+    /// R4: the running report describes the moment of the read, so a kept balance (relaunch,
+    /// failed poll) has the balance and none of it.
+    @Test func continuityKeepsTheBalanceAndDropsTheRunningReport() throws {
+        let capturedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let window = UsageWindow(
+            kind: .other("Gemini weekly"), utilization: 30, resetsAt: capturedAt.addingTimeInterval(86_400)
+        )
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity, windows: [window], planLabel: nil, capturedAt: capturedAt,
+            freshness: .live, colabComputeUnits: 12, colabActiveRuntimes: 1, colabUnitsPerHour: 13.1
+        )
+        let key = AccountKey(providerID: .antigravity, accountID: .primary)
+        let stored = try #require(StoredSnapshot(key: key, snapshot: snapshot).snapshot)
+        #expect(stored.colabComputeUnits == 12)
+        #expect(stored.colabActiveRuntimes == nil)
+        #expect(stored.colabUnitsPerHour == nil)
+
+        let restored = UsageContinuityPolicy.restoredSnapshot(
+            snapshot, for: .antigravity, at: capturedAt.addingTimeInterval(60)
+        )
+        #expect(restored.colabComputeUnits == 12)
+        #expect(restored.colabActiveRuntimes == nil)
+        #expect(restored.colabUnitsPerHour == nil)
+
+        let kept = UsageContinuityPolicy.mergedSnapshot(
+            .stale(for: .antigravity, reason: .transient("x")), with: snapshot, at: capturedAt.addingTimeInterval(60)
+        )
+        #expect(kept.colabComputeUnits == 12)
+        #expect(kept.colabActiveRuntimes == nil)
+        #expect(kept.colabUnitsPerHour == nil)
+    }
+
     @Test func balanceTextRoundsDownAndGroups() {
         let us = Locale(identifier: "en_US")
         #expect(ColabBalanceText.units(2_734.54, locale: us) == "2,734")
@@ -203,6 +280,31 @@ struct AntigravityGPUCreditsTests {
         #expect(prefs.antigravityColabCommand(for: .primary) == nil)
         prefs.setAntigravityColabCommand("", for: extra)
         #expect(prefs.antigravityColabCommand(for: extra) == nil)
+    }
+
+    // MARK: - Per-account billing day (KTD3)
+
+    @Test func billingDaysArePerAccountAndClearOutOfRange() {
+        let suite = "headroom.test.colabbillingdays.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Preferences(defaults: defaults)
+        let extra = AccountID("extra")
+        #expect(prefs.antigravityColabBillingDay(for: .primary) == nil)
+        prefs.setAntigravityColabBillingDay(10, for: extra)
+        #expect(prefs.antigravityColabBillingDay(for: extra) == 10)
+        #expect(prefs.antigravityColabBillingDay(for: .primary) == nil)
+        #expect(Preferences(defaults: defaults).antigravityColabBillingDays == [extra: 10])
+        prefs.setAntigravityColabBillingDay(31, for: .primary)
+        #expect(prefs.antigravityColabBillingDays == [extra: 10, .primary: 31])
+        prefs.setAntigravityColabBillingDay(0, for: extra)
+        #expect(prefs.antigravityColabBillingDay(for: extra) == nil)
+        prefs.setAntigravityColabBillingDay(32, for: .primary)
+        #expect(prefs.antigravityColabBillingDay(for: .primary) == nil)
+        prefs.setAntigravityColabBillingDay(5, for: .primary)
+        prefs.setAntigravityColabBillingDay(nil, for: .primary)
+        #expect(prefs.antigravityColabBillingDays.isEmpty)
+        #expect(defaults.object(forKey: "antigravityColabBillingDays") == nil)
     }
 
     /// An added account reads only its own command and never falls back to `colab`, so its

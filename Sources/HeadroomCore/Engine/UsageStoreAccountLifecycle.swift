@@ -385,6 +385,10 @@ extension UsageStore {
         accountRegistry.removeAccount(key)
         // KTD14: the account's history goes with its config home.
         signOutRecord?.purgeEvents(for: key)
+        // KTD3 (Colab refill plan): the typed billing day goes with the account. Not in
+        // `detachAccount`, so stopping and resuming the built-in keeps its day; the export
+        // rides on the detach below.
+        if key.providerID == .antigravity { purgeAntigravityColabBillingDay(for: key.accountID) }
         detachAccount(key)
         return .removed
     }

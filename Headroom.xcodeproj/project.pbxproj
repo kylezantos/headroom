@@ -60,6 +60,7 @@
 		0F6BA46198A3FB03E9B81209 /* FlowingColumnsLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7416D2062FED49D89B4B07A1 /* FlowingColumnsLayout.swift */; };
 		0F6E53CFBD9ABC36DD6E4A82 /* IOSCompanionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79F757570AB27C93700E341 /* IOSCompanionView.swift */; };
 		1074D15D9B9440389D8112AE /* WidgetStatusCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82174D6E3D6084D707A51A1 /* WidgetStatusCopy.swift */; };
+		1077BAE0CA79CFD7B34AA486 /* ColabBalance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B308F7C7974152BCA6A929 /* ColabBalance.swift */; };
 		10BDACB4C950DBCDA4603D43 /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E94962CE286BEB04CB86DC /* Preferences.swift */; };
 		10C88ACCACACE73F8F69881B /* HeadroomWidgetFreshnessFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 740BA278F4C739AF5814C7DD /* HeadroomWidgetFreshnessFrame.swift */; };
 		10E1423CD576E2320E678DCC /* iCloudSnapshotSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286C18406A7E80D0E42D1592 /* iCloudSnapshotSync.swift */; };
@@ -140,6 +141,7 @@
 		2E00B0AFCCC8BDE9CD1E612B /* iCloudSnapshotSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286C18406A7E80D0E42D1592 /* iCloudSnapshotSync.swift */; };
 		2E570A9E81B9F89B7B40DCAE /* WidgetStyleTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CE67ED9AC9F588F9A8541D7 /* WidgetStyleTokens.swift */; };
 		2E7C9D7AE7AE1AF08FF431F6 /* NotificationsSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83D22F57070B5794BFECADE3 /* NotificationsSettingsPane.swift */; };
+		2E7F23ECFF639394DFFDEA6B /* ColabBalance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B308F7C7974152BCA6A929 /* ColabBalance.swift */; };
 		2EC67C2CFB90C13FD3F88723 /* SetupSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 978F48660B10AF971A6E76E4 /* SetupSessions.swift */; };
 		2EDE3A2A2064E46E975CF322 /* CompanionSnapshotCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5565222E4F4595DE7AD1176A /* CompanionSnapshotCache.swift */; };
 		2FDADA7354CCDF41A933A757 /* LoadingMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D9ED968B51E2C69E6EB40F5 /* LoadingMotion.swift */; };
@@ -478,6 +480,7 @@
 		ABEB1ABC33D40026EAA70C87 /* FlowingColumnsLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7416D2062FED49D89B4B07A1 /* FlowingColumnsLayout.swift */; };
 		AC0331D17112DB32C3311741 /* WidgetSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D996992FCBD0C9F54F348C /* WidgetSettingsSection.swift */; };
 		AC13EC1084A5AAD9BB62C3BB /* HeadroomWidgetLockScreenRectangles.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEA70EE75EB4B5C408BB398F /* HeadroomWidgetLockScreenRectangles.swift */; };
+		AC1CF05A3F40AE918262B4D2 /* ColabBalance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B308F7C7974152BCA6A929 /* ColabBalance.swift */; };
 		AC26BE070D89EEFC16DD38C0 /* WidgetStatusCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82174D6E3D6084D707A51A1 /* WidgetStatusCopy.swift */; };
 		AC30D16374782EE1F93EFB99 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 647B97436A2026E1B0F66065 /* SettingsView.swift */; };
 		ACC540E16ED16A81A4B6D0BD /* NotificationsSettingsPaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A62B3CF647A963A2EFB71F /* NotificationsSettingsPaneTests.swift */; };
@@ -860,6 +863,7 @@
 		34FBA8CE415A23CC256D0BC4 /* BrandMarkInkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandMarkInkTests.swift; sourceTree = "<group>"; };
 		35FDD3E9954F1D0C7FE0BC7B /* SetupCompletionCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupCompletionCommand.swift; sourceTree = "<group>"; };
 		368710686B033F2FD75F9DE0 /* NotificationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPreferences.swift; sourceTree = "<group>"; };
+		36B308F7C7974152BCA6A929 /* ColabBalance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColabBalance.swift; sourceTree = "<group>"; };
 		381C82C35348DD29DDE38F29 /* DisplayAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayAccounts.swift; sourceTree = "<group>"; };
 		38AC1B6F83174342ECF1AEEE /* NotificationContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationContent.swift; sourceTree = "<group>"; };
 		38B4DB6BBC85EE182B8E5F23 /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
@@ -1717,6 +1721,7 @@
 				EB5F3296A5B17E64A8B4CEF6 /* AntigravityRowLabels.swift */,
 				7A2B2887C4F4FCD8B8DA8FDE /* BrandColorValues.swift */,
 				AA0B56B46D3607F25DF97CCD /* CLIExecutableDiscoveryIssue.swift */,
+				36B308F7C7974152BCA6A929 /* ColabBalance.swift */,
 				9501B828B59C64F77A8A184A /* CompactAccountRowRecipe.swift */,
 				87284976C67D36ECE2DD747F /* Countdown.swift */,
 				4D99807334951CDDC737D158 /* FlowingColumnsPlan.swift */,
@@ -2029,13 +2034,13 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				1242A11BA0C089079D3D5B63 /* HeadroomCore */,
 				4686BFD5F1855F6871F8CA0A /* Headroom */,
-				93DE6A93AAC5A7A492EA2991 /* HeadroomWidgets */,
-				8A35218B45756EA77DE418B8 /* HeadroomIOS */,
-				DD46551C62005B09395760AD /* HeadroomIOSWidgets */,
-				C1B112F25CE09AC079C3235E /* HeadroomIOSUITests */,
 				71A0FDABF6671DF982650C4D /* HeadroomAppTests */,
+				1242A11BA0C089079D3D5B63 /* HeadroomCore */,
+				8A35218B45756EA77DE418B8 /* HeadroomIOS */,
+				C1B112F25CE09AC079C3235E /* HeadroomIOSUITests */,
+				DD46551C62005B09395760AD /* HeadroomIOSWidgets */,
+				93DE6A93AAC5A7A492EA2991 /* HeadroomWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -2199,6 +2204,7 @@
 				2437241F091A895D5EDDFC26 /* CodexAuthReader.swift in Sources */,
 				2D14D10C880662C7787515B5 /* CodexConnection.swift in Sources */,
 				A047E9C26BABE691DE1FE3B1 /* CodexProvider.swift in Sources */,
+				2E7F23ECFF639394DFFDEA6B /* ColabBalance.swift in Sources */,
 				1D8E28AD5C5287172DF78340 /* CompactAccountRowRecipe.swift in Sources */,
 				D22BD01FDC93FFF4EF2998DE /* CompanionAccountScope.swift in Sources */,
 				0738487256E4F5D6D56EFA44 /* CompanionAttentionCopy.swift in Sources */,
@@ -2354,6 +2360,7 @@
 				4DF7F56DCF787279C1883A01 /* CLIExecutableDiscoveryIssue.swift in Sources */,
 				B214CC9B76417F4D287378B9 /* CheckNowLinePolicy.swift in Sources */,
 				32783EFD05EC6FA7247D109A /* CheckNowProtocol.swift in Sources */,
+				1077BAE0CA79CFD7B34AA486 /* ColabBalance.swift in Sources */,
 				39F0656E4E30E9D9B2EDE242 /* CompactAccountRowRecipe.swift in Sources */,
 				05058E99A34A0D10743C8BA8 /* CompanionAccountScope.swift in Sources */,
 				A06967DD095208F09CBFC0D2 /* CompanionAttentionCopy.swift in Sources */,
@@ -2668,6 +2675,7 @@
 				F2A785A082B5A26B7C271750 /* CheckNowLinePolicy.swift in Sources */,
 				BC17B816EFA993A0326461E7 /* CheckNowProtocol.swift in Sources */,
 				CB9B20966B664C3628AAA11B /* CheckNowStatusLine.swift in Sources */,
+				AC1CF05A3F40AE918262B4D2 /* ColabBalance.swift in Sources */,
 				6413B5DB6069379CDB583B80 /* CompactAccountRowRecipe.swift in Sources */,
 				ADFC8AC3DA7A164554421F54 /* CompanionAccountScope.swift in Sources */,
 				4E99CF9F7B35D878D0418E5F /* CompanionAttentionCopy.swift in Sources */,

@@ -152,6 +152,9 @@ public final class UsageStore {
     /// Settings › In-App Display › "Show Colab GPU balance" (`Preferences.showsAntigravityColabCredits`).
     /// Mac popover only: the balance never reaches the menu bar, widgets, phone or reminders.
     public private(set) var showsAntigravityColabCredits: Bool
+    /// Each Antigravity account's typed Colab billing day (`Preferences.antigravityColabBillingDays`),
+    /// observed so the card's refill countdown redraws as soon as the day changes (KTD3).
+    public private(set) var antigravityColabBillingDays: [AccountID: Int]
     /// KTD14: notification preferences, mirrored so the Notifications pane edits through
     /// the store the way `meterStyle` does.
     public private(set) var useItUpRemindersEnabled: Bool
@@ -400,6 +403,7 @@ public final class UsageStore {
         self.showsAntigravityFiveHourWindows = preferences.showsAntigravityFiveHourWindows
         self.showsAntigravityOtherWeeklyRow = preferences.showsAntigravityOtherWeeklyRow
         self.showsAntigravityColabCredits = preferences.showsAntigravityColabCredits
+        self.antigravityColabBillingDays = preferences.antigravityColabBillingDays
         self.useItUpRemindersEnabled = preferences.useItUpRemindersEnabled
         self.bankedResetNotificationsEnabled = preferences.bankedResetNotificationsEnabled
         self.reminderRules = preferences.reminderRules
@@ -891,6 +895,38 @@ public final class UsageStore {
         preferences.setAntigravityColabCommand(command, for: accountID)
         if showsAntigravityColabCredits && providerOrder.contains(.antigravity) {
             refreshProviderNow(.antigravity)
+        }
+    }
+
+    /// One Antigravity account's Colab billing day, from the observed mirror (KTD3).
+    public func antigravityColabBillingDay(for accountID: AccountID) -> Int? {
+        antigravityColabBillingDays[accountID]
+    }
+
+    /// Nil or a day outside 1...31 clears it. The refill countdown reaches the phone, so a
+    /// change exports; an unchanged value writes nothing.
+    public func setAntigravityColabBillingDay(_ day: Int?, for accountID: AccountID) {
+        let valid = day.flatMap { ColabRefillSchedule.billingDays.contains($0) ? $0 : nil }
+        guard antigravityColabBillingDays[accountID] != valid else { return }
+        preferences.setAntigravityColabBillingDay(valid, for: accountID)
+        antigravityColabBillingDays[accountID] = valid
+        exportPhoneSyncSnapshot()
+    }
+
+    /// `removeAccount` only (KTD3); the caller's detach exports.
+    func purgeAntigravityColabBillingDay(for accountID: AccountID) {
+        guard antigravityColabBillingDays[accountID] != nil else { return }
+        preferences.setAntigravityColabBillingDay(nil, for: accountID)
+        antigravityColabBillingDays[accountID] = nil
+    }
+
+    /// The start of the account's next Colab refill day on or after today, or nil without a
+    /// billing day (`ColabRefillSchedule.nextRefillDay`).
+    public func nextColabRefillDay(
+        for accountID: AccountID, now: Date = Date(), calendar: Calendar = .current
+    ) -> Date? {
+        antigravityColabBillingDay(for: accountID).flatMap {
+            ColabRefillSchedule.nextRefillDay(billingDay: $0, now: now, calendar: calendar)
         }
     }
 

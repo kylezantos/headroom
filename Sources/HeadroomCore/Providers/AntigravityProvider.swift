@@ -49,10 +49,10 @@ public struct AntigravityProvider: UsageProvider {
             let capturedAt = now()
             // Colab is read only after a live Antigravity read, and a Colab failure never
             // fails it: the card just shows no Colab line this time.
-            var colabUnits: Double?
+            var colab: AntigravityGPUCredits?
             if showsColabCredits(), let gpuCreditsSource,
                case .balance(let credits) = await gpuCreditsSource.capture() {
-                colabUnits = credits.balanceUnits
+                colab = credits
             }
             return UsageSnapshot(
                 providerID: id,
@@ -61,7 +61,10 @@ public struct AntigravityProvider: UsageProvider {
                 accountEmail: usage.email,
                 capturedAt: capturedAt,
                 freshness: .live,
-                colabComputeUnits: colabUnits
+                colabComputeUnits: colab?.balanceUnits,
+                // KTD2: the running report of the same read, for the Mac tooltip only.
+                colabActiveRuntimes: colab?.activeAssignments,
+                colabUnitsPerHour: colab?.usageRatePerHour
             )
         case .failed(let failure):
             return .stale(for: id, reason: failure.failureReason)

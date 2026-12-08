@@ -24,7 +24,7 @@ public enum WidgetSnapshotProjector {
         widgetsEnabled: Bool,
         widgetProviderSelection: [ProviderID]? = nil,
         showsCodexSparkCounters: Bool = false,
-        showsAntigravityFiveHourWindows: Bool = true,
+        antigravityRowVisibility: AntigravityRowVisibility = .all,
         apiSpendSnapshots: [ProviderID: APISpendSnapshot] = [:],
         apiSpendProviderOrder: [ProviderID] = [],
         generatedAt: Date = .now,
@@ -38,7 +38,7 @@ public enum WidgetSnapshotProjector {
                 id: id,
                 snapshot: AntigravityFiveHourWindows.visibleSnapshot(
                     snapshots[id] ?? .pending(for: id),
-                    showsFiveHourWindows: showsAntigravityFiveHourWindows),
+                    visibility: antigravityRowVisibility),
                 displayName: displayNames[id] ?? id.raw,
                 renewalDate: renewalDate(id),
                 showsCodexSparkCounters: showsCodexSparkCounters,

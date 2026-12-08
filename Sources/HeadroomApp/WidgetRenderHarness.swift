@@ -18,6 +18,7 @@ import SwiftUI
 /// `--widget-quick` (Claude + Codex only, both appearances, macOS and 6.1″),
 /// `--widget-family lock|home` (Lock Screen bodies only, or the unchanged home sweep),
 /// `--widget-transparent` (no harness backdrops, 4× scale).
+/// Pose: `--hide-antigravity-other-weekly` ("Show Claude & GPT weekly row" off, R6).
 @MainActor
 enum WidgetRenderHarness {
     struct Geometry {
@@ -230,7 +231,8 @@ enum WidgetRenderHarness {
     }
 
     static func render(_ job: Job) -> (CGImage?, [String]) {
-        let envelope = freshnessFixture(job.fixture) ?? DemoScreenshotData.styleFixture(job.fixture, now: now)
+        let envelope = (freshnessFixture(job.fixture) ?? DemoScreenshotData.styleFixture(job.fixture, now: now))
+            .map(applyingAntigravityRows)
         guard job.status != nil || envelope != nil,
               let base = job.geometry.sizes[job.family],
               let margin = job.geometry.margins[job.family]
@@ -280,6 +282,36 @@ enum WidgetRenderHarness {
         .environment(\.loadingDate, now)
         .padding(12)
         .background(transparent ? Color.clear : job.dark ? Color(red: 0.07, green: 0.08, blue: 0.12) : Color(red: 0.86, green: 0.89, blue: 0.93))
+    }
+
+    // MARK: Antigravity row switches (R6)
+
+    /// `--hide-antigravity-other-weekly` turns "Show Claude & GPT weekly row" off. The fixtures
+    /// are envelopes, not readings, so the harness drops here what `WidgetSnapshotProjector`
+    /// drops from a reading with the switch off: the rows the value hides, unless no row left
+    /// has a number (R7).
+    nonisolated static let antigravityRows = AntigravityRowVisibility(
+        showsOtherWeeklyRow: AppComposition.demoShowsAntigravityOtherWeeklyRow())
+
+    nonisolated static func applyingAntigravityRows(_ envelope: WidgetSnapshotEnvelope) -> WidgetSnapshotEnvelope {
+        guard antigravityRows.hidesAnyRow else { return envelope }
+        let providers = envelope.providers.map { provider -> WidgetProviderSummary in
+            let id = ProviderID(provider.id)
+            let kept = provider.windows.filter { window in
+                guard case .other(let label) = window.kind else { return true }
+                return !antigravityRows.hides(.other(label), providerID: id)
+            }
+            guard kept.count != provider.windows.count,
+                  kept.contains(where: { !$0.freshness.isUnavailable && $0.percentRemaining.isFinite })
+            else { return provider }
+            var trimmed = provider
+            trimmed.windows = kept
+            return trimmed
+        }
+        return WidgetSnapshotEnvelope(
+            schemaVersion: envelope.schemaVersion, generatedAt: envelope.generatedAt, status: envelope.status,
+            providers: providers, apiSpendProviders: envelope.apiSpendProviders,
+            widgetProviderSelection: envelope.widgetProviderSelection)
     }
 
     // MARK: Freshness fixtures (U13, iOS parity plan KTD15)
@@ -442,10 +474,11 @@ private extension WidgetRenderHarness {
         func state(now: Date) -> IOSWidgetSnapshotState? {
             switch self {
             case .fixture(let name):
-                DemoScreenshotData.lockScreenFixture(name, now: now).map(IOSWidgetSnapshotState.content)
+                DemoScreenshotData.lockScreenFixture(name, now: now)
+                    .map(WidgetRenderHarness.applyingAntigravityRows).map(IOSWidgetSnapshotState.content)
             case .demo:
                 // KTD10: Lock Screen demo always reads the every-provider envelope.
-                .demo(DemoScreenshotData.envelope(for: "sixProviders"))
+                .demo(WidgetRenderHarness.applyingAntigravityRows(DemoScreenshotData.envelope(for: "sixProviders")))
             case .status(let name):
                 switch name {
                 case "disabled": .disabled

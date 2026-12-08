@@ -211,6 +211,7 @@ struct AppearanceSettingsPane: View {
     @Binding var accountLayout: AccountLayout
     @Binding var showCodexSparkCountersInApp: Bool
     @Binding var showsAntigravityFiveHourWindows: Bool
+    @Binding var showsAntigravityOtherWeeklyRow: Bool
     @Binding var showsAntigravityColabCredits: Bool
     let onAppearanceChange: (AppearancePreference) -> Void
     let onMeterStyleChange: (MeterStyle) -> Void
@@ -260,6 +261,7 @@ struct AppearanceSettingsPane: View {
                 accountLayout: $accountLayout,
                 showCodexSparkCountersInApp: $showCodexSparkCountersInApp,
                 showsAntigravityFiveHourWindows: $showsAntigravityFiveHourWindows,
+                showsAntigravityOtherWeeklyRow: $showsAntigravityOtherWeeklyRow,
                 showsAntigravityColabCredits: $showsAntigravityColabCredits
             )
         }

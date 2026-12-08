@@ -1284,6 +1284,7 @@ enum AppComposition {
         prefs.meterStyle = meterStyle
         prefs.accountTitleInk = demoAccountTitleInk()
         prefs.accountLayout = demoAccountLayout()
+        prefs.showsAntigravityOtherWeeklyRow = demoShowsAntigravityOtherWeeklyRow()
         prefs.useEmailAsAccountName = ProcessInfo.processInfo.arguments.contains("--email-account-names")
         prefs.expandAccountsHorizontally = !ProcessInfo.processInfo.arguments.contains("--vertical-accounts")
         prefs.showMenuBarPercentage = true
@@ -1426,6 +1427,12 @@ enum AppComposition {
               let layout = AccountLayout(rawValue: arguments[index + 1])
         else { return .standard }
         return layout
+    }
+
+    /// `--hide-antigravity-other-weekly`: poses "Show Claude & GPT weekly row" off (R6) in the
+    /// demos and harnesses. Absent reseeds the default (on), as `demoMeterStyle` does.
+    static func demoShowsAntigravityOtherWeeklyRow(arguments: [String] = CommandLine.arguments) -> Bool {
+        !arguments.contains("--hide-antigravity-other-weekly")
     }
 
     /// One provider instance per configured account, in registry order (built-in first).

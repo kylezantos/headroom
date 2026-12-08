@@ -318,8 +318,8 @@ struct ProviderCardView: View {
     /// CA-P14 review fix: the store's durable history for an account
     /// (`UsageStore.hasReadingOnRecord`). The default, "may have read", keeps today's dialog.
     var hasReadingOnRecord: (AccountKey) -> Bool = { _ in true }
-    /// Antigravity's "Show 5-hour windows" switch, for the same reason.
-    var showsAntigravityFiveHourWindows: Bool = true
+    /// Antigravity's row switches (KTD1), for the same reason.
+    var antigravityRowVisibility: AntigravityRowVisibility = .all
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsConnectedChip = false
@@ -439,7 +439,7 @@ struct ProviderCardView: View {
         capabilityStatus: ProviderCapabilityStatus?,
         accountLayout: AccountLayout = .standard,
         showsCodexSparkCounters: Bool = false,
-        showsAntigravityFiveHourWindows: Bool = true
+        antigravityRowVisibility: AntigravityRowVisibility = .all
     ) -> [PopoverColumnSlot] {
         let presentation = capabilityPresentation(providerID: providerID, entries: entries, capabilityStatus: capabilityStatus)
         guard splitsByAccount(entries: entries, presentation: presentation) else {
@@ -450,7 +450,7 @@ struct ProviderCardView: View {
             && compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             ) != nil
         return drawnAccounts(entries: entries, presentation: presentation).enumerated().map { index, entry in
             PopoverColumnSlot(
@@ -468,7 +468,7 @@ struct ProviderCardView: View {
     static func compactColumns(
         entries: [ProviderAccountEntry],
         showsCodexSparkCounters: Bool,
-        showsAntigravityFiveHourWindows: Bool = true
+        antigravityRowVisibility: AntigravityRowVisibility = .all
     ) -> [WindowKind]? {
         let recipes = entries.map { entry in
             CompactAccountRowRecipe(
@@ -478,7 +478,7 @@ struct ProviderCardView: View {
                 now: Date(),
                 requiresStandardSection: compactRowNeedsStandardSection(entry.account),
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             )
         }.filter { !$0.fallsBackToStandard }
         guard !recipes.isEmpty else { return nil }
@@ -899,7 +899,7 @@ struct ProviderCardView: View {
             ? Self.compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             )
             : nil
         return VStack(alignment: .leading, spacing: 0) {
@@ -954,7 +954,7 @@ struct ProviderCardView: View {
             now: now,
             requiresStandardSection: compactRowNeedsStandardSection(entry.account),
             showsCodexSparkCounters: showsCodexSparkCounters,
-            showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
+            antigravityRowVisibility: antigravityRowVisibility,
             isRemembered: entry.isRemembered,
             lastReadAt: entry.lastReadAt
         )

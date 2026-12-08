@@ -141,6 +141,14 @@ public final class UsageStore {
     public private(set) var showCodexSparkCountersInWidgets: Bool
     /// Antigravity's "Show 5-hour windows" switch, one value for every surface.
     public private(set) var showsAntigravityFiveHourWindows: Bool
+    /// Antigravity's "Show Claude & GPT weekly row" switch (R6), the same surfaces.
+    public private(set) var showsAntigravityOtherWeeklyRow: Bool
+    /// KTD1: both switches as the one value every filtering site takes, read off the mirrors.
+    public var antigravityRowVisibility: AntigravityRowVisibility {
+        AntigravityRowVisibility(
+            showsFiveHourWindows: showsAntigravityFiveHourWindows,
+            showsOtherWeeklyRow: showsAntigravityOtherWeeklyRow)
+    }
     /// Settings › In-App Display › "Show Colab GPU balance" (`Preferences.showsAntigravityColabCredits`).
     /// Mac popover only: the balance never reaches the menu bar, widgets, phone or reminders.
     public private(set) var showsAntigravityColabCredits: Bool
@@ -390,6 +398,7 @@ public final class UsageStore {
         self.showCodexSparkCountersInApp = preferences.showCodexSparkCountersInApp
         self.showCodexSparkCountersInWidgets = preferences.showCodexSparkCountersInWidgets
         self.showsAntigravityFiveHourWindows = preferences.showsAntigravityFiveHourWindows
+        self.showsAntigravityOtherWeeklyRow = preferences.showsAntigravityOtherWeeklyRow
         self.showsAntigravityColabCredits = preferences.showsAntigravityColabCredits
         self.useItUpRemindersEnabled = preferences.useItUpRemindersEnabled
         self.bankedResetNotificationsEnabled = preferences.bankedResetNotificationsEnabled
@@ -818,15 +827,15 @@ public final class UsageStore {
     }
 
     /// The main account's windows a pill may follow. Codex's Spark counters and Antigravity's
-    /// 5-hour rows join only while the popover shows them, so the pill never follows a limit
-    /// the popover hides.
+    /// switchable rows (5-hour, Claude & GPT weekly) join only while the popover shows them, so
+    /// the pill never follows a limit the popover hides.
     private func menuBarCandidateWindows(for id: ProviderID) -> [UsageWindow] {
         AntigravityFiveHourWindows.visibleSnapshot(
             filterCodexSparkCounters(
                 from: snapshot(for: id),
                 shouldShow: showCodexSparkCountersInApp
             ),
-            showsFiveHourWindows: showsAntigravityFiveHourWindows
+            visibility: antigravityRowVisibility
         ).fiveHourFirst().windows
     }
 
@@ -846,6 +855,14 @@ public final class UsageStore {
     public func setShowsAntigravityFiveHourWindows(_ enabled: Bool) {
         preferences.showsAntigravityFiveHourWindows = enabled
         showsAntigravityFiveHourWindows = enabled
+        exportWidgetSnapshot()
+        exportPhoneSyncSnapshot()
+    }
+
+    /// R6: the widgets and the phone drop or restore the Claude & GPT weekly row at once.
+    public func setShowsAntigravityOtherWeeklyRow(_ enabled: Bool) {
+        preferences.showsAntigravityOtherWeeklyRow = enabled
+        showsAntigravityOtherWeeklyRow = enabled
         exportWidgetSnapshot()
         exportPhoneSyncSnapshot()
     }
@@ -1318,7 +1335,7 @@ public final class UsageStore {
                 rules: reminderRules,
                 scope: reminderScope,
                 showCodexSparkCounters: showCodexSparkCountersInApp,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             ),
             bankedResetsEnabled: bankedResetNotificationsEnabled
         )
@@ -1436,7 +1453,7 @@ public final class UsageStore {
                     from: snapshot(for: key),
                     shouldShow: preferences.showCodexSparkCountersInApp
                 ),
-                showsFiveHourWindows: preferences.showsAntigravityFiveHourWindows
+                visibility: preferences.antigravityRowVisibility
             )
         )
         // Read through the observed mirror, so turning the switch off hides the line at once
@@ -1498,7 +1515,7 @@ public final class UsageStore {
             widgetsEnabled: widgetsEnabled,
             widgetProviderSelection: resolvedWidgetProviderSelection(),
             showsCodexSparkCounters: preferences.showCodexSparkCountersInWidgets,
-            showsAntigravityFiveHourWindows: preferences.showsAntigravityFiveHourWindows,
+            antigravityRowVisibility: preferences.antigravityRowVisibility,
             apiSpendSnapshots: apiSpendSnapshots,
             apiSpendProviderOrder: apiSpendProviderOrder,
             generatedAt: generatedAt

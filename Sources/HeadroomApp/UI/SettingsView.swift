@@ -58,6 +58,7 @@ struct SettingsView: View {
     @State private var showCodexSparkCountersInApp = true
     @State private var showCodexSparkCountersInWidgets = false
     @State private var showsAntigravityFiveHourWindows = true
+    @State private var showsAntigravityOtherWeeklyRow = true
     @State private var showsAntigravityColabCredits = false
     @State private var syncToIPhoneEnabled = false
     @State private var launchAtLogin = false
@@ -291,6 +292,7 @@ struct SettingsView: View {
                 accountLayout: $accountLayout,
                 showCodexSparkCountersInApp: $showCodexSparkCountersInApp,
                 showsAntigravityFiveHourWindows: $showsAntigravityFiveHourWindows,
+                showsAntigravityOtherWeeklyRow: $showsAntigravityOtherWeeklyRow,
                 showsAntigravityColabCredits: $showsAntigravityColabCredits,
                 onAppearanceChange: { newValue in
                     preferences.appearancePreference = newValue
@@ -469,6 +471,7 @@ struct SettingsView: View {
         showCodexSparkCountersInApp = store.showCodexSparkCountersInApp
         showCodexSparkCountersInWidgets = store.showCodexSparkCountersInWidgets
         showsAntigravityFiveHourWindows = store.showsAntigravityFiveHourWindows
+        showsAntigravityOtherWeeklyRow = store.showsAntigravityOtherWeeklyRow
         showsAntigravityColabCredits = store.showsAntigravityColabCredits
         syncToIPhoneEnabled = store.syncToIPhoneEnabled
         apiSpendPeriod = store.apiSpendPeriod

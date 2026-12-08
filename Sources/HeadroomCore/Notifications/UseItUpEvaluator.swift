@@ -9,18 +9,18 @@ public struct UseItUpSettings: Sendable, Equatable {
     /// KTD3: mirrors `UsageStore.showCodexSparkCountersInApp`, so a reminder never names
     /// a row the popover hides.
     public var showCodexSparkCounters: Bool
-    /// Mirrors `UsageStore.showsAntigravityFiveHourWindows` the same way.
-    public var showsAntigravityFiveHourWindows: Bool
+    /// Mirrors `UsageStore.antigravityRowVisibility` the same way (KTD1).
+    public var antigravityRowVisibility: AntigravityRowVisibility
 
     public init(
         isEnabled: Bool, rules: [ReminderRule], scope: Set<ReminderScope>, showCodexSparkCounters: Bool,
-        showsAntigravityFiveHourWindows: Bool = true
+        antigravityRowVisibility: AntigravityRowVisibility = .all
     ) {
         self.isEnabled = isEnabled
         self.rules = rules
         self.scope = scope
         self.showCodexSparkCounters = showCodexSparkCounters
-        self.showsAntigravityFiveHourWindows = showsAntigravityFiveHourWindows
+        self.antigravityRowVisibility = antigravityRowVisibility
     }
 }
 
@@ -56,7 +56,7 @@ public enum UseItUpEvaluator {
 
         let windows = AntigravityFiveHourWindows.visibleWindows(
             snapshot.windows, providerID: snapshot.providerID,
-            showsFiveHourWindows: settings.showsAntigravityFiveHourWindows)
+            visibility: settings.antigravityRowVisibility)
         return windows.compactMap { window in
             // AE4: a live snapshot can still carry a retained stale model row.
             guard window.freshness.isLive,

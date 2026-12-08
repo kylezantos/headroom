@@ -1932,6 +1932,80 @@ struct UsageStoreTests {
         #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
     }
 
+    /// R6: "Show Claude & GPT weekly row" off drops Other weekly from the popover snapshot and
+    /// keeps the other three rows; another provider's "Other weekly" label stays.
+    @Test func appDisplaySnapshotCanHideAntigravityOtherWeeklyRowOnly() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.setSurfaceEnabled(true, for: .cursorSubscription)
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: antigravityRows()),
+            StubProvider(id: .cursor, displayName: "Cursor", snapshot: .live(.cursor, windows: [
+                UsageWindow(kind: .other("Other weekly"), utilization: 40, resetsAt: reset),
+            ])),
+        ], preferences: preferences)
+        await store.refreshAll()
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+        #expect(store.antigravityRowVisibility == .all)
+
+        store.setShowsAntigravityOtherWeeklyRow(false)
+        #expect(!preferences.showsAntigravityOtherWeeklyRow)
+        #expect(!store.showsAntigravityOtherWeeklyRow)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.map(\.kind) == [
+            .other("Gemini 5h"),
+            .other("Gemini weekly"),
+            .other("Other 5h"),
+        ])
+        #expect(store.appDisplaySnapshot(for: .cursor).windows.map(\.kind) == [.other("Other weekly")])
+        #expect(!store.menuBarWindowOptions(for: .antigravity).map(\.choice).contains(.window(id: "other:Other weekly")))
+
+        store.setShowsAntigravityOtherWeeklyRow(true)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+    }
+
+    /// Both switches off: only Gemini weekly shows, and the menu-bar summary follows it.
+    @Test func bothAntigravitySwitchesOffLeaveGeminiWeeklyForTheMenuBar() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        var rows = antigravityRows().windows
+        rows[3] = UsageWindow(kind: .other("Other weekly"), utilization: 70, resetsAt: reset)
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: .live(.antigravity, windows: rows)),
+        ], preferences: preferences)
+        await store.refreshAll()
+        store.setShowsAntigravityFiveHourWindows(false)
+        // Other weekly (30% left) is the tighter weekly row until it is hidden too.
+        #expect(store.menuBarSummary.detail == "Antigravity Other weekly")
+        #expect(store.menuBarSummary.text == "30%")
+        store.setShowsAntigravityOtherWeeklyRow(false)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.map(\.kind) == [.other("Gemini weekly")])
+        #expect(store.menuBarSummary.text == "80%")
+        #expect(store.menuBarSummary.detail == "Antigravity Gemini weekly")
+        #expect(store.resolvedMenuBarWindowKind(for: .antigravity) == .other("Gemini weekly"))
+    }
+
+    /// AE6: both switches off with Gemini weekly unavailable leaves no row with a number, so
+    /// every row shows.
+    @Test func bothAntigravitySwitchesOffWithGeminiWeeklyUnavailableShowEveryRow() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.showsAntigravityFiveHourWindows = false
+        preferences.showsAntigravityOtherWeeklyRow = false
+        let reading = UsageSnapshot.live(.antigravity, windows: [
+            UsageWindow(kind: .other("Gemini 5h"), utilization: 90, resetsAt: reset),
+            UsageWindow(
+                kind: .other("Gemini weekly"), utilization: 20, resetsAt: reset,
+                freshness: .unavailable(since: Date())),
+            UsageWindow(kind: .other("Other 5h"), utilization: 80, resetsAt: reset),
+            UsageWindow(kind: .other("Other weekly"), utilization: 10, resetsAt: reset),
+        ])
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: reading),
+        ], preferences: preferences)
+        await store.refreshAll()
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+    }
+
     /// The Colab balance is a reading field, shown only through `appDisplaySnapshot` while the
     /// switch is on. It never becomes a window, so the menu bar and every export are unchanged.
     @Test func colabBalanceShowsOnlyInTheAppSnapshotWhileOn() async {
@@ -2467,6 +2541,30 @@ struct UsageStoreTests {
         #expect(exporter.exports.last?.providers.first?.windows.map(\.kind) == [
             .other("Gemini weekly"),
             .other("Other weekly"),
+        ])
+    }
+
+    @Test func hidingAntigravityOtherWeeklyRowReexportsWidgets() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        let exporter = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: antigravityRows())],
+            preferences: preferences,
+            widgetExporter: exporter
+        )
+
+        await store.refreshAll()
+        #expect(exporter.exports.last?.providers.first?.windows.count == 4)
+
+        let count = exporter.exports.count
+        store.setShowsAntigravityOtherWeeklyRow(false)
+
+        #expect(exporter.exports.count == count + 1)
+        #expect(exporter.exports.last?.providers.first?.windows.map(\.kind) == [
+            .other("Gemini 5h"),
+            .other("Gemini weekly"),
+            .other("Other 5h"),
         ])
     }
 

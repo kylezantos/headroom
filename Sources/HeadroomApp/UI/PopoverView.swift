@@ -169,7 +169,7 @@ struct PopoverView: View {
                     capabilityStatus: store.providerCapabilities[id],
                     accountLayout: store.accountLayout,
                     showsCodexSparkCounters: store.showCodexSparkCountersInApp,
-                    showsAntigravityFiveHourWindows: store.showsAntigravityFiveHourWindows
+                    antigravityRowVisibility: store.antigravityRowVisibility
                 )
             } + (store.apiSpendProviderOrder.isEmpty ? [] : [PopoverColumnSlot.spend])
             let columnPlan = columns.drawnPlan(
@@ -449,7 +449,7 @@ struct PopoverView: View {
                     Task { await AccountsSettingsInteractions.stopWaitingAndRemove(account, from: store) }
                 },
                 hasReadingOnRecord: { store.hasReadingOnRecord($0) },
-                showsAntigravityFiveHourWindows: store.showsAntigravityFiveHourWindows
+                antigravityRowVisibility: store.antigravityRowVisibility
             )
             .id(meterRecipeKey)
             .transition(.opacity)

@@ -31,6 +31,7 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         static let showCodexSparkCountersInApp = "showCodexSparkCountersInApp"
         static let showCodexSparkCountersInWidgets = "showCodexSparkCountersInWidgets"
         static let showsAntigravityFiveHourWindows = "showsAntigravityFiveHourWindows"
+        static let showsAntigravityOtherWeeklyRow = "showsAntigravityOtherWeeklyRow"
         static let showsAntigravityColabCredits = "showsAntigravityColabCredits"
         static let antigravityColabCommands = "antigravityColabCommands"
         static let antigravityStoppedClient = "antigravityStoppedClient"
@@ -282,14 +283,32 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
     }
 
     /// Default **on**: Antigravity's "Gemini 5h" and "Other 5h" rows show until the user
-    /// turns them off. The weekly rows always show. One switch for every surface: the
-    /// popover, the menu bar, widgets, the phone and reminders.
+    /// turns them off. One switch for every surface: the popover, the menu bar, widgets, the
+    /// phone and reminders.
     public var showsAntigravityFiveHourWindows: Bool {
         get {
             guard defaults.object(forKey: Key.showsAntigravityFiveHourWindows) != nil else { return true }
             return defaults.bool(forKey: Key.showsAntigravityFiveHourWindows)
         }
         nonmutating set { defaults.set(newValue, forKey: Key.showsAntigravityFiveHourWindows) }
+    }
+
+    /// Default **on**: "Show Claude & GPT weekly row", Antigravity's "Other weekly" row, for
+    /// people who never use that pool (R6). The same surfaces as the 5-hour switch. Gemini
+    /// weekly always shows.
+    public var showsAntigravityOtherWeeklyRow: Bool {
+        get {
+            guard defaults.object(forKey: Key.showsAntigravityOtherWeeklyRow) != nil else { return true }
+            return defaults.bool(forKey: Key.showsAntigravityOtherWeeklyRow)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Key.showsAntigravityOtherWeeklyRow) }
+    }
+
+    /// KTD1: both Antigravity row switches as the one value every filtering site takes.
+    public var antigravityRowVisibility: AntigravityRowVisibility {
+        AntigravityRowVisibility(
+            showsFiveHourWindows: showsAntigravityFiveHourWindows,
+            showsOtherWeeklyRow: showsAntigravityOtherWeeklyRow)
     }
 
     /// Default **off**: Headroom never runs `colab` until the user turns this on. When on, each

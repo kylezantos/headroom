@@ -30,7 +30,8 @@ struct CompactAccountRowRecipeTests {
         mode: UsagePercentageMode = .remaining,
         requiresStandardSection: Bool = false,
         showsCodexSparkCounters: Bool = true,
-        showsAntigravityFiveHourWindows: Bool = true
+        showsAntigravityFiveHourWindows: Bool = true,
+        showsAntigravityOtherWeeklyRow: Bool = true
     ) -> CompactAccountRowRecipe {
         CompactAccountRowRecipe(
             snapshot: snapshot,
@@ -39,7 +40,9 @@ struct CompactAccountRowRecipeTests {
             now: now,
             requiresStandardSection: requiresStandardSection,
             showsCodexSparkCounters: showsCodexSparkCounters,
-            showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+            antigravityRowVisibility: AntigravityRowVisibility(
+                showsFiveHourWindows: showsAntigravityFiveHourWindows,
+                showsOtherWeeklyRow: showsAntigravityOtherWeeklyRow)
         )
     }
 
@@ -166,6 +169,29 @@ struct CompactAccountRowRecipeTests {
             window(.other("14d"), used: 1, resetIn: 3 * day),
         ]), showsAntigravityFiveHourWindows: false)
         #expect(grok.shownWindows.count == 2)
+    }
+
+    /// R6: "Show Claude & GPT weekly row" off. Other weekly is the Other pool's tighter row, so
+    /// it fills the Other cell until it is hidden; then the cell uses Other 5-hour, and the
+    /// tooltip stops naming Other weekly.
+    @Test func antigravityOtherPoolCellUsesOtherFiveHourWhileOtherWeeklyIsHidden() {
+        let reset = now.addingTimeInterval(2 * hour)
+        let windows = AntigravityProvider.windows(for: [
+            AntigravityBucket(pool: .gemini, window: .fiveHour, remainingFraction: 0.80, resetsAt: reset),
+            AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.60, resetsAt: reset),
+            AntigravityBucket(pool: .claudeAndGPT, window: .fiveHour, remainingFraction: 0.50, resetsAt: reset),
+            AntigravityBucket(pool: .claudeAndGPT, window: .weekly, remainingFraction: 0.05, resetsAt: reset),
+        ])
+        let shown = recipe(snapshot(.antigravity, windows))
+        #expect(shown.shownWindows.map(\.window.kind) == [.other("Gemini weekly"), .other("Other weekly")])
+
+        let hidden = recipe(snapshot(.antigravity, windows), showsAntigravityOtherWeeklyRow: false)
+        #expect(hidden.shownWindows.map(\.window.kind) == [.other("Gemini weekly"), .other("Other 5h")])
+        #expect(hidden.shownWindows.map(\.shortLabel) == ["Gemini wk", "Other 5h"])
+        #expect(hidden.overflowCount == 1)
+        // One tooltip line per visible row: the hidden one is not named.
+        #expect(shown.tooltip.split(separator: "\n").count == 4)
+        #expect(hidden.tooltip.split(separator: "\n").count == 3)
     }
 
     /// The Compact header names each Antigravity column by pool and period, short enough for

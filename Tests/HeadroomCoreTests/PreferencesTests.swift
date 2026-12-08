@@ -274,6 +274,24 @@ struct PreferencesTests {
         #expect(Preferences(defaults: defaults).showsAntigravityFiveHourWindows)
     }
 
+    @Test func antigravityOtherWeeklyRowDefaultsOnAndPersists() {
+        let defaults = freshDefaults()
+        let prefs = Preferences(defaults: defaults)
+        // R6: unset shows the Claude & GPT weekly row.
+        #expect(prefs.showsAntigravityOtherWeeklyRow)
+        #expect(prefs.antigravityRowVisibility == .all)
+
+        prefs.showsAntigravityOtherWeeklyRow = false
+        #expect(!Preferences(defaults: defaults).showsAntigravityOtherWeeklyRow)
+        #expect(Preferences(defaults: defaults).antigravityRowVisibility
+            == AntigravityRowVisibility(showsFiveHourWindows: true, showsOtherWeeklyRow: false))
+        // The two switches are independent keys.
+        #expect(Preferences(defaults: defaults).showsAntigravityFiveHourWindows)
+
+        prefs.showsAntigravityOtherWeeklyRow = true
+        #expect(Preferences(defaults: defaults).showsAntigravityOtherWeeklyRow)
+    }
+
     @Test func syncToIPhoneDefaultsOffAndPersists() {
         let prefs = Preferences(defaults: freshDefaults())
         #expect(!prefs.syncToIPhoneEnabled)

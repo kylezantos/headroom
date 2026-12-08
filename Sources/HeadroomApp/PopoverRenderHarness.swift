@@ -810,6 +810,8 @@ enum PopoverRenderHarness {
         preferences.accountTitleInk = AppComposition.demoAccountTitleInk()
         // And for `--account-layout <standard|compact>` (popover account layout plan, U8).
         preferences.accountLayout = AppComposition.demoAccountLayout()
+        // And for `--hide-antigravity-other-weekly` ("Show Claude & GPT weekly row" off, R6).
+        preferences.showsAntigravityOtherWeeklyRow = AppComposition.demoShowsAntigravityOtherWeeklyRow()
         preferences.useEmailAsAccountName = ProcessInfo.processInfo.arguments.contains("--email-account-names")
         preferences.expandAccountsHorizontally = !ProcessInfo.processInfo.arguments.contains("--vertical-accounts")
         // API spend surfaces are off by default (`isSurfaceEnabled` → `isSubscription`),

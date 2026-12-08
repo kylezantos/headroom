@@ -27,6 +27,7 @@ struct InAppDisplayTile: View {
     @Binding var accountLayout: AccountLayout
     @Binding var showCodexSparkCountersInApp: Bool
     @Binding var showsAntigravityFiveHourWindows: Bool
+    @Binding var showsAntigravityOtherWeeklyRow: Bool
     @Binding var showsAntigravityColabCredits: Bool
 
     @Environment(\.colorScheme) private var colorScheme
@@ -132,8 +133,8 @@ struct InAppDisplayTile: View {
 
             // Beside the Spark switch, offered while Antigravity is tracked (it is opt-in, so a
             // switch about rows nobody sees would only be noise). One value for every surface:
-            // the popover, the menu bar, widgets, the phone and reminders. The weekly rows
-            // always stay.
+            // the popover, the menu bar, widgets, the phone and reminders. Gemini weekly
+            // always stays.
             if store.providerOrder.contains(.antigravity) {
                 Toggle(isOn: $showsAntigravityFiveHourWindows) {
                     VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
@@ -143,6 +144,17 @@ struct InAppDisplayTile: View {
                 }
                 .onChange(of: showsAntigravityFiveHourWindows) { _, newValue in
                     store.setShowsAntigravityFiveHourWindows(newValue)
+                }
+
+                // R6: its own switch, independent of Colab, named as the card names the row.
+                Toggle(isOn: $showsAntigravityOtherWeeklyRow) {
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                        Text(Self.antigravityOtherWeeklyTitle)
+                        SettingsHelpText(text: Self.antigravityOtherWeeklyHelp)
+                    }
+                }
+                .onChange(of: showsAntigravityOtherWeeklyRow) { _, newValue in
+                    store.setShowsAntigravityOtherWeeklyRow(newValue)
                 }
 
                 Toggle(isOn: $showsAntigravityColabCredits) {
@@ -179,6 +191,9 @@ struct InAppDisplayTile: View {
     static let antigravityFiveHourTitle = "Show 5-hour windows"
     static let antigravityFiveHourHelp =
         "Antigravity’s Gemini and Other 5-hour limits, everywhere they appear: the popover, menu bar, widgets, iPhone and reminders. When off, they still show if no weekly limit has a number."
+    static let antigravityOtherWeeklyTitle = "Show Claude & GPT weekly row"
+    static let antigravityOtherWeeklyHelp =
+        "Antigravity’s Claude and GPT weekly limit. Hidden everywhere: popover, menu bar, widgets, iPhone and reminders."
     static let antigravityColabTitle = "Show Colab GPU balance"
     static let antigravityColabHelp =
         "Your Google Colab compute units, read with the colab command-line tool and shown under Antigravity in the popover. It’s a balance, so it has no meter and never appears in the menu bar, widgets, iPhone or reminders."

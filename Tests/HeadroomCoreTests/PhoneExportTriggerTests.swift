@@ -177,6 +177,43 @@ struct PhoneExportTriggerTests {
         let count = f.phone.captures.count
         f.store.setShowsAntigravityFiveHourWindows(false)
         #expect(f.phone.captures.count == count + 1)
+        f.store.setShowsAntigravityOtherWeeklyRow(false)
+        #expect(f.phone.captures.count == count + 2)
+    }
+
+    /// R6: "Show Claude & GPT weekly row" off: neither the v4 account nor the paired schema-3
+    /// export carries Antigravity's Other weekly row; one toggle writes one capture.
+    @Test func antigravityOtherWeeklySwitchReachesThePhone() async throws {
+        let preferences = Preferences(defaults: freshDefaults())
+        preferences.syncToIPhoneEnabled = true
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        let phone = SpyPhoneSync()
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity,
+            windows: [
+                UsageWindow(kind: .other("Gemini 5h"), utilization: 90, resetsAt: reset),
+                UsageWindow(kind: .other("Gemini weekly"), utilization: 20, resetsAt: reset),
+                UsageWindow(kind: .other("Other 5h"), utilization: 80, resetsAt: reset),
+                UsageWindow(kind: .other("Other weekly"), utilization: 10, resetsAt: reset),
+            ],
+            planLabel: nil, capturedAt: Date(timeIntervalSince1970: 2_000_000), freshness: .live)
+        let store = UsageStore(
+            providers: [DemoUsageProvider(id: .antigravity, displayName: "Antigravity", snapshot: snapshot)],
+            preferences: preferences, phoneSyncExporter: phone)
+        await store.refreshAll()
+        let all: [String?] = ["Gemini 5h", "Gemini weekly", "Other 5h", "Other weekly"]
+        #expect(accounts(phone.last, "antigravity").first?.windows.map(\.kindName) == all)
+
+        let count = phone.captures.count
+        store.setShowsAntigravityOtherWeeklyRow(false)
+        #expect(phone.captures.count == count + 1)
+        let three: [String?] = ["Gemini 5h", "Gemini weekly", "Other 5h"]
+        #expect(accounts(phone.last, "antigravity").first?.windows.map(\.kindName) == three)
+        #expect(phone.last?.v3.providers.first?.windows.map(\.kind)
+            == [.other("Gemini 5h"), .other("Gemini weekly"), .other("Other 5h")])
+
+        store.setShowsAntigravityOtherWeeklyRow(true)
+        #expect(accounts(phone.last, "antigravity").first?.windows.map(\.kindName) == all)
     }
 
     /// "Show 5-hour windows" off: neither the v4 account nor the paired schema-3 export carries

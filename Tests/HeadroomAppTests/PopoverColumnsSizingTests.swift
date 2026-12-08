@@ -297,8 +297,27 @@ struct PopoverColumnsSizingTests {
         let shown = ProviderCardView.compactColumns(entries: entries, showsCodexSparkCounters: false)
         #expect(shown?.map(\.persistentID).contains("other:Other 5h") == true)
         let hidden = ProviderCardView.compactColumns(
-            entries: entries, showsCodexSparkCounters: false, showsAntigravityFiveHourWindows: false)
+            entries: entries, showsCodexSparkCounters: false,
+            antigravityRowVisibility: AntigravityRowVisibility(showsFiveHourWindows: false))
         #expect(hidden?.map(\.persistentID) == ["other:Gemini weekly", "other:Other weekly"])
+    }
+
+    /// R6: with "Show Claude & GPT weekly row" off the Other pool's column is Other 5-hour,
+    /// the row the Standard section still draws for that pool.
+    @Test func compactColumnsFollowTheAntigravityOtherWeeklySwitch() {
+        let rows = UsageSnapshot(providerID: .antigravity, windows: [
+            UsageWindow(kind: .other("Gemini weekly"), utilization: 40, resetsAt: Date().addingTimeInterval(86_400)),
+            UsageWindow(kind: .other("Gemini 5h"), utilization: 20, resetsAt: Date().addingTimeInterval(3_600)),
+            UsageWindow(kind: .other("Other weekly"), utilization: 90, resetsAt: Date().addingTimeInterval(86_400)),
+            UsageWindow(kind: .other("Other 5h"), utilization: 50, resetsAt: Date().addingTimeInterval(3_600)),
+        ], planLabel: nil, capturedAt: Date(), freshness: .live)
+        let entries = [ProviderAccountEntry(account: .builtIn(for: .antigravity), snapshot: rows)]
+        let shown = ProviderCardView.compactColumns(entries: entries, showsCodexSparkCounters: false)
+        #expect(shown?.map(\.persistentID) == ["other:Gemini weekly", "other:Other weekly"])
+        let hidden = ProviderCardView.compactColumns(
+            entries: entries, showsCodexSparkCounters: false,
+            antigravityRowVisibility: AntigravityRowVisibility(showsOtherWeeklyRow: false))
+        #expect(hidden?.map(\.persistentID) == ["other:Gemini weekly", "other:Other 5h"])
     }
 
     @Test func aSingleAccountCardIsOneWholeSlot() {

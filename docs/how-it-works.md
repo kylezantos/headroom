@@ -29,8 +29,9 @@ and polling never sends a model prompt or spends your allowance.
 - **Antigravity** is off by default; turn it on in Settings → Accounts. The official `agy` CLI
   1.5.9 or newer reports the Gemini and Claude & GPT quota pools, each with 5-hour and weekly
   windows, plus any AI-credits balance. Headroom reads only `/usage` and `/credits` and checks
-  that each answer used no model turn or tokens. “Show 5-hour windows” in Settings → Appearance
-  applies across the popover, menu bar, widgets, iPhone and reminders. A signed-out read opens no
+  that each answer used no model turn or tokens. “Show 5-hour windows” and “Show Claude & GPT
+  weekly row” in Settings → Appearance apply across the popover, menu bar, widgets, iPhone and
+  reminders. A signed-out read opens no
   sign-in page; Headroom then waits for Refresh, the row’s Try Again or a sign-in through
   Headroom. The CLI starts configured MCP servers and writes its own local logs during checks.
   Headroom reads no Keychain item and not your main Antigravity sign-in; for an added account it

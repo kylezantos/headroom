@@ -639,7 +639,18 @@ public enum CompanionDemoData {
                 window(.other, name: "Other weekly", utilization: 58,
                        resetIn: 4 * day + 2 * hour + 9 * minute, clock),
                 window(.other, name: "Other 5h", utilization: 12, resetIn: 3 * hour + 19 * minute, clock),
-            ])
+            ],
+            // Colab refill plan R8: the Mac's Colab line with its refill three days out, so
+            // the phone pose shows the balance and the "3d" countdown.
+            colabComputeUnits: 87,
+            colabNextRefillDay: wire(colabRefillDay(clock)))
+    }
+
+    /// The start of the day three calendar days after the demo's anchor.
+    private static func colabRefillDay(_ clock: DemoClock) -> Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: clock.anchor)
+        return calendar.date(byAdding: .day, value: 3, to: today) ?? today.addingTimeInterval(3 * day)
     }
 
     static func anthropicSpend(_ clock: DemoClock, stale: Bool = false) throws -> CompanionSpendSummary {

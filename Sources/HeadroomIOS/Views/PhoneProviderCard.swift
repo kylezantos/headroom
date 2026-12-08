@@ -253,18 +253,21 @@ struct PhoneAccountSection: View {
     }
 
     private func meterRows(dimmed: Bool) -> some View {
-        PhoneMeterRows(
+        // KTD15: the surface's dimming and the account's own stale treatment are one
+        // demotion; a stale row under a dimmed surface adds only its "Last known" state.
+        let rowsDimmed = CompanionCardPresentation.rowsDimmed(
+            accountDimmed: dimmed, surfaceDimmed: context.surfaceDimmed)
+        return PhoneMeterRows(
             rows: CompanionCardPresentation.meterRows(
                 context.display.appWindows(account.windows), now: context.now, isRemembered: account.isRemembered),
             display: context.display,
             isRemembered: account.isRemembered,
             now: context.now,
-            // KTD15: the surface's dimming and the account's own stale treatment are one
-            // demotion; a stale row under a dimmed surface adds only its "Last known" state.
-            dimmed: CompanionCardPresentation.rowsDimmed(accountDimmed: dimmed, surfaceDimmed: context.surfaceDimmed),
+            dimmed: rowsDimmed,
             identifierPrefix: identifier,
             providerID: ProviderID(provider.id),
-            scale: scale
+            scale: scale,
+            colab: CompanionCardPresentation.colabRecipe(for: account, dimmed: rowsDimmed, now: context.now)
         )
     }
 }
@@ -280,6 +283,9 @@ struct PhoneMeterRows: View {
     /// Names the provider in an empty row's tooltip (CA-P4).
     let providerID: ProviderID
     let scale: CGFloat
+    /// Colab refill plan R8 (KTD4): the Antigravity account's Colab line, the Mac's shared
+    /// row under the meters; nil when the Mac published no balance.
+    var colab: ColabBalanceRecipe? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -333,10 +339,23 @@ struct PhoneMeterRows: View {
                         }
                         .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
                     }
+                    if let colab {
+                        // Dimmed as the meters above are: the numeral's secondary ink plus
+                        // the phone's inactive treatment for a retained reading.
+                        ColabBalanceRow(recipe: colab, dimmed: dimmed, scale: scale)
+                            .saturation(dimmed ? 0 : 1)
+                            .opacity(dimmed ? 0.6 : 1)
+                            .accessibilityIdentifier("\(identifierPrefix).colab")
+                            .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
+                    }
                 }
                 .animation(
                     HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
                     value: rows.map(\.window.kind)
+                )
+                .animation(
+                    HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
+                    value: colab == nil
                 )
                 // A Full-style reset line is shorter than the meter it replaces, so the row
                 // closes when a remembered window's reset passes.

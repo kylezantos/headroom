@@ -31,6 +31,15 @@ public enum ColabBalanceText {
 public enum ColabRefillSchedule {
     public static let billingDays = 1...31
 
+    /// Colab bills on a Gregorian day of the month, so the schedule counts in the Gregorian
+    /// calendar whatever the system calendar is, in the current time zone (as
+    /// `ResetClockFormatter` does). Month names still follow the locale.
+    public static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+
     /// The day when it is in `billingDays`, otherwise nil.
     public static func validDay(_ day: Int?) -> Int? {
         day.flatMap { billingDays.contains($0) ? $0 : nil }
@@ -44,7 +53,7 @@ public enum ColabRefillSchedule {
     /// The start of the next refill day on or after the start of today, with the billing day
     /// clamped to each month's length (31 is Feb 28, or 29 in a leap year). Nil for a day
     /// outside 1...31.
-    public static func nextRefillDay(billingDay: Int, now: Date, calendar: Calendar = .current) -> Date? {
+    public static func nextRefillDay(billingDay: Int, now: Date, calendar: Calendar = ColabRefillSchedule.calendar) -> Date? {
         guard billingDays.contains(billingDay) else { return nil }
         let today = calendar.startOfDay(for: now)
         guard let thisMonth = clampedDay(billingDay, inMonthOf: today, calendar: calendar) else { return nil }
@@ -87,7 +96,7 @@ public struct ColabBalanceRecipe: Sendable, Equatable {
         nextRefillDay: Date?,
         dimmed: Bool,
         now: Date,
-        calendar: Calendar = .current,
+        calendar: Calendar = ColabRefillSchedule.calendar,
         locale: Locale = .current
     ) {
         numberText = ColabBalanceText.units(balance, locale: locale)
@@ -132,7 +141,7 @@ public struct ColabBalanceRecipe: Sendable, Equatable {
         billingDay: Int?,
         dimmed: Bool,
         now: Date,
-        calendar: Calendar = .current,
+        calendar: Calendar = ColabRefillSchedule.calendar,
         locale: Locale = .current
     ) {
         guard let balance = snapshot.colabComputeUnits else { return nil }

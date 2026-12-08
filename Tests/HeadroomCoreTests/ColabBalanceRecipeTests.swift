@@ -46,6 +46,18 @@ struct ColabBalanceRecipeTests {
 
     // MARK: - AE1
 
+    @Test func theScheduleCountsInTheGregorianCalendarWhateverTheSystemUses() {
+        // Colab bills on a Gregorian day; a Hebrew or Persian system calendar must not move it.
+        #expect(ColabRefillSchedule.calendar.identifier == .gregorian)
+        #expect(ColabRefillSchedule.calendar.timeZone == .current)
+        var hebrew = Calendar(identifier: .hebrew)
+        hebrew.timeZone = Self.calendar.timeZone
+        let gregorian = ColabRefillSchedule.nextRefillDay(billingDay: 10, now: date(2026, 12, 7))
+        let viaHebrew = ColabRefillSchedule.nextRefillDay(billingDay: 10, now: date(2026, 12, 7), calendar: hebrew)
+        #expect(gregorian.map { ColabRefillSchedule.calendar.component(.day, from: $0) } == 10)
+        #expect(gregorian != viaHebrew)
+    }
+
     @Test func aBillingDayPutsTheDayCountdownInTheSlot() {
         let r = recipe(billingDay: 10, now: date(2026, 12, 7))
         #expect(r.numberText == "2,349")

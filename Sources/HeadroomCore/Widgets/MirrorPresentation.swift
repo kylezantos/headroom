@@ -375,7 +375,7 @@ extension CompanionCardPresentation {
     /// refill sentence (the recipe drops both).
     public static func colabRecipe(
         for account: CompanionResolvedAccount, dimmed: Bool, now: Date,
-        calendar: Calendar = .current, locale: Locale = .current
+        calendar: Calendar = ColabRefillSchedule.calendar, locale: Locale = .current
     ) -> ColabBalanceRecipe? {
         guard let units = account.colabComputeUnits else { return nil }
         return ColabBalanceRecipe(

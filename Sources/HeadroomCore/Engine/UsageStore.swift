@@ -926,7 +926,7 @@ public final class UsageStore {
     /// The start of the account's next Colab refill day on or after today, or nil without a
     /// billing day (`ColabRefillSchedule.nextRefillDay`).
     public func nextColabRefillDay(
-        for accountID: AccountID, now: Date = Date(), calendar: Calendar = .current
+        for accountID: AccountID, now: Date = Date(), calendar: Calendar = ColabRefillSchedule.calendar
     ) -> Date? {
         antigravityColabBillingDay(for: accountID).flatMap {
             ColabRefillSchedule.nextRefillDay(billingDay: $0, now: now, calendar: calendar)

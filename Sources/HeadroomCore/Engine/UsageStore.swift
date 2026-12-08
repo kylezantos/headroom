@@ -1453,7 +1453,7 @@ public final class UsageStore {
                     from: snapshot(for: key),
                     shouldShow: preferences.showCodexSparkCountersInApp
                 ),
-                visibility: preferences.antigravityRowVisibility
+                visibility: antigravityRowVisibility
             )
         )
         // Read through the observed mirror, so turning the switch off hides the line at once

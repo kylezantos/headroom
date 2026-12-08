@@ -80,11 +80,6 @@ public struct AntigravityRowVisibility: Sendable, Equatable, Hashable {
 /// filters through `visibleWindows`, so the popover, Compact rows, the menu bar, widgets, the
 /// phone and reminders agree on what is hidden.
 public enum AntigravityFiveHourWindows {
-    public static func isFiveHourRow(_ kind: WindowKind, providerID: ProviderID) -> Bool {
-        guard providerID == .antigravity, case .other(let label) = kind else { return false }
-        return AntigravityRowLabels.parse(label)?.window == .fiveHour
-    }
-
     /// `windows` without the rows `visibility` hides. R7: rows are hidden only while some
     /// remaining row has a usable number: when every remaining row is unavailable or has no
     /// finite percentage (or there is none), every row stays.

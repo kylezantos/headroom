@@ -289,7 +289,7 @@ enum WidgetRenderHarness {
     /// `--hide-antigravity-other-weekly` turns "Show Claude & GPT weekly row" off. The fixtures
     /// are envelopes, not readings, so the harness drops here what `WidgetSnapshotProjector`
     /// drops from a reading with the switch off: the rows the value hides, unless no row left
-    /// has a number (R7).
+    /// has a number (R7, the same test as `AntigravityFiveHourWindows.hasUsableNumber`).
     nonisolated static let antigravityRows = AntigravityRowVisibility(
         showsOtherWeeklyRow: AppComposition.demoShowsAntigravityOtherWeeklyRow())
 

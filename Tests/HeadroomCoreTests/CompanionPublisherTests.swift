@@ -1068,7 +1068,7 @@ struct CompanionPrivacyCopyTests {
     @Test func whatSyncsNamesEveryWireCategoryAndClaimsNoEncryption() {
         let copy = CompanionPrivacyCopy.whatSyncs
         for phrase in [
-            "account names", "plan names", "usage", "reset times", "API spend",
+            "account names", "plan names", "usage", "reset times", "API spend", "Colab GPU",
             "display choices", "check-now requests", "random IDs for this Mac",
             "each iPhone or iPad", "your iCloud account’s sync",
             "If you use an email address as an account name, that address syncs as the name.",

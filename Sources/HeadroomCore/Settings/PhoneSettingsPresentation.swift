@@ -108,6 +108,7 @@ public enum PhoneSettingsCopy {
         "Plan names",
         "Usage and reset times",
         "API spend",
+        "Colab GPU balance and next refill day, when shown on your Mac",
         "Display choices",
         "Check-now requests",
         "A random ID for your Mac and for each iPhone or iPad",

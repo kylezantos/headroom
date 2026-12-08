@@ -50,9 +50,11 @@ how they read and sync usage data, and what this website measures.
   Headroom runs Google's official Colab command-line tool (`colab usage`) on your Mac after each
   Antigravity check; the tool makes the request to Google with your own Colab sign-in. Headroom
   reads no Colab credential or Keychain item, does not keep what the tool prints to its error
-  output, and keeps only the compute-unit balance, which it shows in the Mac popover and never
-  sends to your iPhone. Like any run of the tool, it may check the Python package index (PyPI) for a newer
-  version of itself.
+  output, and keeps only the compute-unit balance and Colab's report of running runtimes and
+  their hourly rate. If you type a billing day for an account, Headroom stores it on your Mac to
+  count the days to your next monthly grant. With iPhone sync on, the balance in whole units and
+  the next refill date reach your iPhone; the running report stays on your Mac. Like any run of
+  the tool, it may check the Python package index (PyPI) for a newer version of itself.
 - **API spend is optional and off by default.** If you enable it, the reporting
   keys you enter are stored in the macOS Keychain on your Mac and used only to call
   the providers' official cost endpoints directly.
@@ -60,8 +62,8 @@ how they read and sync usage data, and what this website measures.
   iPhone" is on, Headroom for Mac writes a summary to iCloud key-value storage in your
   own Apple account, and the iPhone and iPad app, its widgets and Siri read it. The
   summary holds account names you chose, plan names, usage, reset times, API spend,
-  display choices, check-now requests, a random ID for your Mac and for each iPhone or
-  iPad, and one more random ID that lets the app check its saved data belongs to the iCloud
+  any Colab GPU balance and next refill date you show on your Mac, display choices,
+  check-now requests, a random ID for your Mac and for each iPhone or iPad, and one more random ID that lets the app check its saved data belongs to the iCloud
   account signed in now. Provider sign-in credentials and API keys are never part of this
   summary. iCloud key-value data is not end-to-end encrypted.
 - **Update checks.** The Mac app checks `headroom.zantos.co` for new versions using

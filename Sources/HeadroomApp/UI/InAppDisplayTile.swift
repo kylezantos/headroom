@@ -207,7 +207,7 @@ struct InAppDisplayTile: View {
         "Antigravity’s Claude and GPT weekly limit. Hidden everywhere: popover, menu bar, widgets, iPhone and reminders."
     static let antigravityColabTitle = "Show Colab GPU balance"
     static let antigravityColabHelp =
-        "Your Google Colab compute units, read with the colab command-line tool and shown under Antigravity in the popover. It’s a balance, so it has no meter and never appears in the menu bar, widgets, iPhone or reminders."
+        "Your Google Colab compute units, read with the colab command-line tool. Under the Antigravity meters, on the Mac and iPhone. Never in the menu bar, widgets or reminders."
 
     static let colabBillingDayHelp =
         "Colab adds units each month on the day your plan began. With two plans, enter the day the larger one arrives."

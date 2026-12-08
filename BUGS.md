@@ -4,6 +4,21 @@ Non-blocking items. The earlier OAuth/Keychain-token approach and its U9 spike a
 Anthropic prohibits and blocks third-party subscription-OAuth use, so Claude now reads the
 official `claude` CLI's `/usage` panel instead.
 
+## Colab line follow-ups (2026-12-07)
+
+- **Sync ladder level 1 drops every Antigravity meter on extra accounts.** Level 1 removes
+  extra accounts' `.other` rows as model rows, and all four Antigravity pool rows are `.other`,
+  so an over-budget set leaves extra Antigravity accounts with no meter on the phone (the
+  20-account key drops from 9,383 to 2,920 bytes). OpenCode's Monthly row is exempt as a
+  window; Antigravity's rows probably should be too. Existing behavior, not changed by the
+  Colab work; the Colab `u`/`r` keys do survive.
+- **Compact's Colab column squeezes the account name.** With the 48pt column, an Antigravity
+  row leaves about 43pt for the name beside "+N", so "Antigravity" reads "A…ity". Accepted in
+  the mockup review for long names; tighter gaps or style-sized cells would buy room.
+- **Not measured:** large home widget Colab line (deferred by design), a separate observed-at
+  time for the balance so the phone could dim it apart from the reading, and a phone in another
+  time zone counting one day off from the Mac's refill date.
+
 ## December code audit: found, not fixed (2026-12-02)
 
 Eight read-only audits (engine, setup, probes, sync, Mac UI, iOS and widgets, copy). Fixed in

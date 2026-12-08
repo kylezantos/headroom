@@ -248,8 +248,14 @@ Durable reasoning:
   Level 1 drops extra accounts' model rows; level 2 caps extras only above 20 per provider. Over
   budget after that, the publisher writes nothing and keeps the last good content. Multi-20 with
   Spark rows, the single Copilot account, 20 OpenCode accounts and the single Antigravity account
-  measures 35,779 bytes for the whole set at level 0 and 28,126 at level 1. OpenCode's monthly
-  window is a window, not a model row, so level 1 keeps it.
+  measures 35,779 bytes for the whole set at level 0 and 28,126 at level 1 (35,804 and 28,151
+  with a Colab balance and refill day on the Antigravity account; 20 Antigravity accounts with
+  Colab measure 45,134 and 31,018, each key under 15,000). OpenCode's monthly window is a
+  window, not a model row, so level 1 keeps it. Antigravity's four pool rows are `.other` rows,
+  so level 1 drops every meter on an extra Antigravity account (BUGS.md); the Colab `u`/`r`
+  keys survive every level on the accounts a level keeps. A Colab runtime draining the balance
+  adds almost no writes: about 0.03 a minute with 20 Antigravity accounts, since a balance only
+  changes on its own account's read.
 - **Sync off sweeps.** The disabled v3 envelope, then a two-field manifest tombstone, then every
   other key under the namespace. The sweep repeats on every launch while sync is off, which also
   repairs keys a downgraded 1.4.1 Mac cannot delete. Diagnostics (key names and sizes, ladder
@@ -889,11 +895,28 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     balance" (`Preferences.showsAntigravityColabCredits`) makes each live Antigravity read also
     run the official `colab --auth=oauth2 usage` (`ColabCLIGPUCreditsSource`: an installed
     `colab` only, no `uvx` fallback, 12 s, 4 KB, stderr dropped) and puts the balance on
-    `UsageSnapshot.colabComputeUnits`. It is a balance with no limit and no reset, so it is
-    never a `UsageWindow`: no meter, percentage, countdown, menu-bar value, widget, phone key
-    or reminder reads it. Only the Mac popover's Standard card draws it, as one number line
-    under the meters (`ColabBalanceRow`, copy in `ColabBalanceText`); Compact omits it.
-    `appDisplaySnapshot` drops it while the switch is off. A Colab failure never fails the
+    `UsageSnapshot.colabComputeUnits`, with Colab's running report (`colabActiveRuntimes`,
+    `colabUnitsPerHour`) beside it. It is a balance with no limit and no reset, so it is never a
+    `UsageWindow`: no meter, percentage, menu-bar value, widget, Lock Screen, Siri or reminder
+    reads it. Core's `ColabBalanceRecipe` (`Models/ColabBalance.swift`) is the line's one
+    decision on the Mac and the phone: the whole-unit number, a refill countdown ("3d",
+    "today") and the tooltip/spoken text. The countdown comes only from a billing day the user
+    types per account (`Preferences.antigravityColabBillingDay`, mirrored on `UsageStore`,
+    purged by `removeAccount`, kept by `detachAccount`): the next occurrence on or after today,
+    clamped to the month (`ColabRefillSchedule`), counted in calendar days. It is never "Resets"
+    and never a reminder, because unused units carry over; Headroom never learns or guesses the
+    day. The Mac tooltip adds the running report for a live (not dimmed) balance; nothing else
+    shows it, and the continuity cache never keeps it. The Standard card draws the shared
+    `ColabBalanceRow` (SharedUI) under the meters; Compact adds a 48pt "Colab" column with the
+    number only (`CompactAccountRowRecipe.colabBalanceText`), which never counts as a shown
+    window or toward "+N", and the Antigravity headers drop their left/used term to make room.
+    The phone gets two optional v4 account keys, written only when present and only for
+    Antigravity accounts while the Mac's switch is on: `u` (whole units) and `r` (the start of
+    the next refill day, sent only with `u`); an account with no Colab value writes the bytes it
+    wrote before, and older phones ignore both. The phone counts the days in its own calendar
+    and draws the same row on the Antigravity card. The running report never syncs. Like the
+    rest of Antigravity, the billing day belongs to the slot, not a Google identity: if the
+    built-in account's default login changes, the day stays. `appDisplaySnapshot` drops it while the switch is off. A Colab failure never fails the
     reading, it only drops the line; a failed Antigravity read keeps the last balance dimmed
     (continuity). Each Google account has its own Colab login, so each Antigravity account
     reads its own `colab` command (`Preferences.antigravityColabCommand`, "Colab command per

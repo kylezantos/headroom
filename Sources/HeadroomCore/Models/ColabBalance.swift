@@ -12,8 +12,13 @@ public enum ColabBalanceText {
 
     /// Whole units, rounded down so the line never claims more than the account holds.
     public static func units(_ value: Double, locale: Locale = .current) -> String {
-        let whole = max(0, value.rounded(.down))
-        return whole.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(locale))
+        wholeUnits(value).formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(locale))
+    }
+
+    /// The balance the line prints: rounded down, never below zero. The phone carries the same
+    /// number (`CompanionPhoneProjection.colabWholeUnits`).
+    public static func wholeUnits(_ value: Double) -> Double {
+        max(0, value.rounded(.down))
     }
 
     public static func spoken(_ value: Double, locale: Locale = .current) -> String {
@@ -26,11 +31,14 @@ public enum ColabBalanceText {
 public enum ColabRefillSchedule {
     public static let billingDays = 1...31
 
+    /// The day when it is in `billingDays`, otherwise nil.
+    public static func validDay(_ day: Int?) -> Int? {
+        day.flatMap { billingDays.contains($0) ? $0 : nil }
+    }
+
     /// A typed billing day, or nil for blank, non-numeric or out-of-range text.
     public static func billingDay(from text: String) -> Int? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let day = Int(trimmed), billingDays.contains(day) else { return nil }
-        return day
+        validDay(Int(text.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
     /// The start of the next refill day on or after the start of today, with the billing day
@@ -84,27 +92,38 @@ public struct ColabBalanceRecipe: Sendable, Equatable {
     ) {
         numberText = ColabBalanceText.units(balance, locale: locale)
 
-        var refillSentence: String?
-        countdownText = nextRefillDay.flatMap { refillDay in
-            let days = calendar.dateComponents(
-                [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: refillDay)
-            ).day
-            guard let days, !(days < 0) else { return nil }
-            // One formatter per recipe (snappiness), only when a refill day exists.
-            let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-                .month(.abbreviated).day()
-            refillSentence = "Refills \(refillDay.formatted(style)). Unused units carry over."
-            return days == 0 ? "today" : "\(days)d"
+        let refill = nextRefillDay.flatMap {
+            Self.refill($0, now: now, calendar: calendar, locale: locale)
         }
+        countdownText = refill?.countdown
 
         let running = dimmed ? nil : Self.runningSentence(
             activeRuntimes: activeRuntimes, unitsPerHour: unitsPerHour, locale: locale
         )
-        let parts = [refillSentence, running].compactMap { $0 }
+        let parts = [refill?.sentence, running].compactMap { $0 }
         tooltipText = parts.isEmpty ? nil : parts.joined(separator: " ")
 
-        let balanceSpoken = ColabBalanceText.spoken(balance, locale: locale)
+        // Same words as `ColabBalanceText.spoken`, from the number already formatted.
+        let balanceSpoken = "\(ColabBalanceText.label) balance, \(numberText) compute units"
         spokenText = tooltipText.map { "\(balanceSpoken). \($0)" } ?? balanceSpoken
+    }
+
+    /// The countdown ("Nd", or "today" on the day) and the refill sentence, or nil for a refill
+    /// day before today.
+    private static func refill(
+        _ refillDay: Date, now: Date, calendar: Calendar, locale: Locale
+    ) -> (countdown: String, sentence: String)? {
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: refillDay)
+        ).day
+        guard let days, !(days < 0) else { return nil }
+        // One formatter per recipe (snappiness), only when a refill day exists.
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .month(.abbreviated).day()
+        return (
+            countdown: days == 0 ? "today" : "\(days)d",
+            sentence: "Refills \(refillDay.formatted(style)). Unused units carry over."
+        )
     }
 
     /// The recipe for a snapshot's Colab balance, or nil when the reading carries none.
@@ -139,7 +158,8 @@ public struct ColabBalanceRecipe: Sendable, Equatable {
         guard let rate = unitsPerHour, rate.isFinite, rate > 0 else { return "\(runtimes)." }
         if rate < 1 { return "\(runtimes), under 1 unit an hour." }
         let whole = rate.rounded()
-        let text = whole.formatted(.number.precision(.fractionLength(0)).grouping(.automatic).locale(locale))
+        // `whole` is at least 1 here, so the balance formatter's round-down changes nothing.
+        let text = ColabBalanceText.units(whole, locale: locale)
         return "\(runtimes), \(text) \(whole == 1 ? "unit" : "units") an hour."
     }
 }

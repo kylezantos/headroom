@@ -346,21 +346,20 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
     /// never stored and never read.
     public var antigravityColabBillingDays: [AccountID: Int] {
         var days: [AccountID: Int] = [:]
-        for (raw, day) in storedColabBillingDays where ColabRefillSchedule.billingDays.contains(day) {
-            days[AccountID(raw)] = day
+        for (raw, day) in storedColabBillingDays {
+            if let valid = ColabRefillSchedule.validDay(day) { days[AccountID(raw)] = valid }
         }
         return days
     }
 
     public func antigravityColabBillingDay(for accountID: AccountID) -> Int? {
-        storedColabBillingDays[accountID.raw].flatMap { ColabRefillSchedule.billingDays.contains($0) ? $0 : nil }
+        ColabRefillSchedule.validDay(storedColabBillingDays[accountID.raw])
     }
 
     /// Nil or a day outside 1...31 clears the entry.
     public func setAntigravityColabBillingDay(_ day: Int?, for accountID: AccountID) {
         var days = storedColabBillingDays
-        if let day, ColabRefillSchedule.billingDays.contains(day) { days[accountID.raw] = day }
-        else { days[accountID.raw] = nil }
+        days[accountID.raw] = ColabRefillSchedule.validDay(day)
         if days.isEmpty { defaults.removeObject(forKey: Key.antigravityColabBillingDays) }
         else { defaults.set(days, forKey: Key.antigravityColabBillingDays) }
     }

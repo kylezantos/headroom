@@ -377,7 +377,7 @@ public enum CompanionPhoneProjection {
     /// never below zero. Nil for a value that is not a finite number of units.
     static func colabWholeUnits(_ value: Double) -> Int? {
         guard value.isFinite else { return nil }
-        return Int(exactly: max(0, value.rounded(.down)))
+        return Int(exactly: ColabBalanceText.wholeUnits(value))
     }
 
     /// The canonical spend record, or nil when it cannot be carried honestly (a

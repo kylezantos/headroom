@@ -231,9 +231,9 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
             : nil
         self.colabBalanceText = colabText
         // KTD7: the tooltip and VoiceOver value name the balance after the windows.
-        let colabLine = colabText.map { "\(ColabBalanceText.label) \($0) \(ColabBalanceText.term)" }
-        self.tooltip = (lines.map(\.tooltip) + [colabLine].compactMap { $0 }).joined(separator: "\n")
-        self.accessibilityValue = (lines.map(\.spoken) + [colabLine].compactMap { $0 }).joined(separator: "; ")
+        let colabLines = colabText.map { ["\(ColabBalanceText.label) \($0) \(ColabBalanceText.term)"] } ?? []
+        self.tooltip = (lines.map(\.tooltip) + colabLines).joined(separator: "\n")
+        self.accessibilityValue = (lines.map(\.spoken) + colabLines).joined(separator: "; ")
     }
 
     /// KTD7: the Compact card's Colab column header.

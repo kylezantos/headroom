@@ -909,7 +909,7 @@ public final class UsageStore {
     /// Nil or a day outside 1...31 clears it. The refill countdown reaches the phone, so a
     /// change exports; an unchanged value writes nothing.
     public func setAntigravityColabBillingDay(_ day: Int?, for accountID: AccountID) {
-        let valid = day.flatMap { ColabRefillSchedule.billingDays.contains($0) ? $0 : nil }
+        let valid = ColabRefillSchedule.validDay(day)
         guard antigravityColabBillingDays[accountID] != valid else { return }
         preferences.setAntigravityColabBillingDay(valid, for: accountID)
         antigravityColabBillingDays[accountID] = valid

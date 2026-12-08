@@ -474,8 +474,15 @@ struct ColabBillingDayField: View {
     let stored: Int?
     let commit: (Int?) -> Void
 
-    @State private var text = ""
+    @State private var text: String
     @FocusState private var focused: Bool
+
+    init(accountName: String, stored: Int?, commit: @escaping (Int?) -> Void) {
+        self.accountName = accountName
+        self.stored = stored
+        self.commit = commit
+        _text = State(initialValue: Self.text(for: stored))
+    }
 
     /// Wide enough for "31" in the field's rounded border (mockup v2, item 6).
     private static let fieldWidth: CGFloat = 46
@@ -497,7 +504,6 @@ struct ColabBillingDayField: View {
                 .onChange(of: focused) { _, isFocused in if !isFocused { save() } }
                 .accessibilityLabel("Colab billing day for \(accountName)")
         }
-        .onAppear { text = Self.text(for: stored) }
         .onChange(of: stored) { _, newValue in if !focused { text = Self.text(for: newValue) } }
     }
 

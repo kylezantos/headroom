@@ -872,12 +872,15 @@ public final class UsageStore {
     }
 
     /// Turning it on reads Antigravity now so the line appears without waiting for a poll.
-    /// Turning it off takes effect on the next read; the popover hides the line at once. No
-    /// phone or widget export: nothing outside the Mac popover shows the balance.
+    /// Turning it off takes effect on the next read; the popover hides the line at once. The
+    /// phone's Antigravity card shows the same line, so either way it exports to the phone
+    /// (Colab refill plan KTD6: with the switch off the capture carries no Colab value). No
+    /// widget export: no widget, Lock Screen or menu-bar surface shows the balance.
     public func setShowsAntigravityColabCredits(_ shows: Bool) {
         guard showsAntigravityColabCredits != shows else { return }
         preferences.showsAntigravityColabCredits = shows
         showsAntigravityColabCredits = shows
+        exportPhoneSyncSnapshot()
         if shows && providerOrder.contains(.antigravity) {
             refreshProviderNow(.antigravity)
         }

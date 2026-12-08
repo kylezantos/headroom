@@ -63,6 +63,28 @@ struct CompanionSnapshotResolverTests {
         #expect(provider.accounts.map(\.isRemembered) == [false, true])
     }
 
+    /// Colab refill plan KTD5 (R8, R10): a v4 account with the Colab fields resolves them; an
+    /// account from a Mac that predates them, and every v3 lift, resolves none.
+    @Test func colabFieldsResolveFromV4AndNeverFromOldAccountsOrV3() throws {
+        let refill = F.date(86_400 * 9)
+        let withColab = try CompanionAccountSummary(
+            id: "primary", title: "Personal", capturedAt: F.date(), windows: [F.window()],
+            colabComputeUnits: 123, colabNextRefillDay: refill)
+        let old = F.account("x1", title: "Work")
+        let bytes = F.bytes(F.payload("antigravity", generation: 4, main: withColab, extras: [old]))
+        let manifest = F.manifest(
+            generation: 9, order: ["antigravity"], entries: ["antigravity": F.entry(bytes, generation: 4)])
+        let antigravity = try provider(resolve(manifest: manifest, keys: ["antigravity": bytes]), "antigravity")
+        #expect(antigravity.accounts.map(\.colabComputeUnits) == [123, nil])
+        #expect(antigravity.accounts.map(\.colabNextRefillDay) == [refill.date, nil])
+
+        let lifted = try provider(
+            resolve(manifest: nil, v3: F.v3(providers: [F.v3Provider("antigravity")], lineage: (F.macA, 3))),
+            "antigravity")
+        #expect(lifted.source == .v3Main)
+        #expect(lifted.accounts.allSatisfy { $0.colabComputeUnits == nil && $0.colabNextRefillDay == nil })
+    }
+
     @Test func laggingKeyShowsItsCompleteCopyThenTurnsLastKnownAfterGrace() throws {
         let old = F.bytes(F.payload(generation: 11, extras: [F.account("x1", title: "Work")]))
         let expected = F.bytes(F.payload(generation: 12, extras: [F.account("x2", title: "Studio")]))

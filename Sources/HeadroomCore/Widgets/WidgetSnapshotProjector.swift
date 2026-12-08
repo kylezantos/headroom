@@ -341,9 +341,14 @@ public enum CompanionPhoneProjection {
     /// out and the phone shows that Mac's schema-3 main account instead (KTD6.3).
     /// `isRemembered` marks a last-known row the default login left (default-login KTD14);
     /// the caller passes it only for an extra.
+    ///
+    /// `carriesColab` is the Mac's Colab switch (Colab refill plan KTD5, KTD6): the snapshot is
+    /// the raw reading, so with it off no Colab value leaves the Mac. With it on, an Antigravity
+    /// balance travels as whole units, rounded down as the Mac prints it, and the refill day
+    /// travels with it. Colab's running report (runtimes, units an hour) never syncs.
     public static func account(
         id: AccountID, title: String, snapshot: UsageSnapshot, attention: CompanionAttention?,
-        isRemembered: Bool = false
+        isRemembered: Bool = false, carriesColab: Bool = false, colabNextRefillDay: Date? = nil
     ) -> CompanionAccountSummary? {
         let freshness: CompanionContentFreshness
         var needsAttention: Bool?
@@ -356,12 +361,23 @@ public enum CompanionPhoneProjection {
         }
         let windows = freshness == .pending ? [] : self.windows(of: snapshot).map(\.slim)
         let captured = snapshot.capturedAt.flatMap(CompanionWireDate.init(date:))
+        let colabUnits = carriesColab && snapshot.providerID == .antigravity && freshness != .pending
+            ? snapshot.colabComputeUnits.flatMap(colabWholeUnits) : nil
         return try? CompanionAccountSummary(
             id: id.raw, title: title, planName: snapshot.exportedPlanLabel, freshness: freshness,
             capturedAt: freshness == .pending ? nil : captured,
             attention: attention,
             needsAttention: needsAttention, bankedResets: snapshot.bankedResets,
-            windows: windows, isRemembered: isRemembered)
+            windows: windows, isRemembered: isRemembered,
+            colabComputeUnits: colabUnits,
+            colabNextRefillDay: colabUnits == nil ? nil : colabNextRefillDay.flatMap(CompanionWireDate.init(date:)))
+    }
+
+    /// The whole units the Mac's Colab line prints (`ColabBalanceText.units`): rounded down,
+    /// never below zero. Nil for a value that is not a finite number of units.
+    static func colabWholeUnits(_ value: Double) -> Int? {
+        guard value.isFinite else { return nil }
+        return Int(exactly: max(0, value.rounded(.down)))
     }
 
     /// The canonical spend record, or nil when it cannot be carried honestly (a

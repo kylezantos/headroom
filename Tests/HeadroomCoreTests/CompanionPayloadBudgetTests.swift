@@ -290,6 +290,92 @@ struct CompanionPayloadBudgetTests {
         }
     }
 
+    // MARK: Colab line (Colab refill plan KTD5)
+
+    /// The envelope's Antigravity payload replaced by `count` accounts, each with its four pool
+    /// rows, a credits plan name and, when `colab` is on, a Colab balance and refill day.
+    static func antigravityPayload(count: Int, colab: Bool) throws -> CompanionProviderPayload {
+        let accounts = try (0..<count).map { i -> CompanionAccountSummary in
+            func row(_ name: String, _ j: Int) -> CompanionSlimWindow {
+                let used = Double((i * 37 + j * 11) % 100) + 0.123456
+                return F.window(.other, name: name, remaining: 100 - used, utilization: used,
+                                resetAt: 3_600 + Int64(i) * 61)
+            }
+            return try CompanionAccountSummary(
+                id: i == 0 ? "primary" : String(format: "%08x-4f2b-4c1d-9a7e-%012x", 6_000 + i, i * 7_919),
+                title: i == 0 ? "Antigravity" : "Client account \(i + 1) — long label",
+                planName: "1,200 Credits", capturedAt: F.date(-Int64(i) * 13),
+                windows: [row("Gemini 5h", 0), row("Gemini weekly", 1), row("Other weekly", 2), row("Other 5h", 3)],
+                // Five-digit balances and a ten-digit refill day: the widest a real account sends.
+                colabComputeUnits: colab ? 10_000 + i * 997 : nil,
+                colabNextRefillDay: colab ? F.date(2_419_200 + Int64(i) * 86_400) : nil)
+        }
+        return try CompanionProviderPayload(
+            sourceID: F.macA, providerID: "antigravity", payloadGeneration: 4_000_000_006,
+            mode: .subscription, mainAccount: accounts[0], accounts: Array(accounts.dropFirst()))
+    }
+
+    /// KTD5 budget: the multi-20 envelope with Colab on the Antigravity account, and again with
+    /// Antigravity at 20 accounts each carrying Colab. Every provider key stays under 15,000
+    /// bytes and the set under 64,000 at levels 0 and 1, with no account capped.
+    @Test func colabOnEveryAntigravityAccountFitsTheEnvelope() throws {
+        let protocolValues = try Self.protocolValues(devices: 5)
+        for antigravityAccounts in [1, 20] {
+            var totals: [String: Int] = [:]
+            for colab in [false, true] {
+                var payloads = try Self.envelopeFixture()
+                let index = try #require(payloads.firstIndex { $0.providerID == "antigravity" })
+                payloads[index] = try Self.antigravityPayload(count: antigravityAccounts, colab: colab)
+                for level in 0...1 {
+                    let fit = try CompanionPayloadBudget.fit(
+                        payloads: payloads, protocolValues: protocolValues, minimumLevel: level,
+                        manifest: Self.manifest)
+                    #expect(fit.ladderLevel == level)
+                    #expect(fit.measurement.fits)
+                    #expect(fit.payloads.allSatisfy { $0.omittedAccountCount == 0 })
+                    for id in CompanionSyncKeys.knownProviderIDs {
+                        #expect(try #require(fit.measurement.valueBytes[CompanionSyncKeys.provider(id)!]) <= 15_000)
+                    }
+                    #expect(fit.measurement.totalBytes <= 64_000)
+                    let antigravity = try #require(fit.measurement.valueBytes[CompanionSyncKeys.provider("antigravity")!])
+                    totals["colab=\(colab) level=\(level)"] = fit.measurement.totalBytes
+                    print("COLAB-BUDGET antigravityAccounts=\(antigravityAccounts) colab=\(colab) level=\(level) "
+                        + "antigravityKey=\(antigravity) total=\(fit.measurement.totalBytes)")
+                    // Whatever the level keeps carries its Colab line.
+                    let kept = try #require(fit.payloads.first { $0.providerID == "antigravity" })
+                    #expect(kept.allAccounts.allSatisfy { ($0.colabComputeUnits != nil) == colab })
+                    #expect(kept.allAccounts.allSatisfy { ($0.colabNextRefillDay != nil) == colab })
+                }
+            }
+            for level in 0...1 {
+                let added = (totals["colab=true level=\(level)"] ?? 0) - (totals["colab=false level=\(level)"] ?? 0)
+                print("COLAB-BUDGET antigravityAccounts=\(antigravityAccounts) level=\(level) added=\(added)")
+                #expect(added > 0)
+            }
+        }
+    }
+
+    /// KTD5: ladder levels 1 and 2 keep both Colab fields on every account they keep. Above the
+    /// envelope the cap drops whole accounts, never a kept account's Colab line.
+    @Test func everyLadderLevelKeepsColabOnTheAccountsItKeeps() throws {
+        let payload = try Self.antigravityPayload(count: 25, colab: true)
+        for level in 0...2 {
+            let stepped = try CompanionPayloadBudget.apply(level: level, to: payload)
+            #expect(stepped.allAccounts.count == (level == 2 ? 20 : 25))
+            #expect(stepped.omittedAccountCount == (level == 2 ? 5 : 0))
+            for account in stepped.allAccounts {
+                let original = try #require(payload.allAccounts.first { $0.id == account.id })
+                #expect(account.colabComputeUnits == original.colabComputeUnits)
+                #expect(account.colabNextRefillDay == original.colabNextRefillDay)
+            }
+            // The wire form keeps them too.
+            guard case .value(let decoded) = CompanionSyncCodec.decodeProviderPayload(
+                try CompanionSyncCodec.encode(stepped), providerID: "antigravity")
+            else { Issue.record("level \(level) did not decode"); continue }
+            #expect(decoded.allAccounts.allSatisfy { $0.colabComputeUnits != nil && $0.colabNextRefillDay != nil })
+        }
+    }
+
     @Test func overTheEnvelopeTheLadderCapsOnlyAboveTwentyAndReportsTheCount() throws {
         let payloads = try Self.envelopeFixture(accountsPerProvider: 120)
         let fit = try CompanionPayloadBudget.fit(

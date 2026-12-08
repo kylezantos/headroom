@@ -265,6 +265,127 @@ struct PhoneExportTriggerTests {
         #expect(f.phone.captures.count == count + 1)
     }
 
+    // MARK: Colab line (Colab refill plan KTD5, KTD6)
+
+    private nonisolated static let colabNow = Date(timeIntervalSince1970: 2_000_000_000)
+
+    /// An Antigravity-only store whose reading carries a Colab balance and running report,
+    /// with sync on and the given Colab switch and billing day.
+    private func colabFixture(
+        switchOn: Bool, billingDay: Int? = 10, balance: Double? = 123.9
+    ) -> (UsageStore, SpyPhoneSync, Preferences) {
+        let preferences = Preferences(defaults: freshDefaults())
+        preferences.syncToIPhoneEnabled = true
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.showsAntigravityColabCredits = switchOn
+        if let billingDay { preferences.setAntigravityColabBillingDay(billingDay, for: .primary) }
+        let phone = SpyPhoneSync()
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity,
+            windows: [UsageWindow(kind: .other("Gemini weekly"), utilization: 20, resetsAt: reset)],
+            planLabel: nil, capturedAt: Self.colabNow, freshness: .live,
+            colabComputeUnits: balance, colabActiveRuntimes: balance == nil ? nil : 2,
+            colabUnitsPerHour: balance == nil ? nil : 13.4)
+        let store = UsageStore(
+            providers: [DemoUsageProvider(id: .antigravity, displayName: "Antigravity", snapshot: snapshot)],
+            preferences: preferences, now: { Self.colabNow }, phoneSyncExporter: phone)
+        return (store, phone, preferences)
+    }
+
+    private func colabKeys(_ account: CompanionAccountSummary?) throws -> Set<String> {
+        guard let account else { return [] }
+        let json = try #require(
+            try JSONSerialization.jsonObject(with: CompanionSyncCodec.encode(account)) as? [String: Any])
+        return Set(json.keys).intersection(["u", "r"])
+    }
+
+    /// R9/KTD6: with the Mac's Colab switch off, no capture carries a Colab value, even when
+    /// the raw reading holds a balance and a billing day is set.
+    @Test func withTheColabSwitchOffNoCaptureCarriesAColabValue() async throws {
+        let (store, phone, _) = colabFixture(switchOn: false)
+        await store.refreshAll()
+        let account = try #require(accounts(phone.last, "antigravity").first)
+        #expect(account.colabComputeUnits == nil && account.colabNextRefillDay == nil)
+        #expect(try colabKeys(account).isEmpty)
+        #expect(store.snapshot(for: .antigravity).colabComputeUnits == 123.9)
+    }
+
+    /// R8/KTD5: with the switch on, the Antigravity account carries the whole-unit balance,
+    /// rounded down as the Mac prints it, and the start of the next refill day. Colab's
+    /// running report never leaves the Mac, and nothing reaches the schema-3 export.
+    @Test func withTheColabSwitchOnTheCaptureCarriesBalanceAndRefillDayOnly() async throws {
+        let (store, phone, _) = colabFixture(switchOn: true)
+        await store.refreshAll()
+        let capture = try #require(phone.last)
+        let account = try #require(accounts(capture, "antigravity").first)
+        #expect(account.colabComputeUnits == 123)
+        let expected = try #require(
+            ColabRefillSchedule.nextRefillDay(billingDay: 10, now: Self.colabNow))
+        #expect(account.colabNextRefillDay?.date == expected)
+        #expect(try colabKeys(account) == ["u", "r"])
+        let bytes = String(decoding: try CompanionSyncCodec.encode(account), as: UTF8.self)
+        #expect(!bytes.contains("13.4") && !bytes.contains("\"n\":2"))
+        let json = try #require(
+            try JSONSerialization.jsonObject(with: CompanionSyncCodec.encode(account)) as? [String: Any])
+        #expect(Set(json.keys).isSubset(of: ["i", "t", "p", "f", "c", "a", "h", "b", "w", "k", "u", "r"]))
+        // The v3 key and the widgets carry no Colab value.
+        let v3 = String(decoding: try JSONEncoder().encode(capture.v3), as: UTF8.self)
+        #expect(!v3.contains("123") && !v3.lowercased().contains("colab"))
+    }
+
+    /// KTD5: a refill day travels only with a balance (the line needs one), and a balance
+    /// without a billing day travels alone.
+    @Test func aRefillDayTravelsOnlyWithABalance() async throws {
+        let (noBalance, phoneA, _) = colabFixture(switchOn: true, balance: nil)
+        await noBalance.refreshAll()
+        #expect(try colabKeys(accounts(phoneA.last, "antigravity").first).isEmpty)
+
+        let (noDay, phoneB, _) = colabFixture(switchOn: true, billingDay: nil)
+        await noDay.refreshAll()
+        #expect(try colabKeys(accounts(phoneB.last, "antigravity").first) == ["u"])
+    }
+
+    /// Colab is an Antigravity line: another provider's reading never carries it, switch on.
+    @Test func onlyAntigravityAccountsCarryColab() throws {
+        let claude = UsageSnapshot(
+            providerID: .claude, windows: [UsageWindow(kind: .weekly, utilization: 20, resetsAt: reset)],
+            planLabel: "Max", capturedAt: Self.colabNow, freshness: .live, colabComputeUnits: 50)
+        let summary = try #require(
+            CompanionPhoneProjection.account(
+                id: .primary, title: "Main", snapshot: claude, attention: nil,
+                carriesColab: true, colabNextRefillDay: Self.colabNow))
+        #expect(summary.colabComputeUnits == nil && summary.colabNextRefillDay == nil)
+    }
+
+    /// Step 4: the Colab switch decides what the phone shows, so turning it either way writes
+    /// one new capture, and the capture follows the switch at once.
+    @Test func theColabSwitchExportsOnceEachWay() async throws {
+        let (store, phone, _) = colabFixture(switchOn: false)
+        await store.refreshAll()
+        var count = phone.captures.count
+        store.setShowsAntigravityColabCredits(true)
+        #expect(phone.captures.count == count + 1)
+        #expect(accounts(phone.last, "antigravity").first?.colabComputeUnits == 123)
+        await store.refreshAll()
+        count = phone.captures.count
+        store.setShowsAntigravityColabCredits(true)
+        #expect(phone.captures.count == count)
+        store.setShowsAntigravityColabCredits(false)
+        #expect(phone.captures.count == count + 1)
+        #expect(accounts(phone.last, "antigravity").first?.colabComputeUnits == nil)
+    }
+
+    /// The billing-day setter's capture carries the new refill day while the switch is on.
+    @Test func aBillingDayChangeReachesTheCapturedRefillDay() async throws {
+        let (store, phone, _) = colabFixture(switchOn: true)
+        await store.refreshAll()
+        let count = phone.captures.count
+        store.setAntigravityColabBillingDay(25, for: .primary)
+        #expect(phone.captures.count == count + 1)
+        #expect(accounts(phone.last, "antigravity").first?.colabNextRefillDay?.date
+            == ColabRefillSchedule.nextRefillDay(billingDay: 25, now: Self.colabNow))
+    }
+
     /// CA-MB1 (KTD7): the menu-bar marks preference is Mac-only, so choosing it never marks
     /// the phone path dirty, whichever way it is set.
     @Test func theMenuBarMarksPreferenceNeverReachesThePhone() async throws {

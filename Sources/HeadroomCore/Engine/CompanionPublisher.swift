@@ -215,7 +215,11 @@ public enum CompanionPublishImage {
                 freshness: account.freshness, capturedAt: account.capturedAt.map { _ in sentinel },
                 attention: account.attention, needsAttention: account.needsAttention,
                 bankedResets: account.bankedResets, windows: windows,
-                isRemembered: account.isRemembered)) ?? account
+                isRemembered: account.isRemembered,
+                // Colab refill plan KTD5: the whole-unit balance and the refill day are content,
+                // not timestamps, so a change in either publishes.
+                colabComputeUnits: account.colabComputeUnits,
+                colabNextRefillDay: account.colabNextRefillDay)) ?? account
         }
         let spend = payload.apiSpend.map { spend in
             (try? CompanionSpendSummary(

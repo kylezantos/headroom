@@ -235,6 +235,16 @@ public struct CompanionAccountSummary: Codable, Equatable, Sendable {
     /// when true, so a Mac with no remembered rows writes the same bytes as before (R15),
     /// and an older phone, which ignores the key, reads the row as an ordinary stale extra.
     public let isRemembered: Bool
+    /// Colab refill plan KTD5: an Antigravity account's Colab balance in whole units, rounded
+    /// down as the Mac prints it (`ColabBalanceText.units`). The Mac writes it only while its
+    /// Colab switch is on, and never Colab's running report. Optional on the wire and written
+    /// only when present, so every other account writes the same bytes as before (R10) and
+    /// an older phone, which ignores the key, shows no Colab line.
+    public let colabComputeUnits: Int?
+    /// KTD6: the start of the next refill day in the Mac's calendar, from the billing day
+    /// the user typed. The phone counts days to it in its own calendar. Written with the
+    /// balance only.
+    public let colabNextRefillDay: CompanionWireDate?
 
     public init(
         id: String, title: String, planName: String? = nil,
@@ -242,10 +252,13 @@ public struct CompanionAccountSummary: Codable, Equatable, Sendable {
         capturedAt: CompanionWireDate? = nil, attention: CompanionAttention? = nil,
         needsAttention: Bool? = nil,
         bankedResets: Int? = nil, windows: [CompanionSlimWindow],
-        isRemembered: Bool = false
+        isRemembered: Bool = false,
+        colabComputeUnits: Int? = nil, colabNextRefillDay: CompanionWireDate? = nil
     ) throws {
         guard !id.isEmpty else { throw CompanionLeafValidationError.identity }
-        guard bankedResets.map({ $0 >= 0 }) != false else {
+        guard bankedResets.map({ $0 >= 0 }) != false,
+              colabComputeUnits.map({ $0 >= 0 }) != false
+        else {
             throw CompanionLeafValidationError.number
         }
         if freshness == .pending {
@@ -271,6 +284,8 @@ public struct CompanionAccountSummary: Codable, Equatable, Sendable {
         self.bankedResets = bankedResets
         self.windows = windows
         self.isRemembered = isRemembered
+        self.colabComputeUnits = colabComputeUnits
+        self.colabNextRefillDay = colabNextRefillDay
     }
 
     public var displayTitle: String { title.isEmpty ? "Account" : title }
@@ -302,6 +317,8 @@ public struct CompanionAccountSummary: Codable, Equatable, Sendable {
         case bankedResets = "b"
         case windows = "w"
         case isRemembered = "k"
+        case colabComputeUnits = "u"
+        case colabNextRefillDay = "r"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -317,7 +334,13 @@ public struct CompanionAccountSummary: Codable, Equatable, Sendable {
             bankedResets: c.decodeIfPresent(Int.self, forKey: .bankedResets),
             windows: c.decode([CompanionSlimWindow].self, forKey: .windows),
             // Lossy: a malformed flag reads as an ordinary account, never a lost one.
-            isRemembered: (try? c.decodeIfPresent(Bool.self, forKey: .isRemembered)) == true)
+            isRemembered: (try? c.decodeIfPresent(Bool.self, forKey: .isRemembered)) == true,
+            // Lossy, like the flag (KTD5): a malformed Colab field drops alone, so the phone
+            // shows the account without its Colab line rather than losing the account.
+            colabComputeUnits: (try? c.decodeIfPresent(Int.self, forKey: .colabComputeUnits))
+                .flatMap { $0.flatMap { $0 >= 0 ? $0 : nil } },
+            colabNextRefillDay: (try? c.decodeIfPresent(CompanionWireDate.self, forKey: .colabNextRefillDay))
+                ?? nil)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -332,6 +355,8 @@ public struct CompanionAccountSummary: Codable, Equatable, Sendable {
         try c.encodeIfPresent(bankedResets, forKey: .bankedResets)
         try c.encode(windows, forKey: .windows)
         if isRemembered { try c.encode(true, forKey: .isRemembered) }
+        try c.encodeIfPresent(colabComputeUnits, forKey: .colabComputeUnits)
+        try c.encodeIfPresent(colabNextRefillDay, forKey: .colabNextRefillDay)
     }
 }
 
@@ -1383,6 +1408,7 @@ extension CompanionAccountSummary {
         try Self(
             id: id, title: title, planName: planName, freshness: freshness, capturedAt: capturedAt,
             attention: attention, needsAttention: needsAttention, bankedResets: bankedResets,
-            windows: windows.filter { $0.kind != .other }, isRemembered: isRemembered)
+            windows: windows.filter { $0.kind != .other }, isRemembered: isRemembered,
+            colabComputeUnits: colabComputeUnits, colabNextRefillDay: colabNextRefillDay)
     }
 }

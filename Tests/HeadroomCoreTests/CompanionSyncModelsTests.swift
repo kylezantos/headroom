@@ -666,4 +666,74 @@ struct CompanionSyncModelsTests {
         #expect(future == CompanionDisplayBlock())
     }
 
+    // MARK: Colab line (Colab refill plan KTD5)
+
+    /// R10: an account with no Colab value writes the bytes a build before the Colab fields
+    /// wrote, so no provider key changes for anyone who never turned the line on.
+    @Test func anAccountWithNoColabValueEncodesThePreColabBytes() throws {
+        let account = try CompanionAccountSummary(
+            id: "primary", title: "Main", planName: "Pro", capturedAt: capture, windows: [])
+        #expect(account.colabComputeUnits == nil && account.colabNextRefillDay == nil)
+        #expect(String(decoding: try CompanionSyncCodec.encode(account), as: UTF8.self)
+            == #"{"c":1000,"i":"primary","p":"Pro","t":"Main","w":[]}"#)
+    }
+
+    @Test func colabBalanceAndRefillDayRoundTripAsTwoOptionalKeys() throws {
+        let refill = CompanionWireDate(epochSeconds: 1_796_000_000)!
+        let account = try CompanionAccountSummary(
+            id: "primary", title: "Main", capturedAt: capture, windows: [],
+            colabComputeUnits: 123, colabNextRefillDay: refill)
+        try roundtrip(account)
+        let json = try object(account)
+        #expect(json["u"] as? Int == 123)
+        #expect((json["r"] as? NSNumber)?.int64Value == 1_796_000_000)
+        #expect(String(decoding: try CompanionSyncCodec.encode(account), as: UTF8.self)
+            == #"{"c":1000,"i":"primary","r":1796000000,"t":"Main","u":123,"w":[]}"#)
+        // Each is optional on its own.
+        let balanceOnly = try CompanionAccountSummary(
+            id: "primary", title: "Main", capturedAt: capture, windows: [], colabComputeUnits: 0)
+        try roundtrip(balanceOnly)
+        #expect(Set(try object(balanceOnly).keys) == ["i", "t", "c", "w", "u"])
+        #expect(throws: (any Error).self) {
+            try CompanionAccountSummary(
+                id: "primary", title: "Main", capturedAt: capture, windows: [], colabComputeUnits: -1)
+        }
+    }
+
+    /// KTD5: like the remembered flag, a malformed Colab field drops alone; the account,
+    /// and the other Colab field, survive.
+    @Test func aMalformedColabFieldDropsOnlyThatField() throws {
+        let valid = try object(
+            try CompanionAccountSummary(
+                id: "primary", title: "Main", capturedAt: capture, windows: [window()],
+                colabComputeUnits: 40, colabNextRefillDay: CompanionWireDate(epochSeconds: 2_000)))
+        for wrong in ["soon" as Any, 1.5e300, ["d": 1], NSNull()] {
+            var json = valid
+            json["r"] = wrong
+            let decoded = try decode(CompanionAccountSummary.self, json)
+            #expect(decoded.colabNextRefillDay == nil)
+            #expect(decoded.colabComputeUnits == 40)
+            #expect(decoded.windows.count == 1 && decoded.capturedAt == capture)
+        }
+        for wrong in ["40" as Any, -3, 2.5, NSNull()] {
+            var json = valid
+            json["u"] = wrong
+            let decoded = try decode(CompanionAccountSummary.self, json)
+            #expect(decoded.colabComputeUnits == nil)
+            #expect(decoded.colabNextRefillDay?.epochSeconds == 2_000)
+            #expect(decoded.windows.count == 1)
+        }
+    }
+
+    /// KTD7 ladder level 1 drops model rows, never the Colab line.
+    @Test func droppingModelRowsKeepsTheColabFields() throws {
+        let account = try CompanionAccountSummary(
+            id: "extra", title: "Extra", capturedAt: capture,
+            windows: [window(), window(kind: .other, name: "Gemini weekly")],
+            colabComputeUnits: 7, colabNextRefillDay: CompanionWireDate(epochSeconds: 2_000))
+        let dropped = try account.droppingModelRows()
+        #expect(dropped.windows.count == 1)
+        #expect(dropped.colabComputeUnits == 7)
+        #expect(dropped.colabNextRefillDay?.epochSeconds == 2_000)
+    }
 }

@@ -34,7 +34,14 @@ extension UsageStore {
 
         var providers: [CompanionCapturedProvider] = []
         var mainAttention: [ProviderID: CompanionAttention] = [:]
+        let captureTime = now()
         for id in subscription {
+            // Colab refill plan KTD5/KTD6: the capture reads raw snapshots, so it applies the
+            // Mac's Colab switch itself; with it off no Colab value reaches the phone.
+            let carriesColab = id == .antigravity && showsAntigravityColabCredits
+            func colabRefillDay(_ account: ProviderAccount) -> Date? {
+                carriesColab ? nextColabRefillDay(for: account.id, now: captureTime) : nil
+            }
             // KTD8: the capture reads the display projection and its primary. Remembered
             // rows follow the engine rows as extras, flagged (KTD14), under their random
             // local ids; the store serves their aged last reading (U6).
@@ -63,7 +70,8 @@ extension UsageStore {
                     // carries no attention and no session overlay.
                     if let summary = CompanionPhoneProjection.account(
                         id: account.id, title: title, snapshot: snapshot, attention: nil,
-                        isRemembered: true)
+                        isRemembered: true, carriesColab: carriesColab,
+                        colabNextRefillDay: colabRefillDay(account))
                     {
                         extras.append(summary)
                     }
@@ -74,7 +82,8 @@ extension UsageStore {
                     session: companionSession(for: account.key))
                 let summary = CompanionPhoneProjection.account(
                     id: account.id, title: title,
-                    snapshot: snapshot, attention: attention)
+                    snapshot: snapshot, attention: attention,
+                    carriesColab: carriesColab, colabNextRefillDay: colabRefillDay(account))
                 if account.key == projection.primaryKey {
                     main = summary
                     if let attention { mainAttention[id] = attention }

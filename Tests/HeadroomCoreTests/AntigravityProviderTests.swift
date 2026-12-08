@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import HeadroomCore
 
-// A capture becomes an honest snapshot: four labelled rows from the source's buckets, the
-// credits badge only above zero, and every failure a stale snapshot with its setup reason.
+// A capture becomes an honest snapshot: four labelled rows from the source's buckets, no plan
+// label (`agy` names no plan), and every failure a stale snapshot with its setup reason.
 // Every source here is a fixed double.
 
 private actor FixedAntigravitySource: AntigravityUsageSource {
@@ -26,7 +26,6 @@ struct AntigravityProviderTests {
     private let now = Date(timeIntervalSince1970: 1_795_348_800)
     private let hour: TimeInterval = 3_600
     private let day: TimeInterval = 86_400
-    private let enUS = Locale(identifier: "en_US")
 
     private func bucket(
         _ pool: AntigravityPool, _ window: AntigravityWindow, remaining: Double, resetIn: TimeInterval?
@@ -47,10 +46,10 @@ struct AntigravityProviderTests {
         ]
     }
 
-    private func fetch(_ capture: AntigravityCapture, locale: Locale? = nil) async -> UsageSnapshot {
+    private func fetch(_ capture: AntigravityCapture) async -> UsageSnapshot {
         let clock = now
         return await AntigravityProvider(
-            source: FixedAntigravitySource([capture]), home: .builtIn, locale: locale ?? enUS, now: { clock }
+            source: FixedAntigravitySource([capture]), home: .builtIn, now: { clock }
         ).fetchSnapshot()
     }
 
@@ -65,7 +64,7 @@ struct AntigravityProviderTests {
     // MARK: - Rows
 
     @Test func fourBucketsBecomeFourLabelledOtherRowsWithTheirResets() async throws {
-        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: 0)))
+        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets)))
         #expect(snapshot.providerID == .antigravity)
         #expect(snapshot.freshness == .live)
         #expect(snapshot.capturedAt == now)
@@ -86,7 +85,7 @@ struct AntigravityProviderTests {
 
     /// These labels are stored window IDs, so they are pinned exactly.
     @Test func theRowLabelsAreStablePersistentIDs() async {
-        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: nil)))
+        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets)))
         #expect(Set(snapshot.windows.map(\.kind.persistentID)) == [
             "other:Gemini 5h", "other:Gemini weekly", "other:Other 5h", "other:Other weekly",
         ])
@@ -97,7 +96,7 @@ struct AntigravityProviderTests {
     }
 
     @Test func eachPoolLeadsWithItsLowerRemainingRow() async {
-        let live = await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: nil)))
+        let live = await fetch(.usage(AntigravityUsage(buckets: liveBuckets)))
         // Gemini's 5h has less left than its weekly; the tied pool keeps the source's order.
         #expect(labels(live) == ["Gemini 5h", "Gemini weekly", "Other weekly", "Other 5h"])
 
@@ -106,7 +105,7 @@ struct AntigravityProviderTests {
             bucket(.claudeAndGPT, .weekly, remaining: 0.2, resetIn: day),
             bucket(.gemini, .fiveHour, remaining: 0.9, resetIn: hour),
             bucket(.gemini, .weekly, remaining: 0.4, resetIn: day),
-        ], credits: nil)))
+        ])))
         #expect(labels(flipped) == ["Other weekly", "Other 5h", "Gemini weekly", "Gemini 5h"])
     }
 
@@ -114,13 +113,13 @@ struct AntigravityProviderTests {
         let snapshot = await fetch(.usage(AntigravityUsage(buckets: [
             bucket(.gemini, .fiveHour, remaining: 0, resetIn: hour),
             bucket(.gemini, .weekly, remaining: 0.25, resetIn: day),
-        ], credits: nil)))
+        ])))
         #expect(try #require(window(snapshot, "Gemini 5h")).utilization == 100)
         #expect(try #require(window(snapshot, "Gemini weekly")).utilization == 75)
     }
 
     @Test func anOmittedBucketIsAbsentNotZeroOrFull() async {
-        let snapshot = await fetch(.usage(AntigravityUsage(buckets: Array(liveBuckets.prefix(3)), credits: nil)))
+        let snapshot = await fetch(.usage(AntigravityUsage(buckets: Array(liveBuckets.prefix(3)))))
         #expect(snapshot.windows.count == 3)
         #expect(window(snapshot, "Other 5h") == nil)
     }
@@ -128,24 +127,19 @@ struct AntigravityProviderTests {
     @Test func aMissingResetIsNeverInvented() async throws {
         let snapshot = await fetch(.usage(AntigravityUsage(buckets: [
             bucket(.gemini, .fiveHour, remaining: 0.5, resetIn: nil),
-        ], credits: nil)))
+        ])))
         let row = try #require(window(snapshot, "Gemini 5h"))
         #expect(row.resetSchedule == .unresolved(.absent))
     }
 
-    // MARK: - Credits badge
+    // MARK: - Plan label
 
-    @Test func creditsAboveZeroAreALocaleFormattedBalanceBadge() async {
-        #expect(await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: 1200))).planLabel == "1,200 credits")
-        #expect(await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: 1))).planLabel == "1 credit")
-        #expect(await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: 12.5))).planLabel == "12.5 credits")
-        let german = await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: 1200)), locale: Locale(identifier: "de_DE"))
-        #expect(german.planLabel == "1.200 credits")
-    }
-
-    @Test func zeroOrUnavailableCreditsShowNoBadge() async {
-        #expect(await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: 0))).planLabel == nil)
-        #expect(await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: nil))).planLabel == nil)
+    /// `agy` names no plan or tier, so a live reading carries no plan label, as Copilot's and
+    /// OpenCode's don't. The AI-credits balance is not a plan and is not read.
+    @Test func aLiveReadingHasNoPlanLabel() async {
+        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets)))
+        #expect(snapshot.freshness == .live)
+        #expect(snapshot.planLabel == nil)
     }
 
     // MARK: - Failures
@@ -183,13 +177,13 @@ struct AntigravityProviderTests {
     }
 
     @Test func aTransientFailureKeepsTheLastReadingDimmed() async throws {
-        let live = await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: 1200)))
+        let live = await fetch(.usage(AntigravityUsage(buckets: liveBuckets)))
         let failed = await fetch(.failed(.transient(.deadline)))
         let merged = UsageContinuityPolicy.mergedSnapshot(failed, with: live, at: now.addingTimeInterval(600))
         #expect(merged.freshness == failed.freshness)
         #expect(merged.windows.count == 4)
         #expect(merged.windows.allSatisfy { $0.freshness == .stale(observedAt: now) })
-        #expect(merged.planLabel == "1,200 credits")
+        #expect(merged.planLabel == nil)
     }
 
     @Test func recoveryActionsFollowTheOutcome() {
@@ -221,7 +215,7 @@ struct AntigravityProviderTests {
     // MARK: - Identity and lane
 
     @Test func identityLaneAndCapacity() async {
-        let source = FixedAntigravitySource([.usage(AntigravityUsage(buckets: liveBuckets, credits: nil))])
+        let source = FixedAntigravitySource([.usage(AntigravityUsage(buckets: liveBuckets))])
         let provider = AntigravityProvider(source: source, home: .builtIn)
         #expect(provider.id == .antigravity)
         #expect(provider.displayName == "Antigravity")
@@ -238,7 +232,7 @@ struct AntigravityProviderTests {
     @Test func anExtraAccountReadsItsOwnHomeAndCarriesItsEmail() async {
         let home = AntigravityAccountHome.isolated(root: "/tmp/headroom-agy/extra")
         let source = FixedAntigravitySource([.usage(AntigravityUsage(
-            buckets: liveBuckets, credits: nil, email: "second@example.com"))])
+            buckets: liveBuckets, email: "second@example.com"))])
         let provider = AntigravityProvider(source: source, accountID: AccountID("extra"), home: home)
         let snapshot = await provider.fetchSnapshot()
         #expect(provider.accountKey == AccountKey(providerID: .antigravity, accountID: AccountID("extra")))
@@ -249,7 +243,7 @@ struct AntigravityProviderTests {
 
     /// The built-in account never shows an email: its login is in the Keychain and never read.
     @Test func theBuiltInAccountCarriesNoEmail() async {
-        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets, credits: nil)))
+        let snapshot = await fetch(.usage(AntigravityUsage(buckets: liveBuckets)))
         #expect(snapshot.accountEmail == nil)
     }
 }

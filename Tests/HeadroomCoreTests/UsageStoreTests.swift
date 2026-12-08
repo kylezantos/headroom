@@ -2045,7 +2045,7 @@ struct UsageStoreTests {
                 UsageWindow(kind: .other("Other 5h"), utilization: 80, resetsAt: now.addingTimeInterval(3_600)),
                 UsageWindow(kind: .other("Other weekly"), utilization: 10, resetsAt: now.addingTimeInterval(2 * 86_400)),
             ],
-            planLabel: "1,200 credits", capturedAt: now, freshness: .live)
+            planLabel: nil, capturedAt: now, freshness: .live)
         let withColab = UsageSnapshot(
             providerID: .antigravity, windows: rows.windows, planLabel: rows.planLabel,
             capturedAt: rows.capturedAt, freshness: .live,

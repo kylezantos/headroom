@@ -954,7 +954,7 @@ struct CompanionPublisherTests {
         }
         func antigravity(_ i: Int) -> CompanionAccountSummary {
             try! CompanionAccountSummary(
-                id: i == 0 ? "primary" : "antigravity-\(i)", title: "Account \(i + 1)", planName: "1,200 credits",
+                id: i == 0 ? "primary" : "antigravity-\(i)", title: "Account \(i + 1)",
                 capturedAt: F.date(agyCaptured[i]),
                 windows: [Self.row(.other, name: "Gemini 5h", remaining: 63), Self.row(.other, name: "Gemini weekly", remaining: 40)],
                 colabComputeUnits: colab ? CompanionPhoneProjection.colabWholeUnits(agyBalance[i]) : nil,

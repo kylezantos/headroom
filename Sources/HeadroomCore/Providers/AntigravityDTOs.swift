@@ -1,9 +1,9 @@
 import Foundation
 
-// The shapes `agy -p "/usage" --output-format json` and `/credits` print, pinned to agy 1.5.9
-// captures. Each DTO decodes only what a decision needs: the `response` text, group and bucket
-// names and descriptions, and the conversation ID are never decoded, so they can't reach a
-// value Headroom returns.
+// The shape `agy -p "/usage" --output-format json` prints, pinned to agy 1.5.9 captures. Each
+// DTO decodes only what a decision needs: the `response` text, group and bucket names and
+// descriptions, and the conversation ID are never decoded, so they can't reach a value
+// Headroom returns.
 
 /// The print-mode result every `agy -p … --output-format json` run prints:
 /// `{"status":"SUCCESS","num_turns":0,"usage":{…},"command":{"name":"usage","data":{…}}}`.
@@ -81,23 +81,6 @@ struct AntigravityUsageCommandDTO: Decodable {
             case id, window
             case remainingFraction = "remaining_fraction"
             case resetTime = "reset_time"
-        }
-    }
-}
-
-/// `command.data` of `/credits`.
-struct AntigravityCreditsCommandDTO: Decodable {
-    let command: Command
-
-    struct Command: Decodable {
-        let data: Data
-    }
-
-    struct Data: Decodable {
-        let remainingCredits: Double
-
-        private enum CodingKeys: String, CodingKey {
-            case remainingCredits = "remaining_credits"
         }
     }
 }

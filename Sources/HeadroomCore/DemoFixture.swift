@@ -184,7 +184,8 @@ public enum DemoFixture {
     }
 
     /// Antigravity's four rows, shaped the way `AntigravityProvider` builds them: each pool's
-    /// tighter row first, distinct values so a render tells them apart, and the credits badge.
+    /// tighter row first, distinct values so a render tells them apart, and no plan label
+    /// (`agy` names no plan).
     public static var antigravitySnapshot: UsageSnapshot {
         UsageSnapshot(
             providerID: .antigravity,
@@ -194,7 +195,7 @@ public enum DemoFixture {
                 UsageWindow(kind: AntigravityProvider.windowKind(.claudeAndGPT, .weekly), utilization: 58, resetsAt: soon(days: 4, hours: 2, minutes: 9), resetLabel: "Resets in 4d 2h"),
                 UsageWindow(kind: AntigravityProvider.windowKind(.claudeAndGPT, .fiveHour), utilization: 12, resetsAt: soon(hours: 3, minutes: 19), resetLabel: "Resets 2:19pm"),
             ],
-            planLabel: "1,200 credits",
+            planLabel: nil,
             capturedAt: Date().addingTimeInterval(-135),
             freshness: .live
         )

@@ -15,14 +15,6 @@
    "description": "A signed-in account: two groups, four buckets (gemini-weekly 0.9946, gemini-5h 0.9894, 3p-weekly 1, 3p-5h 1), num_turns 0, every token count 0. Contains no email, token or account identifier."
   },
   {
-   "name": "credits-live",
-   "kind": "credits",
-   "command": "agy -p \"/credits\" --output-format json",
-   "origin": "live",
-   "capturedAt": "2026-11-16",
-   "description": "The same account: remaining_credits 0, num_turns 0, every token count 0."
-  },
-  {
    "name": "version-live",
    "kind": "version",
    "command": "agy --version",
@@ -58,13 +50,6 @@
    "command": "agy -p \"/usage\" --output-format json",
    "origin": "derived from usage-live",
    "description": "output_tokens and total_tokens set to 12: the answer spent tokens."
-  },
-  {
-   "name": "credits-1200",
-   "kind": "credits",
-   "command": "agy -p \"/credits\" --output-format json",
-   "origin": "derived from credits-live",
-   "description": "remaining_credits set to 1200."
   }
  ]
 }

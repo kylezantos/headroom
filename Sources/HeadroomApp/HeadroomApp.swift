@@ -388,9 +388,9 @@ enum Entry {
         semaphore.wait()
     }
 
-    /// `--probe-antigravity`: one read through the official `agy` CLI's no-turn `/usage` and
-    /// `/credits` answers. Prints the parsed rows, the credits badge, or the outcome name with
-    /// its stage or cause only: never raw output, stderr, an email or anything identifying.
+    /// `--probe-antigravity`: one read through the official `agy` CLI's no-turn `/usage`
+    /// answer. Prints the parsed rows or the outcome name with its stage or cause only: never
+    /// raw output, stderr, an email or anything identifying.
     private static func runAntigravityProbe() {
         print("agy CLI: \(AntigravityCLI.resolveExecutable() == nil ? "missing" : "available")")
         let semaphore = DispatchSemaphore(value: 0)
@@ -414,7 +414,6 @@ enum Entry {
                     let remaining = String(format: "%.2f", 100 - window.utilization)
                     print("  • \(window.kind.shortLabel)  \(remaining)% remaining  \(reset)")
                 }
-                print("  credits badge: \(snapshot.planLabel ?? "none")")
             case .failed(let failure):
                 let detail: String
                 switch failure {

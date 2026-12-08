@@ -421,7 +421,7 @@ public enum DemoScreenshotData {
         let antigravity = WidgetProviderSummary(
             id: ProviderID.antigravity.raw,
             displayName: "Antigravity",
-            planLabel: "1,200 credits",
+            planLabel: nil,
             freshness: .live,
             windows: [
                 window(.other("Gemini 5h"), label: "Gemini 5h", percent: 66, reset: "Resets 2:10pm", severity: .healthy),

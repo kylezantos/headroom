@@ -103,14 +103,14 @@ struct CompanionPayloadBudgetTests {
             try CompanionProviderPayload(
                 sourceID: F.macA, providerID: "opencode", payloadGeneration: 4_000_000_005,
                 mode: .subscription, mainAccount: opencode[0], accounts: Array(opencode.dropFirst())))
-        // Antigravity is single-account: four pool rows and its credits badge as the plan name,
-        // with no spend row.
+        // Antigravity is single-account here: four pool rows, no plan name (`agy` names no plan)
+        // and no spend row.
         payloads.append(
             try CompanionProviderPayload(
                 sourceID: F.macA, providerID: "antigravity", payloadGeneration: 4_000_000_006,
                 mode: .subscription,
                 mainAccount: try CompanionAccountSummary(
-                    id: "primary", title: title?("antigravity", 0) ?? "Antigravity", planName: "1,200 Credits",
+                    id: "primary", title: title?("antigravity", 0) ?? "Antigravity",
                     capturedAt: F.date(),
                     windows: [
                         row(.other, "Gemini 5h", 0), row(.other, "Gemini weekly", 1),
@@ -293,7 +293,7 @@ struct CompanionPayloadBudgetTests {
     // MARK: Colab line (Colab refill plan KTD5)
 
     /// The envelope's Antigravity payload replaced by `count` accounts, each with its four pool
-    /// rows, a credits plan name and, when `colab` is on, a Colab balance and refill day.
+    /// rows, no plan name and, when `colab` is on, a Colab balance and refill day.
     static func antigravityPayload(count: Int, colab: Bool) throws -> CompanionProviderPayload {
         let accounts = try (0..<count).map { i -> CompanionAccountSummary in
             func row(_ name: String, _ j: Int) -> CompanionSlimWindow {
@@ -304,7 +304,7 @@ struct CompanionPayloadBudgetTests {
             return try CompanionAccountSummary(
                 id: i == 0 ? "primary" : String(format: "%08x-4f2b-4c1d-9a7e-%012x", 6_000 + i, i * 7_919),
                 title: i == 0 ? "Antigravity" : "Client account \(i + 1) — long label",
-                planName: "1,200 Credits", capturedAt: F.date(-Int64(i) * 13),
+                capturedAt: F.date(-Int64(i) * 13),
                 windows: [row("Gemini 5h", 0), row("Gemini weekly", 1), row("Other weekly", 2), row("Other 5h", 3)],
                 // Five-digit balances and a ten-digit refill day: the widest a real account sends.
                 colabComputeUnits: colab ? 10_000 + i * 997 : nil,

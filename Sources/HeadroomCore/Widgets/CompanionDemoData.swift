@@ -629,10 +629,10 @@ public enum CompanionDemoData {
     }
 
     /// `DemoFixture.antigravitySnapshot`: four pool rows, each pool's tighter row first, and
-    /// the credits balance as the plan name, in the display form the phone stores.
+    /// no plan name (`agy` names no plan).
     static func antigravityAccount(_ clock: DemoClock) throws -> CompanionAccountSummary {
         try CompanionAccountSummary(
-            id: "primary", title: "Antigravity", planName: "1,200 Credits", capturedAt: clock.captured,
+            id: "primary", title: "Antigravity", capturedAt: clock.captured,
             windows: [
                 window(.other, name: "Gemini 5h", utilization: 34, resetIn: 3 * hour + 10 * minute, clock),
                 window(.other, name: "Gemini weekly", utilization: 21, resetIn: 4 * day + 2 * hour, clock),

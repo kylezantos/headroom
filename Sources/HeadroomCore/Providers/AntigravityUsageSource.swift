@@ -33,20 +33,17 @@ public struct AntigravityBucket: Sendable, Equatable {
     }
 }
 
-/// What one read found: the buckets the client reported, in its order, and the AI-credits
-/// balance when `/credits` answered. A bucket the client omits is absent, never filled in.
+/// What one read found: the buckets the client reported, in its order. A bucket the client
+/// omits is absent, never filled in.
 public struct AntigravityUsage: Sendable, Equatable {
     public let buckets: [AntigravityBucket]
-    /// Nil when `/credits` failed or printed something unreadable; that never fails the usage.
-    public let credits: Double?
     /// The Google account an extra account signed in as (`AntigravityAccountHome.isolated`),
     /// read from the one non-secret field of the token file in Headroom's own folder. Always
     /// nil for the built-in account, whose login lives in the Keychain and is never read.
     public let email: String?
 
-    public init(buckets: [AntigravityBucket], credits: Double?, email: String? = nil) {
+    public init(buckets: [AntigravityBucket], email: String? = nil) {
         self.buckets = buckets
-        self.credits = credits
         self.email = email
     }
 }
@@ -135,24 +132,23 @@ public extension AntigravityUsageSource {
 
 /// The closed set of client invocations. No caller can supply a prompt, a path or any other
 /// argument. `--disable-slash-commands` is never passed: slash expansion is what routes
-/// `/usage` and `/credits` to the client's no-turn answer.
+/// `/usage` to the client's no-turn answer. `/credits` is not read: its AI-credits balance is
+/// not a plan, and nothing else would use it.
 enum AntigravityCommand: CaseIterable, Sendable {
     case version
     case usage
-    case credits
 
     var arguments: [String] {
         switch self {
         case .version: ["--version"]
         case .usage: ["-p", "/usage", "--output-format", "json"]
-        case .credits: ["-p", "/credits", "--output-format", "json"]
         }
     }
 
     var sizeCap: Int {
         switch self {
         case .version: 4_096
-        case .usage, .credits: 64 * 1_024
+        case .usage: 64 * 1_024
         }
     }
 }
@@ -198,14 +194,6 @@ struct AntigravitySignInPromptScanner {
         tail = Data(tail.suffix(Self.keep))
         return false
     }
-}
-
-/// What `/credits` gave. Only a turn ever fails the reading; anything else leaves no badge.
-enum AntigravityCreditsReading: Sendable, Equatable {
-    case balance(Double)
-    case unavailable
-    case unsupportedClient
-    case signedOut
 }
 
 // MARK: - Classification
@@ -255,26 +243,7 @@ enum AntigravityUsageClassifier {
         }
         let buckets = payload.command.data.groups.flatMap(\.buckets).compactMap(bucket)
         guard !buckets.isEmpty else { return .failed(.formatChanged(.usageValues)) }
-        return .usage(AntigravityUsage(buckets: buckets, credits: nil))
-    }
-
-    static func classifyCredits(_ output: AntigravityRunOutput?) -> AntigravityCreditsReading {
-        if output?.showedSignInPrompt == true { return .signedOut }
-        guard let output else { return .unavailable }
-        if output.overflowed { return .unsupportedClient }
-        guard let result = decodeResult(output.stdout) else {
-            let unproven = output.exitCode == 0 && !output.timedOut && printedSomething(output.stdout)
-            return unproven ? .unsupportedClient : .unavailable
-        }
-        guard result.provesNoTurn else { return .unsupportedClient }
-        guard result.status == successStatus else { return .unavailable }
-        guard let command = result.command else { return .unsupportedClient }
-        guard command.name == "credits", output.exitCode == 0 || output.timedOut,
-              let payload = decodeLastLine(AntigravityCreditsCommandDTO.self, from: output.stdout)
-        else { return .unavailable }
-        let credits = payload.command.data.remainingCredits
-        guard credits.isFinite, !(credits < 0) else { return .unavailable }
-        return .balance(credits)
+        return .usage(AntigravityUsage(buckets: buckets))
     }
 
     /// Buckets of an unknown pool or window are skipped rather than guessed into a row, and a
@@ -524,8 +493,8 @@ public struct AntigravityProbeMemory: Sendable {
 
 // MARK: - Source
 
-/// Runs the official client's read-only `/usage` answer, then `/credits`, and returns a typed
-/// capture. Every answer must show zero turns and zero tokens, or the source stops spawning
+/// Runs the official client's read-only `/usage` answer and returns a typed capture. Every
+/// answer must show zero turns and zero tokens, or the source stops spawning
 /// the client (see `AntigravityCaptureFailure.unsupportedClient`).
 public actor AntigravityCLIUsageSource: AntigravityUsageSource {
     public static let defaultDeadline: TimeInterval = 20
@@ -715,24 +684,9 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
             if usageCapture == .failed(.signedOut) { return handleSignInPrompt(home) }
             return usageCapture
         }
-        let email = home.readAccountEmail()
-
-        let creditsOutput = await spawn(.credits, executable: executable, environment: environment, prepared: &preparedWorkingDirectory)
-        switch AntigravityUsageClassifier.classifyCredits(creditsOutput) {
-        case .balance(let credits):
-            succeededHomes.insert(home)
-            unconfirmedSignInHomes.remove(home)
-            return .usage(AntigravityUsage(buckets: usage.buckets, credits: credits, email: email))
-        case .unavailable:
-            succeededHomes.insert(home)
-            unconfirmedSignInHomes.remove(home)
-            return .usage(AntigravityUsage(buckets: usage.buckets, credits: nil, email: email))
-        case .unsupportedClient:
-            stop = Stop(key: key, version: version)
-            return .failed(.unsupportedClient)
-        case .signedOut:
-            return handleSignInPrompt(home)
-        }
+        succeededHomes.insert(home)
+        unconfirmedSignInHomes.remove(home)
+        return .usage(AntigravityUsage(buckets: usage.buckets, email: home.readAccountEmail()))
     }
 
     /// `agy`'s `keyringAuth` uses a hardcoded 10 s timeout when validating or refreshing a stored

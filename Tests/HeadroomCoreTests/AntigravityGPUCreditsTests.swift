@@ -96,8 +96,7 @@ struct AntigravityGPUCreditsTests {
         buckets: [
             AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.63, resetsAt: nil),
             AntigravityBucket(pool: .claudeAndGPT, window: .weekly, remainingFraction: 1.0, resetsAt: nil),
-        ],
-        credits: 0
+        ]
     )
 
     private func provider(

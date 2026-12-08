@@ -9,7 +9,7 @@ official `claude` CLI's `/usage` panel instead.
 - **Sync ladder level 1 drops every Antigravity meter on extra accounts.** Level 1 removes
   extra accounts' `.other` rows as model rows, and all four Antigravity pool rows are `.other`,
   so an over-budget set leaves extra Antigravity accounts with no meter on the phone (the
-  20-account key drops from 9,383 to 2,920 bytes). OpenCode's Monthly row is exempt as a
+  20-account key drops from 8,983 to 2,520 bytes). OpenCode's Monthly row is exempt as a
   window; Antigravity's rows probably should be too. Existing behavior, not changed by the
   Colab work; the Colab `u`/`r` keys do survive.
 - **Compact's Colab column squeezes the account name.** With the 48pt column, an Antigravity
@@ -25,9 +25,9 @@ Eight read-only audits (engine, setup, probes, sync, Mac UI, iOS and widgets, co
 #277 to #283. What is left, none of it reproduced live unless it says so:
 
 - **Waiting on Kyle's decision (each changes something a user sees):**
-  - Antigravity: a `/credits` call that hits the sign-in prompt right after a good `/usage`
-    read discards the reading and, on a user request, saves "signed out". AGENTS.md says a
-    credits failure never fails the usage reading; a test pins the current behaviour.
+  - ~~Antigravity: a `/credits` call that hits the sign-in prompt right after a good `/usage`
+    read discards the reading and, on a user request, saves "signed out".~~ Resolved 2026-12-07:
+    `/credits` is no longer run (the credits badge was removed; a balance is not a plan).
   - A retained spend total is shown under the new month's label after a failed fetch across the
     month boundary, and after switching between "Current month" and "Last 30 days"
     (`UsageStore` spend retention).
@@ -1692,7 +1692,7 @@ opens a tab. Re-check with a signed-out `--probe-antigravity` when `agy` changes
 If the link cannot be created, the probe runs without it (no fallback to the old gate).
 
 `agy` 1.5.13 starts every stdio MCP server in `~/.gemini/config/mcp_config.json` for
-`-p "/usage"` and `-p "/credits"` too, although neither runs a turn or calls a tool (seen live
+`-p "/usage"` and `-p "/credits"` too (Headroom has run only `/usage` since 2026-12-07), although neither runs a turn or calls a tool (seen live
 on 2026-11-19 with a marker server; hooks in `hooks.json` did not fire). `--settings` accepts no
 key that turns MCP off for one run. So each poll briefly starts the user's local MCP servers.
 
@@ -1706,18 +1706,18 @@ and Matt Van Horn's on 1.5.13):
   with no browser tab. Refresh recovering after a Terminal sign-in is covered by fake-`agy`
   tests only.
 - **Log retention.** Each `agy` run writes a new log file (about 15 KB) under
-  `~/.gemini/antigravity-cli/log/`, and each names the account's email. A poll is two runs, so
-  about 576 files and 9 MB a day at the 5-minute default. Whether `agy` ever deletes old files is
+  `~/.gemini/antigravity-cli/log/`, and each names the account's email. A poll is one run since
+  `/credits` was dropped on 2026-12-07 (two before), so about 288 files and 4.5 MB a day at the
+  5-minute default. Whether `agy` ever deletes old files is
   unmeasured. Kevin found `--log-file /dev/null` writes nothing and the read still succeeds.
-  Before adding it to `AntigravityCommand`'s `.usage` and `.credits`, confirm on a signed-out run
+  Before adding it to `AntigravityCommand`'s `.usage`, confirm on a signed-out run
   (scratch `HOME`, no subscription needed) that the sign-in lines still reach stderr: Headroom
   detects sign-out there, and missing it would run a sign-in attempt on every poll. This matches
   the Claude probe's `--no-session-persistence`.
-- **MCP servers start on every poll** (above). Reading `/credits` less often (only on a user
-  refresh, or every few polls) would halve the starts; credits only feed the plan badge. Mention
-  the behavior in the setup copy and privacy policy.
-- **A nonzero credits balance and a pool at its limit** have not been seen on a real account; the
-  badge rests on a derived fixture. Partly used pools were seen live (Kevin) and ordered
+- **MCP servers start on every poll** (above). Since 2026-12-07 a poll runs only `/usage`, so
+  the starts are already halved (`/credits` and its plan badge were removed). Mention the
+  behavior in the setup copy and privacy policy.
+- **A pool at its limit** has not been seen on a real account. Partly used pools were seen live (Kevin) and ordered
   tightest first as expected.
 - Settled by the live passes: hooks in `hooks.json` and installed plugins do not run for
   `/usage` or `/credits`; `agy --bg-updater` starts in its own process group, so Headroom's
@@ -1760,10 +1760,8 @@ options doc's area ids, written `CA-<area>` in code.
   ends "… Contact support", and the one-line row's tooltip (`rowHelp`) appends the button label,
   so it reads "… after an OpenCode change. Contact support. Contact Support." Antigravity's two
   equivalent sentences now state the cause only; OpenCode's needs the same change approved.
-- **Antigravity's credits badge reads "1,200 Credits".** The provider stores "1,200 credits",
-  but `PlanLabelPresentation`'s fallback raises every lowercase word, so the popover badge, the
-  phone and the widgets show Title Case for a count. Decide whether a label that starts with a
-  number keeps its own case.
+- ~~**Antigravity's credits badge reads "1,200 Credits".**~~ Resolved 2026-12-07: the credits
+  badge was removed, so Antigravity has no plan label to case.
 - **First-open arrival cap removed (CA-M6).** Staging the first-open draw-in for only the first 8
   accounts cut `multi20`'s cold post-open main-thread CPU by about 40–140ms, but it added a
   second body pass (about 72 `UsageBarView` bodies, about +90ms CPU) to every warm reopen, so the

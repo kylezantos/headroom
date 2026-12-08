@@ -21,7 +21,7 @@ struct AntigravityHeadlineTests {
             AntigravityBucket(pool: .claudeAndGPT, window: .fiveHour, remainingFraction: 0.10, resetsAt: now.addingTimeInterval(2 * hour)),
         ])
         return UsageSnapshot(
-            providerID: .antigravity, windows: windows, planLabel: "1,200 credits", capturedAt: now, freshness: .live)
+            providerID: .antigravity, windows: windows, planLabel: nil, capturedAt: now, freshness: .live)
     }
 
     private func envelope(
@@ -154,7 +154,7 @@ struct AntigravityHeadlineTests {
             CompanionResolvedWindow(summary: $0.widgetSummary, isSpark: $0.isSpark)
         }
         let account = CompanionResolvedAccount(
-            accountID: "primary", title: "Antigravity", planName: "1,200 credits", freshness: .live, attention: nil,
+            accountID: "primary", title: "Antigravity", planName: nil, freshness: .live, attention: nil,
             bankedResets: nil, capturedAt: now, windows: rows, isMain: true)
         let provider = CompanionResolvedProvider(
             id: ProviderID.antigravity.raw, displayName: "Antigravity", source: .v4(.manifestDigestMatched),

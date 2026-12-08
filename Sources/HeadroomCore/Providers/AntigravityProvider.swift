@@ -1,7 +1,7 @@
 import Foundation
 
-/// One Antigravity account, read through the official `agy` CLI's no-turn `/usage` and
-/// `/credits` answers (`AntigravityUsageSource`). The built-in account is `agy`'s own Keychain
+/// One Antigravity account, read through the official `agy` CLI's no-turn `/usage` answer
+/// (`AntigravityUsageSource`). The built-in account is `agy`'s own Keychain
 /// login; each extra account is a file login in its own Headroom-owned home. The provider only
 /// turns a capture into a snapshot: it never spawns, reads a credential or calls Google itself.
 public struct AntigravityProvider: UsageProvider {
@@ -20,7 +20,6 @@ public struct AntigravityProvider: UsageProvider {
     private let home: AntigravityAccountHome
     private let gpuCreditsSource: (any AntigravityGPUCreditsSource)?
     private let showsColabCredits: @Sendable () -> Bool
-    private let locale: Locale
     private let now: @Sendable () -> Date
 
     /// - Parameter home: required, with no default: an extra account must never fall back to
@@ -31,7 +30,6 @@ public struct AntigravityProvider: UsageProvider {
         home: AntigravityAccountHome,
         gpuCreditsSource: (any AntigravityGPUCreditsSource)? = nil,
         showsColabCredits: @escaping @Sendable () -> Bool = { false },
-        locale: Locale = .current,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.source = source
@@ -39,7 +37,6 @@ public struct AntigravityProvider: UsageProvider {
         self.home = home
         self.gpuCreditsSource = gpuCreditsSource
         self.showsColabCredits = showsColabCredits
-        self.locale = locale
         self.now = now
     }
 
@@ -57,7 +54,10 @@ public struct AntigravityProvider: UsageProvider {
             return UsageSnapshot(
                 providerID: id,
                 windows: Self.windows(for: usage.buckets),
-                planLabel: creditsLabel(usage.credits),
+                // `agy` names no plan or tier, so there is no plan label, as for Copilot and
+                // OpenCode. The AI-credits balance was shown here until 2026-12-07; a balance is
+                // not a plan, and `/credits` is no longer read.
+                planLabel: nil,
                 accountEmail: usage.email,
                 capturedAt: capturedAt,
                 freshness: .live,
@@ -107,17 +107,5 @@ public struct AntigravityProvider: UsageProvider {
             utilization: min(100, max(0, (1 - bucket.remainingFraction) * 100)),
             resetSchedule: bucket.resetsAt.map(ResetSchedule.scheduled) ?? .unresolved(.absent)
         )
-    }
-
-    /// The AI-credits balance as a badge, only when above zero: zero or unavailable credits
-    /// draw no badge.
-    func creditsLabel(_ credits: Double?) -> String? {
-        guard let credits, credits > 0 else { return nil }
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 2
-        guard let number = formatter.string(from: NSNumber(value: credits)) else { return nil }
-        return credits == 1 ? "\(number) credit" : "\(number) credits"
     }
 }

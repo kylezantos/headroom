@@ -248,9 +248,9 @@ Durable reasoning:
   Level 1 drops extra accounts' model rows; level 2 caps extras only above 20 per provider. Over
   budget after that, the publisher writes nothing and keeps the last good content. Multi-20 with
   Spark rows, the single Copilot account, 20 OpenCode accounts and the single Antigravity account
-  measures 35,779 bytes for the whole set at level 0 and 28,126 at level 1 (35,804 and 28,151
+  measures 35,759 bytes for the whole set at level 0 and 28,106 at level 1 (35,784 and 28,131
   with a Colab balance and refill day on the Antigravity account; 20 Antigravity accounts with
-  Colab measure 45,134 and 31,018, each key under 15,000). OpenCode's monthly window is a
+  Colab measure 44,734 and 30,618, each key under 15,000). OpenCode's monthly window is a
   window, not a model row, so level 1 keeps it. Antigravity's four pool rows are `.other` rows,
   so level 1 drops every meter on an extra Antigravity account (BUGS.md); the Colab `u`/`r`
   keys survive every level on the accounts a level keeps. A Colab runtime draining the balance
@@ -342,8 +342,8 @@ kept in the record store and return if that account does. Parity, forced by what
 
 OpenCode is not in this table: its readings carry no identity yet (the usage read's workspace
 block is never decoded, KTD19 of the OpenCode plan), so a change of the built-in home's Console
-login is not followed. Tracked in BUGS.md. Antigravity is not in it either: its `/usage` and
-`/credits` answers are read for quota only, so its readings carry no identity and a change of
+login is not followed. Tracked in BUGS.md. Antigravity is not in it either: its `/usage`
+answer is read for quota only, so its readings carry no identity and a change of
 `agy`'s default login is not followed. An extra account's card shows its email (below), but
 the built-in account's Keychain login is never read, so its card shows none.
 
@@ -444,7 +444,7 @@ xcodebuild -project Headroom.xcodeproj -scheme HeadroomIOS -destination 'platfor
 # --deps-only unpacks the Sparkle XCFramework the project references (package resolution alone doesn't); the pinned derived data avoids a cached "no XCFramework found" build description.
 # Without the maintainer's Apple team (contributors, CI), append CODE_SIGNING_ALLOWED=NO to both xcodebuild commands: the app tests and the iOS build pass unsigned. `.github/workflows/ci.yml` runs all three checks on the `xcode-27` runner.
 swift run Headroom --probe-claude  # diagnostic: prints live parsed /usage windows
-swift run Headroom --probe-antigravity  # one Antigravity read through agy's no-turn /usage and /credits: parsed rows, credits badge, or the outcome name only. On a signed-out agy it prints antigravitySignedOut and the no-op `open` shim keeps the sign-in page closed; see docs/solutions/antigravity-cli-usage-feasibility.md
+swift run Headroom --probe-antigravity  # one Antigravity read through agy's no-turn /usage: parsed rows or the outcome name only. On a signed-out agy it prints antigravitySignedOut and the no-op `open` shim keeps the sign-in page closed; see docs/solutions/antigravity-cli-usage-feasibility.md
 swift run Headroom --probe-opencode [--opencode-home <dir>] [--opencode-executable <path>]  # one OpenCode usage read: parsed windows or the outcome name only. Without --opencode-home it reads the built-in default home (a 2.x client migrates a 1.x home one way: never run it bare on a home that must stay 1.x). --opencode-executable is DEBUG-only and needs --opencode-home; see docs/solutions/opencode-cli-usage-feasibility.md
 Headroom.app/Contents/MacOS/Headroom --dump-phone-sync  # what the Mac published for the phone: key names, sizes, ladder level (signed bundle only; `swift run` has no KVS entitlement)
 swift run Headroom --render-widgets <dir> [--widget-style <id>] [--widget-fixture <name>] [--widget-quick] [--widget-transparent]  # headless widget-style renders + overflow sweep; --widget-transparent renders on transparent backgrounds at 4× for compositing
@@ -825,15 +825,15 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     reaches the phone, widgets and Lock Screen as 100% used with its reset.
   - No default-login identity yet (see the table above).
 - **Antigravity reads the official `agy` CLI's no-turn slash-command answers and nothing else
-  (Nov 2026).** `AntigravityCLIUsageSource` runs `agy -p "/usage" --output-format json`, then
-  `agy -p "/credits" --output-format json`, from Headroom's own working folder
-  (`AntigravityCLI.defaultWorkingDirectory`), and parses each JSON result: two quota pools, each with a 5-hour and a weekly
-  bucket, plus the AI-credits balance. `agy` answers both without an agent turn (1.1.11 and
-  later). Headroom never reads the built-in account's credential, a cookie or a Keychain item,
+  (Nov 2026).** `AntigravityCLIUsageSource` runs `agy -p "/usage" --output-format json` from
+  Headroom's own working folder (`AntigravityCLI.defaultWorkingDirectory`) and parses its JSON
+  result: two quota pools, each with a 5-hour and a weekly bucket. `agy` answers it without an
+  agent turn (1.1.11 and later). `/credits` is not read (Dec 2026): its AI-credits balance was
+  the plan badge until then, but a balance is not a plan. Headroom never reads the built-in account's credential, a cookie or a Keychain item,
   never talks to the IDE's language server and never calls Google itself. The one credential
   file it opens is an extra account's own token file in Headroom's folder, for its email only
   (see Extra accounts below). `AntigravityCommand` (`--version`,
-  `/usage`, `/credits`) is a closed set; keep it closed and never run `agy -p` with any other
+  `/usage`) is a closed set; keep it closed and never run `agy -p` with any other
   prompt. Rules that are load-bearing:
   - Never pass `--disable-slash-commands`. Slash expansion is what routes `/usage` to the no-turn
     answer; without it the text is a model prompt.
@@ -868,8 +868,6 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     "Show Claude & GPT weekly row" (Other weekly, Dec 2026) both default on and travel as one
     `AntigravityRowVisibility` value to the popover, Compact, menu bar, widgets, phone and
     reminders, matched by these IDs; when no remaining row has a number, every row shows.
-  - Credits become the plan badge (for example "1,200 credits") only when above zero. A credits
-    failure never fails the usage reading.
   - Sign-in is `agy acp --login` in Terminal ("Log in with Google interactively, then exit"),
     exit-signalled; no check runs while it is open. That it stores the login where `agy -p` reads
     it is not live-verified.
@@ -941,6 +939,7 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   signed-out one. Re-diagnose with `--probe-antigravity`; see
   `docs/solutions/antigravity-cli-usage-feasibility.md`. Parity exceptions:
   - No API spend entry: `GEMINI_API_KEY` billing is a different allowance.
+  - No plan label: `agy` reports no plan or tier name, and an AI-credits balance is not a plan.
   - No default-login identity (see the table above).
   - A sign-out shows once per user request rather than being re-checked on every poll.
 - **The menu bar sloshes and prints its first live reading (Oct 2026).** A pill's liquid surface travels

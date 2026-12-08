@@ -254,10 +254,13 @@ struct DemoScreenshotDataVariantsTests {
         for (providerID, account) in content?.providers.flatMap({ p in p.accounts.map { (p.id, $0) } }) ?? [] {
             let plan = account.planName
             // U8's never-signed-in account has no plan to report, Copilot's CLI reports none
-            // (Copilot plan parity exception), and a Go reading carries none (OpenCode plan
-            // KTD19); every other account does.
-            let reportsPlan = providerID != ProviderID.copilot.raw && providerID != ProviderID.opencode.raw
+            // (Copilot plan parity exception), a Go reading carries none (OpenCode plan
+            // KTD19), and `agy` names no plan (Antigravity has no plan label); every other
+            // account does.
+            let reportsPlan = ![ProviderID.copilot.raw, ProviderID.opencode.raw, ProviderID.antigravity.raw]
+                .contains(providerID)
             if account.attention != .neverOnboarded, reportsPlan { #expect(plan != nil) }
+            if providerID == ProviderID.antigravity.raw { #expect(plan == nil) }
             #expect(PlanLabelPresentation.displayName(plan) == plan)
         }
     }

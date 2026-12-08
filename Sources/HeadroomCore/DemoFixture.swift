@@ -200,6 +200,30 @@ public enum DemoFixture {
         )
     }
 
+    /// Colab refill plan U3: `antigravitySnapshot` with a Colab balance and Colab's running
+    /// report, the reading an account with "Show Colab GPU balance" on carries. The popover
+    /// draws it only while that switch is on (`UsageStore.appDisplaySnapshot`).
+    public static func antigravityColabSnapshot(
+        units: Double = 2_349.6,
+        activeRuntimes: Int? = 1,
+        unitsPerHour: Double? = 13.08
+    ) -> UsageSnapshot {
+        let base = antigravitySnapshot
+        return UsageSnapshot(
+            providerID: base.providerID,
+            windows: base.windows,
+            planLabel: base.planLabel,
+            capturedAt: base.capturedAt,
+            freshness: base.freshness,
+            colabComputeUnits: units,
+            colabActiveRuntimes: activeRuntimes,
+            colabUnitsPerHour: unitsPerHour
+        )
+    }
+
+    /// The billing day the Colab demos and harnesses type for the built-in Antigravity account.
+    public static let antigravityColabBillingDay = 10
+
     /// OpenCode plan U9 (KTD7): signed in to a workspace with no Go plan. Exactly what
     /// `OpenCodeProvider` returns: live, one Monthly row unavailable since the UTC month
     /// start, and `planStatus` `.noActivePlan`. The card draws "No Go plan on this workspace"

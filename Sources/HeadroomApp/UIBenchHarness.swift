@@ -388,6 +388,25 @@ enum UIBenchHarness {
             providers = fixture.providers
             accounts = fixture.accounts
             records = fixture.makeDefaultLoginRecordStore()
+            if scenario == .multi5 {
+                // Colab refill plan U3: two Antigravity accounts with Colab balances, the switch
+                // on and a billing day on one, so the Standard line, its countdown and Compact's
+                // Colab column are in the measured popover and the Settings field in the pane.
+                let builtIn = ProviderAccount.builtIn(for: .antigravity)
+                let research = ProviderAccount(
+                    id: AccountID("ag-research"), providerID: .antigravity, label: "Research lab", isBuiltIn: false)
+                providers += [
+                    DemoUsageProvider(id: .antigravity, displayName: "Antigravity",
+                                      snapshot: DemoFixture.antigravityColabSnapshot(), accountID: builtIn.id),
+                    DemoUsageProvider(id: .antigravity, displayName: "Antigravity",
+                                      snapshot: DemoFixture.antigravityColabSnapshot(
+                                          units: 2_734, activeRuntimes: nil, unitsPerHour: nil),
+                                      accountID: research.id),
+                ]
+                accounts = (accounts ?? []) + [builtIn, research]
+                preferences.showsAntigravityColabCredits = true
+                preferences.setAntigravityColabBillingDay(DemoFixture.antigravityColabBillingDay, for: builtIn.id)
+            }
         case .multi20:
             // `refreshAll()` lands every row before timing starts.
             let pairs = DemoFixture.settledEnvelopePairs()

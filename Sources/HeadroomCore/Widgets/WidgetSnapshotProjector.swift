@@ -135,12 +135,21 @@ public enum WidgetSnapshotProjector {
                 periodLabel: snapshot.periodLabel,
                 kind: snapshot.kind,
                 capturedAt: snapshot.capturedAt,
-                freshness: freshness(snapshot.freshness),
+                freshness: spendFreshness(snapshot),
                 attention: spendAttention(snapshot.freshness)
             )
         }
         // The same canonical record v4 carries, lifted the way the phone lifts it.
         return CompanionPhoneProjection.spend(snapshot)?.widgetSummary
+    }
+
+    /// Audit B1: the widget row prints a retryable row's message as is, so the Mac widget
+    /// takes the popover's typed sentence rather than the HTTP client's diagnostic.
+    private static func spendFreshness(_ snapshot: APISpendSnapshot) -> WidgetProviderFreshness {
+        guard case .stale(let reason) = snapshot.freshness else { return freshness(snapshot.freshness) }
+        let message = APISpendPresentation.retryMessage(for: reason, displayName: snapshot.displayName)
+            ?? reason.message
+        return .stale(message: message, needsAttention: reason.isPermanent)
     }
 
     /// Carries the typed reason across the wire, which the widget `freshness` case

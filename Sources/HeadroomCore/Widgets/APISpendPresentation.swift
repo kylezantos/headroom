@@ -215,7 +215,7 @@ public enum APISpendPresentation {
         case .stale(let reason):
             attentionStatus(
                 APISpendAttention(reason: reason),
-                sourceMessage: reason.message,
+                sourceMessage: retryMessage(for: reason, displayName: displayName) ?? reason.message,
                 vendor: vendorName(from: displayName),
                 credential: .forProvider(providerID),
                 kind: kind,
@@ -249,6 +249,26 @@ public enum APISpendPresentation {
                 kind: kind,
                 readAt: readAt
             )
+        }
+    }
+
+    /// The retryable row's sentence, chosen from the typed case and never from the reason's
+    /// message: the HTTP client's "No HTTP response", "Network unavailable" and "Service error
+    /// (503)" are diagnostics, not copy (audit B1). `.transient` reads as a reach failure:
+    /// the typed enum puts a 5xx and a 429 there too, and "Couldn't reach" stays true for
+    /// those, where "had a problem" would blame the vendor for a Mac that is offline.
+    /// `.decode` (an unreadable or incomplete response) reads as the vendor's problem. A
+    /// retryable `.providerSetup` outcome keeps its own Core sentence (Cursor's on-demand row:
+    /// "Couldn't read Cursor usage. Headroom tries again on its next check."), so this
+    /// returns nil for it and for every permanent reason.
+    public static func retryMessage(for reason: FailureReason, displayName: String) -> String? {
+        guard !reason.isPermanent else { return nil }
+        // "Cursor on-demand" names Cursor; "Anthropic API" names Anthropic.
+        let vendor = vendorName(from: popoverIdentity(displayName: displayName).title)
+        return switch reason {
+        case .transient: "Couldn’t reach \(vendor). Headroom tries again on its next check."
+        case .decode: "\(vendor) had a problem. Headroom tries again on its next check."
+        case .needsReauth, .scopeDenied, .notLoggedIn, .providerSetup: nil
         }
     }
 

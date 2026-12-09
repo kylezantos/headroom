@@ -24,7 +24,8 @@ struct WidgetStatusCopyTests {
         #expect(WidgetStatusState.iosDisabled.message == "Turn on Sync usage to iPhone in Headroom on your Mac.")
 
         #expect(WidgetStatusState.iosSetupNeeded.title == "iCloud is off")
-        #expect(WidgetStatusState.iosSetupNeeded.message == "Turn on iCloud for Headroom in iPhone Settings.")
+        #expect(WidgetStatusState.iosSetupNeeded.message
+            == "Sign in to iCloud with your Mac’s Apple Account and turn it on for Headroom in Settings.")
 
         #expect(WidgetStatusState.iosWaitingForMac.title == "Waiting for your Mac")
         #expect(WidgetStatusState.iosWaitingForMac.message == "Open Headroom on your Mac to send a reading.")
@@ -58,6 +59,8 @@ struct WidgetStatusCopyTests {
         let allowedCapitals: Set<String> = [
             "Headroom", "Mac", "Share", "Sync", "Turn", "Open", "Update", "This", "Check", "Now",
             "iPhone", "iCloud", "Settings", "Not", "No", "Waiting", "Widgets", "Couldn’t",
+            // D1 (copy audit 08): Apple's own name for the account, a proper noun.
+            "Apple", "Account", "Mac’s",
         ]
         for state in WidgetStatusState.allCases {
             for text in [state.title, state.message] {
@@ -86,7 +89,7 @@ struct WidgetStatusCopyTests {
     @Test func everyMessageNamesAnAction() {
         for state in WidgetStatusState.allCases {
             let message = state.message
-            let actionable = ["Open", "Turn on", "Update", "needs"].contains { message.contains($0) }
+            let actionable = ["Open", "Turn on", "Sign in", "Update", "needs"].contains { message.contains($0) }
             #expect(actionable, "\(state): \"\(message)\"")
         }
     }

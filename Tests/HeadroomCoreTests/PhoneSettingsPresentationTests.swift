@@ -75,11 +75,11 @@ struct PhoneSettingsPresentationTests {
 
     @Test func nonContentStatesNameThemselves() {
         #expect(PhoneSyncStatus(snapshot: CompanionDemoData.snapshot(.paused, now: now), now: now).state
-            == "Paused on your Mac")
+            == "Off on your Mac")
         #expect(PhoneSyncStatus(snapshot: CompanionDemoData.snapshot(.waiting, now: now), now: now).state
             == "Waiting for your Mac")
         #expect(PhoneSyncStatus(snapshot: CompanionResolvedSnapshot(state: .accountScopeUnavailable), now: now).state
-            == "iCloud not available")
+            == "iCloud is off")
         #expect(PhoneSyncStatus(snapshot: CompanionResolvedSnapshot(state: .unreadable), now: now).state
             == "Couldn’t read your Mac’s last update")
         #expect(PhoneSyncStatus(snapshot: nil, now: now).state == "Checking…")

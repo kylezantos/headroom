@@ -129,7 +129,7 @@ public struct FeedbackDiagnostics: Sendable, Equatable {
     public let cliVersions: [CLI]
     public let providersOff: [ProviderID]
     public let accounts: [Account]
-    /// The phone's sync state word ("On", "Paused on your Mac"); nil on the Mac.
+    /// The phone's sync state word ("On", "Off on your Mac"); nil on the Mac.
     public let syncStatus: String?
 
     public init(

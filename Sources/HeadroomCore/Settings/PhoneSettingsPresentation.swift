@@ -50,9 +50,10 @@ public struct PhoneSyncStatus: Equatable, Sendable {
         }
         switch snapshot.state {
         case .accountScopeUnavailable:
-            self.init(state: "iCloud not available", lastUpdate: nil, dimmedLine: nil)
+            // D1/D2 (copy audit 08): the widget's name for each state, not a third one.
+            self.init(state: WidgetStatusState.iosSetupNeeded.title, lastUpdate: nil, dimmedLine: nil)
         case .paused:
-            self.init(state: "Paused on your Mac", lastUpdate: nil, dimmedLine: nil)
+            self.init(state: "Off on your Mac", lastUpdate: nil, dimmedLine: nil)
         case .waiting:
             self.init(state: CompanionFreshnessCopy.waitingForMac, lastUpdate: nil, dimmedLine: nil)
         case .unreadable:

@@ -50,7 +50,10 @@ public enum WidgetStatusState: Sendable, Equatable, CaseIterable {
         case .macDisabled: "Turn on Share data with widgets in Headroom Settings."
         case .macPending: "Open Headroom to take the first reading."
         case .iosDisabled: "Turn on Sync usage to iPhone in Headroom on your Mac."
-        case .iosSetupNeeded: "Turn on iCloud for Headroom in iPhone Settings."
+        // D1 (copy audit 08): one instruction for both causes, signed out of iCloud or
+        // iCloud off for Headroom; the app's status screen and Siri read the same words.
+        case .iosSetupNeeded:
+            "Sign in to iCloud with your Mac’s Apple Account and turn it on for Headroom in Settings."
         case .iosWaitingForMac: "Open Headroom on your Mac to send a reading."
         case .iosCorrupt: "Open Headroom on your Mac and choose Check Now."
         case .iosIncompatibleSchema: "Update the app on your Mac and iPhone."

@@ -116,9 +116,9 @@ public enum CompanionStatusCopy {
     /// G8: the switch's name as the Mac prints it, and where it lives.
     public static let pausedMessage =
         "Turn on Sync usage to iPhone in Headroom on your Mac, under Settings › Widgets & iPhone."
-    public static let iCloudUnavailableTitle = "iCloud Not Available"
-    public static let iCloudUnavailableMessage =
-        "Sign in to iCloud on this device and on your Mac with the same Apple Account."
+    /// D1 (copy audit 08): the fifth title CA-I6 missed, and the widget's one instruction.
+    public static let iCloudUnavailableTitle = titleCased(WidgetStatusState.iosSetupNeeded.title)
+    public static let iCloudUnavailableMessage = WidgetStatusState.iosSetupNeeded.message
     public static let unreadableTitle = titleCased(WidgetStatusState.iosCorrupt.title)
     /// Never "publish a fresh snapshot": nothing on the Mac is called that.
     public static let unreadableMessage =

@@ -133,7 +133,9 @@ struct IOSCompanionView: View {
                 Task { await refresh() }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSUbiquitousKeyValueStore.didChangeExternallyNotification)) { note in
+        // The store does not promise a thread for this notification, and the closure is
+        // main-actor isolated: hop first, as the Mac's observer does with `queue: .main`.
+        .onReceive(NotificationCenter.default.publisher(for: NSUbiquitousKeyValueStore.didChangeExternallyNotification).receive(on: RunLoop.main)) { note in
             // KTD22: the typed change goes to the source first. An account change clears every
             // cache, and an initial-sync or account change defers the marker write, before the
             // reload below reads anything.

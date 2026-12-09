@@ -27,6 +27,8 @@ struct InAppDisplayTile: View {
     @Binding var accountLayout: AccountLayout
     @Binding var showCodexSparkCountersInApp: Bool
     @Binding var showsAntigravityFiveHourWindows: Bool
+    @Binding var showsAntigravityOtherWeeklyRow: Bool
+    @Binding var showsAntigravityColabCredits: Bool
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -131,8 +133,8 @@ struct InAppDisplayTile: View {
 
             // Beside the Spark switch, offered while Antigravity is tracked (it is opt-in, so a
             // switch about rows nobody sees would only be noise). One value for every surface:
-            // the popover, the menu bar, widgets, the phone and reminders. The weekly rows
-            // always stay.
+            // the popover, the menu bar, widgets, the phone and reminders. Gemini weekly
+            // always stays.
             if store.providerOrder.contains(.antigravity) {
                 Toggle(isOn: $showsAntigravityFiveHourWindows) {
                     VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
@@ -143,13 +145,78 @@ struct InAppDisplayTile: View {
                 .onChange(of: showsAntigravityFiveHourWindows) { _, newValue in
                     store.setShowsAntigravityFiveHourWindows(newValue)
                 }
+
+                // R6: its own switch, independent of Colab, named as the card names the row.
+                Toggle(isOn: $showsAntigravityOtherWeeklyRow) {
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                        Text(Self.antigravityOtherWeeklyTitle)
+                        SettingsHelpText(text: Self.antigravityOtherWeeklyHelp)
+                    }
+                }
+                .onChange(of: showsAntigravityOtherWeeklyRow) { _, newValue in
+                    store.setShowsAntigravityOtherWeeklyRow(newValue)
+                }
+
+                Toggle(isOn: $showsAntigravityColabCredits) {
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                        Text(Self.antigravityColabTitle)
+                        SettingsHelpText(text: Self.antigravityColabHelp)
+                    }
+                }
+                .onChange(of: showsAntigravityColabCredits) { _, newValue in
+                    store.setShowsAntigravityColabCredits(newValue)
+                }
+
+                if showsAntigravityColabCredits {
+                    let antigravityAccounts = store.accounts(for: .antigravity)
+                    // R3: one billing day per Google account, shown for a single account too.
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
+                        ForEach(antigravityAccounts, id: \.key) { account in
+                            ColabBillingDayField(
+                                accountName: store.desktopAccountName(for: account),
+                                stored: store.antigravityColabBillingDay(for: account.id),
+                                commit: { store.setAntigravityColabBillingDay($0, for: account.id) }
+                            )
+                        }
+                        SettingsHelpText(text: Self.colabBillingDayHelp)
+                    }
+                    if antigravityAccounts.count > 1 {
+                        VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
+                            SettingsGroupLabel(Self.antigravityColabCommandsTitle)
+                            ForEach(antigravityAccounts, id: \.key) { account in
+                                AntigravityColabCommandField(
+                                    accountName: store.desktopAccountName(for: account),
+                                    placeholder: account.isBuiltIn ? "colab" : Self.antigravityColabCommandPlaceholder,
+                                    initial: store.antigravityColabCommand(for: account.id) ?? "",
+                                    commit: { store.setAntigravityColabCommand($0, for: account.id) }
+                                )
+                            }
+                            SettingsHelpText(text: Self.antigravityColabCommandsHelp)
+                        }
+                    }
+                }
             }
         }
     }
 
     static let antigravityFiveHourTitle = "Show 5-hour windows"
     static let antigravityFiveHourHelp =
-        "Antigravity’s Gemini and Other 5-hour limits, everywhere they appear: the popover, menu bar, widgets, iPhone and reminders. When off, they still show if no weekly limit has a number."
+        "Antigravity’s Gemini and Other 5-hour limits, everywhere they appear: the popover, menu bar, widgets, iPhone and reminders. When off, they still show if no other Antigravity limit has a number."
+    static let antigravityOtherWeeklyTitle = "Show Claude & GPT weekly row"
+    static let antigravityOtherWeeklyHelp =
+        "Antigravity’s Claude and GPT weekly limit. Hidden everywhere: popover, menu bar, widgets, iPhone and reminders."
+    static let antigravityColabTitle = "Show Colab GPU balance"
+    static let antigravityColabHelp =
+        "Your Google Colab compute units, read with the colab command-line tool. Under the Antigravity meters, on the Mac and iPhone. Never in the menu bar, widgets or reminders."
+
+    static let colabBillingDayHelp =
+        "Colab adds units each month on the day your plan began. With two plans, enter the day the larger one arrives."
+
+    static let antigravityColabCommandsTitle = "Colab command per account"
+    static let antigravityColabCommandPlaceholder = "Path to this account’s colab command"
+    static let antigravityColabCommandsHelp =
+        "Each Google account has its own Colab login. The main account uses colab; give each added account a colab command signed in to that account, such as a wrapper that keeps its login in its own Keychain item. An added account with no command shows no Colab balance."
+
 
     private var columns: [GridItem] {
         Array(
@@ -395,5 +462,89 @@ struct InAppDisplayTile: View {
         .help(label)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
+    }
+}
+
+/// One Antigravity account's Colab billing day (R3), a whole number 1 to 31. Saved on Return
+/// or when focus leaves the field, like `AntigravityColabCommandField`: empty clears it, and
+/// anything else that is not a day reverts to the saved one.
+struct ColabBillingDayField: View {
+    let accountName: String
+    /// The store's mirror, so a revert and an outside change show the saved day.
+    let stored: Int?
+    let commit: (Int?) -> Void
+
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(accountName: String, stored: Int?, commit: @escaping (Int?) -> Void) {
+        self.accountName = accountName
+        self.stored = stored
+        self.commit = commit
+        _text = State(initialValue: Self.text(for: stored))
+    }
+
+    /// Wide enough for "31" in the field's rounded border (mockup v2, item 6).
+    private static let fieldWidth: CGFloat = 46
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("Billing day: \(accountName)")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 12)
+            TextField("–", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .multilineTextAlignment(.center)
+                .monospacedDigit()
+                .frame(width: Self.fieldWidth)
+                .focused($focused)
+                .onSubmit(save)
+                .onChange(of: focused) { _, isFocused in if !isFocused { save() } }
+                .accessibilityLabel("Colab billing day for \(accountName)")
+        }
+        .onChange(of: stored) { _, newValue in if !focused { text = Self.text(for: newValue) } }
+    }
+
+    private func save() {
+        let result = Self.commitResult(for: text, stored: stored)
+        text = Self.text(for: result)
+        if result != stored { commit(result) }
+    }
+
+    /// What committing `text` saves: nil for an empty field, the typed day when it is one
+    /// (`ColabRefillSchedule.billingDay(from:)`), otherwise the saved day unchanged.
+    static func commitResult(for text: String, stored: Int?) -> Int? {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+        return ColabRefillSchedule.billingDay(from: text) ?? stored
+    }
+
+    static func text(for day: Int?) -> String { day.map(String.init) ?? "" }
+}
+
+/// One Antigravity account's `colab` command. Saved on Return or when focus leaves the field.
+private struct AntigravityColabCommandField: View {
+    let accountName: String
+    let placeholder: String
+    let initial: String
+    let commit: (String?) -> Void
+
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(accountName)
+                .lineLimit(1)
+                .frame(minWidth: 90, alignment: .leading)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit { commit(text) }
+                .onChange(of: focused) { _, isFocused in if !isFocused { commit(text) } }
+                .accessibilityLabel("Colab command for \(accountName)")
+        }
+        .onAppear { text = initial }
     }
 }

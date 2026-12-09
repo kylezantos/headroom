@@ -28,11 +28,11 @@ struct AppearanceSection: View {
         }
 
         Section {
-            Toggle(PhoneSettingsCopy.directSyncMenuBarStripTitle, isOn: $showsMenuBarStrip)
+            Toggle(PhoneSettingsCopy.menuBarStripTitle, isOn: $showsMenuBarStrip)
                 .tint(PhoneSettingsStyle.switchTint())
                 .accessibilityIdentifier("headroom.settings.menuBarStrip")
         } footer: {
-            Text(PhoneSettingsCopy.directSyncMenuBarStripFooter)
+            Text(PhoneSettingsCopy.menuBarStripFooter)
         }
 
         Section {

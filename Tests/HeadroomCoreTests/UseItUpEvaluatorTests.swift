@@ -29,11 +29,13 @@ struct UseItUpEvaluatorTests {
         rules: [ReminderRule] = ReminderRules.defaults,
         scope: Set<ReminderScope> = ReminderScope.defaults,
         spark: Bool = false,
-        antigravityFiveHour: Bool = true
+        antigravityFiveHour: Bool = true,
+        antigravityOtherWeekly: Bool = true
     ) -> UseItUpSettings {
         UseItUpSettings(
             isEnabled: enabled, rules: rules, scope: scope, showCodexSparkCounters: spark,
-            showsAntigravityFiveHourWindows: antigravityFiveHour)
+            antigravityRowVisibility: AntigravityRowVisibility(
+                showsFiveHourWindows: antigravityFiveHour, showsOtherWeeklyRow: antigravityOtherWeekly))
     }
 
     private func window(
@@ -306,6 +308,30 @@ struct UseItUpEvaluatorTests {
         let codex = snapshot(.codex, [window(.other("Gemini 5h"), left: 100, resetsIn: 2 * hour)])
         #expect(evaluate(codex, settings: settings(
             rules: [threeHours], scope: [.fiveHour], antigravityFiveHour: false)).count == 1)
+    }
+
+    /// R6: a hidden Claude & GPT weekly row never fires; the other three rows still do, and
+    /// another provider's "Other weekly" row is not Antigravity's.
+    @Test func antigravityOtherWeeklyRowFollowsTheInAppSetting() {
+        let threeHours = ReminderRule(amount: 3, unit: .hours, threshold: 50)
+        let rows = snapshot(.antigravity, [
+            window(.other("Gemini 5h"), left: 100, resetsIn: 2 * hour),
+            window(.other("Gemini weekly"), left: 100, resetsIn: 2 * hour),
+            window(.other("Other 5h"), left: 100, resetsIn: 2 * hour),
+            window(.other("Other weekly"), left: 100, resetsIn: 2 * hour),
+        ])
+        let settingsOn = settings(rules: [threeHours], scope: [.fiveHour, .weekly])
+        #expect(evaluate(rows, settings: settingsOn).map(\.windowID).contains("other:Other weekly"))
+        let hidden = evaluate(rows, settings: settings(
+            rules: [threeHours], scope: [.fiveHour, .weekly], antigravityOtherWeekly: false))
+        #expect(hidden.map(\.windowID) == ["other:Gemini 5h", "other:Gemini weekly", "other:Other 5h"])
+        let bothOff = evaluate(rows, settings: settings(
+            rules: [threeHours], scope: [.fiveHour, .weekly], antigravityFiveHour: false, antigravityOtherWeekly: false))
+        #expect(bothOff.map(\.windowID) == ["other:Gemini weekly"])
+        let cursor = snapshot(.cursor, [window(.other("Other weekly"), left: 100, resetsIn: 2 * hour)])
+        #expect(evaluate(cursor, settings: settings(
+            rules: [threeHours], scope: [.fiveHour, .weekly, .billingPeriod], antigravityOtherWeekly: false))
+            == evaluate(cursor, settings: settings(rules: [threeHours], scope: [.fiveHour, .weekly, .billingPeriod])))
     }
 
     // MARK: - Cycles (KTD4, KTD5)

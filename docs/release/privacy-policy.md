@@ -34,11 +34,10 @@ how they read and sync usage data, and what this website measures.
   the log OpenCode keeps on your Mac.
 - Antigravity usage comes from the Antigravity command-line tool's own answers. If you turn
   Antigravity on, Headroom runs that official tool (`agy`) on your Mac and asks it only for its
-  `/usage` and `/credits` answers, which use no model and spend no quota; the tool makes the
+  `/usage` answer, which uses no model and spends no quota; the tool makes the
   request to Google with your own sign-in. Headroom reads no cookie or Keychain item and not the
-  sign-in of your main Antigravity account, and keeps nothing from those answers except the quota
-  meters, their reset times and your AI-credits balance, which reach your iPhone only if iPhone
-  sync is on. When you add another Google account in Headroom, the tool saves that account's
+  sign-in of your main Antigravity account, and keeps nothing from that answer except the quota
+  meters and their reset times, which reach your iPhone only if iPhone sync is on. When you add another Google account in Headroom, the tool saves that account's
   sign-in in Headroom's own folder on your Mac; Headroom reads only the account's email from that
   file, to name the account, and nothing else in it. Headroom does
   not keep what the tool prints to its error output; it only watches it for the sign-in prompt.
@@ -46,6 +45,15 @@ how they read and sync usage data, and what this website measures.
   include your account email. These are the CLI’s processes and files; Headroom does not read
   those logs. If signed out, Headroom keeps the CLI from opening a Google sign-in page, stops
   the check, and checks again only when you ask (Refresh, Try Again or a sign-in through Headroom).
+- Colab GPU balance is optional and off by default. If you turn on "Show Colab GPU balance",
+  Headroom runs Google's official Colab command-line tool (`colab usage`) on your Mac after each
+  Antigravity check; the tool makes the request to Google with your own Colab sign-in. Headroom
+  reads no Colab credential or Keychain item, does not keep what the tool prints to its error
+  output, and keeps only the compute-unit balance and Colab's report of running runtimes and
+  their hourly rate. If you type a billing day for an account, Headroom stores it on your Mac to
+  count the days to your next monthly grant. With iPhone sync on, the balance in whole units and
+  the next refill date reach your iPhone; the running report stays on your Mac. Like any run of
+  the tool, it may check the Python package index (PyPI) for a newer version of itself.
 - **API spend is optional and off by default.** If you enable it, the reporting
   keys you enter are stored in the macOS Keychain on your Mac and used only to call
   the providers' official cost endpoints directly.
@@ -53,8 +61,8 @@ how they read and sync usage data, and what this website measures.
   iPhone" is on, Headroom for Mac writes a summary to iCloud key-value storage in your
   own Apple account, and the iPhone and iPad app, its widgets and Siri read it. The
   summary holds account names you chose, plan names, usage, reset times, API spend,
-  display choices, check-now requests, a random ID for your Mac and for each iPhone or
-  iPad, and one more random ID that lets the app check its saved data belongs to the iCloud
+  any Colab GPU balance and next refill date you show on your Mac, display choices,
+  check-now requests, a random ID for your Mac and for each iPhone or iPad, and one more random ID that lets the app check its saved data belongs to the iCloud
   account signed in now. Provider sign-in credentials and API keys are never part of this
   summary. iCloud key-value data is not end-to-end encrypted.
 - **Update checks.** The Mac app checks `headroom.zantos.co` for new versions using

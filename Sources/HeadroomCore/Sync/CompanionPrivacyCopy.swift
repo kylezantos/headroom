@@ -9,8 +9,8 @@ public enum CompanionPrivacyCopy {
     /// user names an account with, by label or by "Use email as account name", syncs as that
     /// name. The copy says so plainly. No copy implies end-to-end encryption.
     public static let whatSyncs =
-        "Sends account names, plan names, usage, reset times, API spend, display "
-        + "choices and check-now requests through your iCloud, with random IDs for this Mac, "
+        "Sends account names, plan names, usage, reset times, API spend, any Colab GPU "
+        + "balance and refill day, display choices and check-now requests through your iCloud, with random IDs for this Mac, "
         + "each iPhone or iPad and your iCloud account’s sync. If you use an email address as "
         + "an account name, that address syncs as the name. Sign-ins, passwords and API keys "
         + "never sync. iCloud "

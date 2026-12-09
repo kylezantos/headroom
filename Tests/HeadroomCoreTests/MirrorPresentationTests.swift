@@ -444,6 +444,107 @@ struct MirrorPresentationTests {
         #expect(MirrorPresentation.updatedLabel(generatedAt: now.addingTimeInterval(-300), now: now) == "5 min ago")
     }
 
+    // MARK: Colab line (Colab refill plan R8–R10, KTD4, KTD6)
+
+    private static let colabCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        return calendar
+    }()
+    private static let us = Locale(identifier: "en_US")
+
+    private func pacific(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+        Self.colabCalendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    private func colabAccount(units: Int?, refill: Date?) -> CompanionResolvedAccount {
+        var account = account("primary", title: "Antigravity")
+        account.colabComputeUnits = units
+        account.colabNextRefillDay = refill
+        return account
+    }
+
+    private func colabRecipe(_ account: CompanionResolvedAccount, now: Date, dimmed: Bool = false)
+        -> ColabBalanceRecipe?
+    {
+        CompanionCardPresentation.colabRecipe(
+            for: account, dimmed: dimmed, now: now, calendar: Self.colabCalendar, locale: Self.us)
+    }
+
+    @Test func aBalanceWithNoRefillDayShowsTheNumberAndNoCountdown() throws {
+        let r = try #require(colabRecipe(colabAccount(units: 2_349, refill: nil), now: pacific(2026, 12, 7)))
+        #expect(r.numberText == "2,349")
+        #expect(r.countdownText == nil)
+        #expect(r.tooltipText == nil)
+        #expect(r.spokenText == "Colab GPU balance, 2,349 compute units")
+    }
+
+    /// KTD4: the phone's countdown is the Mac's for the same billing day and moment.
+    @Test func theCountdownMatchesTheMacsForTheSameBillingDay() throws {
+        let now = pacific(2026, 12, 7, 9)
+        let refill = try #require(
+            ColabRefillSchedule.nextRefillDay(billingDay: 10, now: now, calendar: Self.colabCalendar))
+        let phone = try #require(colabRecipe(colabAccount(units: 87, refill: refill), now: now))
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity, windows: [], planLabel: nil, capturedAt: now,
+            freshness: .live, colabComputeUnits: 87)
+        let mac = try #require(ColabBalanceRecipe(
+            snapshot: snapshot, billingDay: 10, dimmed: false, now: now,
+            calendar: Self.colabCalendar, locale: Self.us))
+        #expect(phone == mac)
+        #expect(phone.countdownText == "3d")
+        #expect(phone.tooltipText == "Refills Dec 10. Unused units carry over.")
+    }
+
+    /// AE5: refill day Dec 5 reads "today" at Dec 5 15:00 and nothing on Dec 6, with no
+    /// refill sentence left in the tooltip or the spoken text (KTD6).
+    @Test func aRefillDayBeforeTodayShowsNoCountdownAndNoRefillSentence() throws {
+        let refill = Self.colabCalendar.startOfDay(for: pacific(2026, 12, 5))
+        let account = colabAccount(units: 87, refill: refill)
+
+        let onTheDay = try #require(colabRecipe(account, now: pacific(2026, 12, 5, 15)))
+        #expect(onTheDay.countdownText == "today")
+        #expect(onTheDay.spokenText.contains("Refills Dec 5"))
+
+        let dayAfter = try #require(colabRecipe(account, now: pacific(2026, 12, 6, 9)))
+        #expect(dayAfter.countdownText == nil)
+        #expect(dayAfter.tooltipText == nil)
+        #expect(!dayAfter.spokenText.contains("Refills"))
+        #expect(dayAfter.spokenText == "Colab GPU balance, 87 compute units")
+    }
+
+    /// R9/R10: no balance means no line, even with a date present; a v3 lift (an older Mac)
+    /// carries neither field.
+    @Test func noBalanceMeansNoColabLine() throws {
+        #expect(colabRecipe(colabAccount(units: nil, refill: nil), now: pacific(2026, 12, 7)) == nil)
+        #expect(colabRecipe(
+            colabAccount(units: nil, refill: pacific(2026, 12, 10)), now: pacific(2026, 12, 7)) == nil)
+        let v3 = try #require(CompanionDemoData.snapshot(.oldMac, now: now).content)
+        #expect(!v3.providers.isEmpty)
+        for account in v3.providers.flatMap(\.accounts) {
+            #expect(CompanionCardPresentation.colabRecipe(for: account, dimmed: false, now: now) == nil)
+        }
+    }
+
+    /// The phone pose (`--demo-variant sixProviders`) carries the Colab line with its refill
+    /// three days out; no other provider in it carries one.
+    @Test func theSixProvidersDemoCarriesAColabLineOnAntigravityOnly() throws {
+        let content = try #require(CompanionDemoData.snapshot(.sixProviders, now: now).content)
+        #expect(content.providers.contains { $0.id == "antigravity" })
+        for provider in content.providers {
+            for account in provider.accounts {
+                let recipe = CompanionCardPresentation.colabRecipe(for: account, dimmed: false, now: now)
+                if provider.id == "antigravity" {
+                    let r = try #require(recipe)
+                    #expect(r.numberText == "87")
+                    #expect(r.countdownText == "3d")
+                } else {
+                    #expect(recipe == nil)
+                }
+            }
+        }
+    }
+
     // MARK: Fixtures
 
     private func window(

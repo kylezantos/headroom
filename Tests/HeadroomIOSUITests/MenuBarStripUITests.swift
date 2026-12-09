@@ -1,9 +1,8 @@
 import XCTest
 
-/// Verifies Direct Sync pairing UI, Menu Bar Vessel Strip, header Refresh button, route label,
-/// and XXL Dynamic Type non-truncation on iPhone Simulator (R6-R11, P1-13..P1-15).
+/// The Usage screen's pill strip and header Refresh button on iPhone Simulator.
 @MainActor
-final class DirectSyncAndMenuBarUITests: XCTestCase {
+final class MenuBarStripUITests: XCTestCase {
     private var app: XCUIApplication!
 
     override func setUp() {
@@ -12,7 +11,7 @@ final class DirectSyncAndMenuBarUITests: XCTestCase {
     }
 
     func testMenuBarStripAppearsTapsAndTogglesInSettings() {
-        app = makeDemoApp(extraArgs: ["--demo-direct-route", "tailscale"])
+        app = makeDemoApp()
         app.launch()
 
         let strip = app.descendants(matching: .any)["headroom.menubar.strip"]
@@ -20,11 +19,6 @@ final class DirectSyncAndMenuBarUITests: XCTestCase {
         let claudePill = app.buttons["headroom.menubar.pill.claude"]
         XCTAssertTrue(claudePill.waitForExistence(timeout: 4), "Claude pill should appear in menu bar strip")
         claudePill.tap()
-
-        // Route suffix appears inside CheckNowStatusLine resting text (P1-13/P1-14)
-        let statusLine = app.descendants(matching: .any)["headroom.status-line"]
-        XCTAssertTrue(statusLine.exists)
-        XCTAssertTrue(statusLine.label.contains("Tailscale"), "Expected Tailscale in status line, got \(statusLine.label)")
 
         // Header Refresh button is hittable and doesn't leave a spinner
         let refresh = app.buttons["headroom.refresh"]
@@ -50,13 +44,10 @@ final class DirectSyncAndMenuBarUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// P1-13: "Usage" title must not truncate at iPhone width even at XXL Dynamic Type with
-    /// Refresh + Settings buttons beside it.
+    /// "Usage" must not truncate at iPhone width at the largest Dynamic Type size with
+    /// Refresh and Settings beside it.
     func testUsageHeaderDoesNotTruncateAtXXLDynamicType() {
-        app = makeDemoApp(extraArgs: [
-            "--demo-direct-route", "tailscale",
-            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL",
-        ])
+        app = makeDemoApp(extraArgs: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
         app.launch()
 
         let heading = app.staticTexts["Usage"]
@@ -66,39 +57,6 @@ final class DirectSyncAndMenuBarUITests: XCTestCase {
         XCTAssertTrue(app.buttons["headroom.settings"].isHittable)
         XCTAssertGreaterThan(heading.frame.width, 60, "Usage title collapsed unexpectedly")
         XCTAssertLessThan(heading.frame.maxX, app.buttons["headroom.refresh"].frame.minX)
-    }
-
-    /// P1-15: Status screens offer equal-width "Pair with Mac" button opening PairMacSheetView,
-    /// and pasting a pairing URL auto-splits host and code.
-    func testStatusScreenOpensPairSheetAndAutoSplitsPairingURL() {
-        app = XCUIApplication()
-        app.launchEnvironment["HEADROOM_UI_TEST_STATE"] = "waiting"
-        app.launch()
-
-        let pairButton = app.buttons["headroom.status.pairMac"]
-        XCTAssertTrue(pairButton.waitForExistence(timeout: 8))
-        let primary = app.buttons["headroom.status.primary"]
-        let demo = app.buttons["headroom.demo.enter"]
-        XCTAssertEqual(pairButton.frame.width, primary.frame.width, accuracy: 1)
-        XCTAssertEqual(pairButton.frame.width, demo.frame.width, accuracy: 1)
-
-        pairButton.tap()
-        XCTAssertTrue(app.navigationBars["Pair with Mac"].waitForExistence(timeout: 5))
-
-        let hostField = app.textFields["headroom.pair.hostField"]
-        let codeField = app.textFields["headroom.pair.codeField"]
-        let submit = app.buttons["headroom.pair.submit"]
-        XCTAssertTrue(hostField.waitForExistence(timeout: 4))
-        XCTAssertFalse(submit.isEnabled)
-
-        hostField.tap()
-        hostField.typeText("https://mac.tail99.ts.net/#token=ABCD-EFGH-JKLM")
-        XCTAssertEqual(hostField.value as? String, "https://mac.tail99.ts.net")
-        XCTAssertEqual(codeField.value as? String, "ABCD-EFGH-JKLM")
-        XCTAssertTrue(submit.isEnabled)
-
-        app.buttons["headroom.pair.cancel"].tap()
-        XCTAssertTrue(pairButton.waitForExistence(timeout: 4))
     }
 
     private func makeDemoApp(extraArgs: [String] = []) -> XCUIApplication {

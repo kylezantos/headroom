@@ -108,6 +108,7 @@ public enum PhoneSettingsCopy {
         "Plan names",
         "Usage and reset times",
         "API spend",
+        "Colab GPU balance and next refill day, when shown on your Mac",
         "Display choices",
         "Check-now requests",
         "A random ID for your Mac and for each iPhone or iPad",
@@ -139,9 +140,6 @@ public enum PhoneSettingsCopy {
         "Direct sync talks straight to Headroom on your Mac over Tailscale or your local network. Sign-ins, passwords and API keys never leave your Mac."
     public static let directSyncPairedFooter =
         "Usage streams straight from your Mac when reachable, with automatic route failover."
-    public static let directSyncMenuBarStripTitle = "Show menu bar strip"
-    public static let directSyncMenuBarStripFooter =
-        "Shows each provider’s compact vessel pill across the top of Usage. Tap a pill to jump to its card."
     public static let pairSheetTitle = "Pair with Mac"
     public static let pairScanQRTitle = "Scan QR Code"
     public static let pairScanQRSubtitle = "Open Headroom on your Mac › Settings › Widgets & iPhone › Pair iPhone"
@@ -154,6 +152,9 @@ public enum PhoneSettingsCopy {
     public static let pairDirectFooter =
         "Paste a full pairing link into the address field to fill both fields automatically."
     public static let pairInvalidQR = "That QR code didn’t contain a Headroom pairing link."
+    public static let menuBarStripTitle = "Show menu bar strip"
+    public static let menuBarStripFooter =
+        "Shows each provider’s compact vessel pill across the top of Usage. Tap a pill to jump to its card."
 
     static var all: [String] {
         whatSyncs + [
@@ -161,10 +162,11 @@ public enum PhoneSettingsCopy {
             remindersFromMac, demoActive, demoActiveWidgetsUnavailable, demoVariantFooter,
             directSyncSectionTitle, directSyncPairButton, directSyncSwitchButton,
             directSyncCheckMacButton, directSyncUnpairButton, directSyncPrivacyFooter,
-            directSyncPairedFooter, directSyncMenuBarStripTitle, directSyncMenuBarStripFooter,
+            directSyncPairedFooter,
             pairSheetTitle, pairScanQRTitle, pairScanQRSubtitle, pairScannerUnavailable,
             pairAddressLabel, pairCodeLabel, pairSubmitTitle, pairSubmittingTitle,
             pairDirectFooter, pairInvalidQR,
+            menuBarStripTitle, menuBarStripFooter,
         ]
     }
 }

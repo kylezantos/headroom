@@ -141,6 +141,20 @@ public final class UsageStore {
     public private(set) var showCodexSparkCountersInWidgets: Bool
     /// Antigravity's "Show 5-hour windows" switch, one value for every surface.
     public private(set) var showsAntigravityFiveHourWindows: Bool
+    /// Antigravity's "Show Claude & GPT weekly row" switch (R6), the same surfaces.
+    public private(set) var showsAntigravityOtherWeeklyRow: Bool
+    /// KTD1: both switches as the one value every filtering site takes, read off the mirrors.
+    public var antigravityRowVisibility: AntigravityRowVisibility {
+        AntigravityRowVisibility(
+            showsFiveHourWindows: showsAntigravityFiveHourWindows,
+            showsOtherWeeklyRow: showsAntigravityOtherWeeklyRow)
+    }
+    /// Settings › In-App Display › "Show Colab GPU balance" (`Preferences.showsAntigravityColabCredits`).
+    /// Mac popover only: the balance never reaches the menu bar, widgets, phone or reminders.
+    public private(set) var showsAntigravityColabCredits: Bool
+    /// Each Antigravity account's typed Colab billing day (`Preferences.antigravityColabBillingDays`),
+    /// observed so the card's refill countdown redraws as soon as the day changes (KTD3).
+    public private(set) var antigravityColabBillingDays: [AccountID: Int]
     /// KTD14: notification preferences, mirrored so the Notifications pane edits through
     /// the store the way `meterStyle` does.
     public private(set) var useItUpRemindersEnabled: Bool
@@ -257,6 +271,10 @@ public final class UsageStore {
     /// store, and the render harness compose without it.
     let notificationCoordinator: NotificationCoordinator?
     let now: @Sendable () -> Date
+    /// Seconds on a clock that stops while the Mac sleeps, so the scheduler can leave time
+    /// asleep out of attempt gaps and probe busy time. Nil (demos, harnesses, tests that
+    /// drive `now` by hand) keeps the wall clock alone.
+    let awakeTime: (@Sendable () -> TimeInterval)?
     /// Builds the concrete provider for a newly added account. Lives in the composition
     /// root (R13) and is injected so the store never names concrete provider types.
     let providerFactory: (@MainActor (ProviderAccount) -> any UsageProvider)?
@@ -310,6 +328,7 @@ public final class UsageStore {
         bankedResetAcknowledgements: BankedResetAcknowledgements? = nil,
         notificationCoordinator: NotificationCoordinator? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
+        awakeTime: (@Sendable () -> TimeInterval)? = nil,
         widgetExporter: (any WidgetSnapshotExporting)? = nil,
         phoneSyncExporter: (any CompanionPhoneSyncing)? = nil
     ) {
@@ -326,6 +345,7 @@ public final class UsageStore {
         self.bankedResetAcknowledgements = bankedResetAcknowledgements
         self.notificationCoordinator = notificationCoordinator
         self.now = now
+        self.awakeTime = awakeTime
         self.widgetExporter = widgetExporter
         self.phoneSyncExporter = phoneSyncExporter
         self.displayNames = Dictionary(providers.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
@@ -384,6 +404,9 @@ public final class UsageStore {
         self.showCodexSparkCountersInApp = preferences.showCodexSparkCountersInApp
         self.showCodexSparkCountersInWidgets = preferences.showCodexSparkCountersInWidgets
         self.showsAntigravityFiveHourWindows = preferences.showsAntigravityFiveHourWindows
+        self.showsAntigravityOtherWeeklyRow = preferences.showsAntigravityOtherWeeklyRow
+        self.showsAntigravityColabCredits = preferences.showsAntigravityColabCredits
+        self.antigravityColabBillingDays = preferences.antigravityColabBillingDays
         self.useItUpRemindersEnabled = preferences.useItUpRemindersEnabled
         self.bankedResetNotificationsEnabled = preferences.bankedResetNotificationsEnabled
         self.reminderRules = preferences.reminderRules
@@ -811,15 +834,15 @@ public final class UsageStore {
     }
 
     /// The main account's windows a pill may follow. Codex's Spark counters and Antigravity's
-    /// 5-hour rows join only while the popover shows them, so the pill never follows a limit
-    /// the popover hides.
+    /// switchable rows (5-hour, Claude & GPT weekly) join only while the popover shows them, so
+    /// the pill never follows a limit the popover hides.
     private func menuBarCandidateWindows(for id: ProviderID) -> [UsageWindow] {
         AntigravityFiveHourWindows.visibleSnapshot(
             filterCodexSparkCounters(
                 from: snapshot(for: id),
                 shouldShow: showCodexSparkCountersInApp
             ),
-            showsFiveHourWindows: showsAntigravityFiveHourWindows
+            visibility: antigravityRowVisibility
         ).fiveHourFirst().windows
     }
 
@@ -841,6 +864,76 @@ public final class UsageStore {
         showsAntigravityFiveHourWindows = enabled
         exportWidgetSnapshot()
         exportPhoneSyncSnapshot()
+    }
+
+    /// R6: the widgets and the phone drop or restore the Claude & GPT weekly row at once.
+    public func setShowsAntigravityOtherWeeklyRow(_ enabled: Bool) {
+        preferences.showsAntigravityOtherWeeklyRow = enabled
+        showsAntigravityOtherWeeklyRow = enabled
+        exportWidgetSnapshot()
+        exportPhoneSyncSnapshot()
+    }
+
+    /// Turning it on reads Antigravity now so the line appears without waiting for a poll.
+    /// Turning it off takes effect on the next read; the popover hides the line at once. The
+    /// phone's Antigravity card shows the same line, so either way it exports to the phone
+    /// (Colab refill plan KTD6: with the switch off the capture carries no Colab value). No
+    /// widget export: no widget, Lock Screen or menu-bar surface shows the balance.
+    public func setShowsAntigravityColabCredits(_ shows: Bool) {
+        guard showsAntigravityColabCredits != shows else { return }
+        preferences.showsAntigravityColabCredits = shows
+        showsAntigravityColabCredits = shows
+        exportPhoneSyncSnapshot()
+        if shows && providerOrder.contains(.antigravity) {
+            refreshProviderNow(.antigravity)
+        }
+    }
+
+    /// The `colab` command one Antigravity account reads its GPU credits with
+    /// (`Preferences.antigravityColabCommand`). Nil means `colab` for the built-in account and
+    /// no Colab line for an extra one.
+    public func antigravityColabCommand(for accountID: AccountID) -> String? {
+        preferences.antigravityColabCommand(for: accountID)
+    }
+
+    public func setAntigravityColabCommand(_ command: String?, for accountID: AccountID) {
+        guard preferences.antigravityColabCommand(for: accountID) != command?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        preferences.setAntigravityColabCommand(command, for: accountID)
+        if showsAntigravityColabCredits && providerOrder.contains(.antigravity) {
+            refreshProviderNow(.antigravity)
+        }
+    }
+
+    /// One Antigravity account's Colab billing day, from the observed mirror (KTD3).
+    public func antigravityColabBillingDay(for accountID: AccountID) -> Int? {
+        antigravityColabBillingDays[accountID]
+    }
+
+    /// Nil or a day outside 1...31 clears it. The refill countdown reaches the phone, so a
+    /// change exports; an unchanged value writes nothing.
+    public func setAntigravityColabBillingDay(_ day: Int?, for accountID: AccountID) {
+        let valid = ColabRefillSchedule.validDay(day)
+        guard antigravityColabBillingDays[accountID] != valid else { return }
+        preferences.setAntigravityColabBillingDay(valid, for: accountID)
+        antigravityColabBillingDays[accountID] = valid
+        exportPhoneSyncSnapshot()
+    }
+
+    /// `removeAccount` only (KTD3); the caller's detach exports.
+    func purgeAntigravityColabBillingDay(for accountID: AccountID) {
+        guard antigravityColabBillingDays[accountID] != nil else { return }
+        preferences.setAntigravityColabBillingDay(nil, for: accountID)
+        antigravityColabBillingDays[accountID] = nil
+    }
+
+    /// The start of the account's next Colab refill day on or after today, or nil without a
+    /// billing day (`ColabRefillSchedule.nextRefillDay`).
+    public func nextColabRefillDay(
+        for accountID: AccountID, now: Date = Date(), calendar: Calendar = ColabRefillSchedule.calendar
+    ) -> Date? {
+        antigravityColabBillingDay(for: accountID).flatMap {
+            ColabRefillSchedule.nextRefillDay(billingDay: $0, now: now, calendar: calendar)
+        }
     }
 
     public func setUseItUpRemindersEnabled(_ enabled: Bool) {
@@ -1285,7 +1378,7 @@ public final class UsageStore {
                 rules: reminderRules,
                 scope: reminderScope,
                 showCodexSparkCounters: showCodexSparkCountersInApp,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             ),
             bankedResetsEnabled: bankedResetNotificationsEnabled
         )
@@ -1397,15 +1490,18 @@ public final class UsageStore {
     }
 
     public func appDisplaySnapshot(for key: AccountKey) -> UsageSnapshot {
-        fiveHourFirst(
+        let display = fiveHourFirst(
             AntigravityFiveHourWindows.visibleSnapshot(
                 filterCodexSparkCounters(
                     from: snapshot(for: key),
                     shouldShow: preferences.showCodexSparkCountersInApp
                 ),
-                showsFiveHourWindows: preferences.showsAntigravityFiveHourWindows
+                visibility: antigravityRowVisibility
             )
         )
+        // Read through the observed mirror, so turning the switch off hides the line at once
+        // rather than after the next Antigravity read.
+        return showsAntigravityColabCredits ? display : display.withColabComputeUnits(nil)
     }
 
     public func appDisplaySnapshot(for id: ProviderID) -> UsageSnapshot {
@@ -1475,7 +1571,7 @@ public final class UsageStore {
             widgetsEnabled: widgetsEnabled,
             widgetProviderSelection: resolvedWidgetProviderSelection(),
             showsCodexSparkCounters: preferences.showCodexSparkCountersInWidgets,
-            showsAntigravityFiveHourWindows: preferences.showsAntigravityFiveHourWindows,
+            antigravityRowVisibility: preferences.antigravityRowVisibility,
             apiSpendSnapshots: apiSpendSnapshots,
             apiSpendProviderOrder: apiSpendProviderOrder,
             generatedAt: generatedAt
@@ -1615,6 +1711,8 @@ private extension Array where Element: Hashable {
 
 extension UsageStore: AccountProbeSchedulerHost {
     var schedulerNow: Date { now() }
+
+    var schedulerAwakeTime: TimeInterval? { awakeTime?() }
 
     var schedulerChosenInterval: TimeInterval {
         LaneSchedule.chosenInterval(minutes: preferences.pollIntervalMinutes)

@@ -31,7 +31,17 @@ struct ProviderAccountEntry: Identifiable {
     /// carried here so the row draws its "Last read …" tag without a store read of its own.
     /// Nil on every engine row.
     var lastReadAt: Date? = nil
+    /// Colab refill plan (KTD3): the account's typed Colab billing day, read off
+    /// `UsageStore.antigravityColabBillingDays` (the observed mirror) so a new day redraws the
+    /// refill countdown on the next pass with no refresh. Nil off Antigravity.
+    var colabBillingDay: Int? = nil
     var id: AccountID { account.id }
+
+    /// The account's Colab line (`ColabBalanceRecipe`), or nil when its reading carries no
+    /// balance (off Antigravity, or "Show Colab GPU balance" off).
+    func colabRecipe(dimmed: Bool, now: Date) -> ColabBalanceRecipe? {
+        ColabBalanceRecipe(snapshot: snapshot, billingDay: colabBillingDay, dimmed: dimmed, now: now)
+    }
     var isRemembered: Bool { kind == .remembered }
 }
 
@@ -318,8 +328,8 @@ struct ProviderCardView: View {
     /// CA-P14 review fix: the store's durable history for an account
     /// (`UsageStore.hasReadingOnRecord`). The default, "may have read", keeps today's dialog.
     var hasReadingOnRecord: (AccountKey) -> Bool = { _ in true }
-    /// Antigravity's "Show 5-hour windows" switch, for the same reason.
-    var showsAntigravityFiveHourWindows: Bool = true
+    /// Antigravity's row switches (KTD1), for the same reason.
+    var antigravityRowVisibility: AntigravityRowVisibility = .all
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsConnectedChip = false
@@ -353,9 +363,10 @@ struct ProviderCardView: View {
                 multiAccountBody
             } else if let recipe = singleAccountCompactRecipe {
                 let columns = recipe.shownWindows.map(\.window.kind)
+                let showsColab = recipe.colabBalanceText != nil
                 VStack(alignment: .leading, spacing: 0) {
                     CompactCardHeader(providerID: providerID, providerName: displayName, columns: columns,
-                                      percentageMode: percentageMode)
+                                      percentageMode: percentageMode, showsColabColumn: showsColab)
                     compactRow(
                         for: primaryEntry,
                         recipe: recipe,
@@ -363,7 +374,8 @@ struct ProviderCardView: View {
                         // MB4: Compact's single-account row says it too.
                         showsMenuBarSourceGlyph: singleAccountFeedsMenuBar(primaryEntry),
                         providerAccounts: entries.map(\.account),
-                        columns: columns
+                        columns: columns,
+                        showsColabColumn: showsColab
                     )
                 }
             } else {
@@ -439,7 +451,7 @@ struct ProviderCardView: View {
         capabilityStatus: ProviderCapabilityStatus?,
         accountLayout: AccountLayout = .standard,
         showsCodexSparkCounters: Bool = false,
-        showsAntigravityFiveHourWindows: Bool = true
+        antigravityRowVisibility: AntigravityRowVisibility = .all
     ) -> [PopoverColumnSlot] {
         let presentation = capabilityPresentation(providerID: providerID, entries: entries, capabilityStatus: capabilityStatus)
         guard splitsByAccount(entries: entries, presentation: presentation) else {
@@ -450,7 +462,7 @@ struct ProviderCardView: View {
             && compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             ) != nil
         return drawnAccounts(entries: entries, presentation: presentation).enumerated().map { index, entry in
             PopoverColumnSlot(
@@ -468,7 +480,7 @@ struct ProviderCardView: View {
     static func compactColumns(
         entries: [ProviderAccountEntry],
         showsCodexSparkCounters: Bool,
-        showsAntigravityFiveHourWindows: Bool = true
+        antigravityRowVisibility: AntigravityRowVisibility = .all
     ) -> [WindowKind]? {
         let recipes = entries.map { entry in
             CompactAccountRowRecipe(
@@ -478,7 +490,7 @@ struct ProviderCardView: View {
                 now: Date(),
                 requiresStandardSection: compactRowNeedsStandardSection(entry.account),
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             )
         }.filter { !$0.fallsBackToStandard }
         guard !recipes.isEmpty else { return nil }
@@ -899,28 +911,38 @@ struct ProviderCardView: View {
             ? Self.compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+                antigravityRowVisibility: antigravityRowVisibility
             )
             : nil
+        let drawn = inFragment(entries)
+        // Each row's recipe once per pass, shared by the Colab column decision and the row.
+        let compactRecipes: [AccountID: CompactAccountRowRecipe] = isCompact
+            ? Dictionary(
+                drawn.compactMap { entry in compactRecipe(for: entry).map { (entry.id, $0) } },
+                uniquingKeysWith: { first, _ in first })
+            : [:]
+        // KTD7: the piece gets a Colab column when any of its rows prints a balance.
+        let showsColab = compactRecipes.values.contains { $0.colabBalanceText != nil }
         return VStack(alignment: .leading, spacing: 0) {
             if let columns {
                 CompactCardHeader(providerID: providerID, providerName: displayName, columns: columns,
-                                  percentageMode: percentageMode)
+                                  percentageMode: percentageMode, showsColabColumn: showsColab)
             }
             ColumnItemsStack(
                 spacing: isCompact ? CompactAccountRow.rowGap : tuning.accountGap,
                 report: onMeasureColumnItem
             ) {
-                ForEach(inFragment(entries)) { entry in
+                ForEach(drawn) { entry in
                     Group {
-                        if isCompact, let recipe = compactRecipe(for: entry) {
+                        if isCompact, let recipe = compactRecipes[entry.id] {
                             compactRow(
                                 for: entry,
                                 recipe: recipe,
                                 isMenuBarAccount: isMainAccountRow(entry),
                                 showsMenuBarSourceGlyph: feedsMenuBar(entry.account),
                                 providerAccounts: providerAccounts,
-                                columns: columns ?? recipe.shownWindows.map(\.window.kind)
+                                columns: columns ?? recipe.shownWindows.map(\.window.kind),
+                                showsColabColumn: showsColab
                             )
                         } else {
                             accountSection(
@@ -954,7 +976,7 @@ struct ProviderCardView: View {
             now: now,
             requiresStandardSection: compactRowNeedsStandardSection(entry.account),
             showsCodexSparkCounters: showsCodexSparkCounters,
-            showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
+            antigravityRowVisibility: antigravityRowVisibility,
             isRemembered: entry.isRemembered,
             lastReadAt: entry.lastReadAt
         )
@@ -978,7 +1000,8 @@ struct ProviderCardView: View {
         isMenuBarAccount: Bool,
         showsMenuBarSourceGlyph: Bool = false,
         providerAccounts: [ProviderAccount],
-        columns: [WindowKind]
+        columns: [WindowKind],
+        showsColabColumn: Bool = false
     ) -> some View {
         let account = entry?.account ?? primaryAccount
         // The single-account card titles itself the way `accountIdentityRow` does.
@@ -1003,6 +1026,7 @@ struct ProviderCardView: View {
             showsMenuBarSourceGlyph: showsMenuBarSourceGlyph,
             recipe: recipe,
             columns: columns,
+            showsColabColumn: showsColabColumn,
             bankedResets: entry?.snapshot.bankedResets,
             percentageMode: percentageMode,
             now: now,
@@ -1284,7 +1308,9 @@ struct ProviderCardView: View {
             dimmed: dimmed,
             meterStyle: meterStyle,
             arrivalKey: meterArrivalKey,
-            providerID: providerID
+            providerID: providerID,
+            colab: ColabBalanceRecipe(
+                snapshot: snapshot, billingDay: primaryEntry?.colabBillingDay, dimmed: dimmed, now: now)
         )
         .padding(.leading, tuning.meterContentInset)
         .padding(.trailing, tuning.meterContentInset)
@@ -2283,6 +2309,10 @@ struct UsageBarsStack: View {
     var dimsLabels: Bool = false
     /// CA-P4: names the provider in an empty row's tooltip.
     var providerID: ProviderID? = nil
+    /// The Antigravity account's Colab line (`UsageSnapshot.colabComputeUnits`, already nil
+    /// when Settings turns it off), decided by Core's `ColabBalanceRecipe`. Drawn as one number
+    /// line under the meters (`ColabBalanceRow`, KTD4).
+    var colab: ColabBalanceRecipe? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.headroomTuning) private var tuning
@@ -2329,6 +2359,10 @@ struct UsageBarsStack: View {
                     )
                     .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
                 }
+                if let colab {
+                    ColabBalanceRow(recipe: colab, dimmed: dimmed, dimsLabels: dimsLabels)
+                        .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
+                }
             }
             // RI1: a poll that adds or ages out a row is otherwise an unanimated update, so
             // the row's fade never ran and the rows below it jumped. Keyed on the kinds only,
@@ -2336,6 +2370,10 @@ struct UsageBarsStack: View {
             .animation(
                 HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
                 value: windows.map(\.kind)
+            )
+            .animation(
+                HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
+                value: colab == nil
             )
         }
     }

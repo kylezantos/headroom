@@ -68,8 +68,8 @@ private func buckets(_ capture: AntigravityCapture) -> [AntigravityBucket]? {
 struct AntigravityUsageClassifierTests {
     @Test func everyFixtureIsInTheManifest() throws {
         #expect(AntigravityFixture.manifest == [
-            "usage-live", "credits-live", "version-live", "usage-signed-out",
-            "usage-missing-3p-5h", "usage-one-turn", "usage-output-tokens", "credits-1200",
+            "usage-live", "version-live", "usage-signed-out",
+            "usage-missing-3p-5h", "usage-one-turn", "usage-output-tokens",
         ])
     }
 
@@ -164,7 +164,6 @@ struct AntigravityUsageClassifierTests {
                     exitCode: exit, stdout: stdout, overflowed: false, timedOut: false, showedSignInPrompt: true
                 )
                 #expect(AntigravityUsageClassifier.classifyUsage(run) == .failed(.signedOut))
-                #expect(AntigravityUsageClassifier.classifyCredits(run) == .signedOut)
             }
         }
     }
@@ -236,41 +235,6 @@ struct AntigravityUsageClassifierTests {
         #expect(read.count == 3)
     }
 
-    @Test func liveCreditsReadZeroAndDerivedReadTwelveHundred() throws {
-        #expect(AntigravityUsageClassifier.classifyCredits(try AntigravityFixture.load("credits-live").output) == .balance(0))
-        #expect(AntigravityUsageClassifier.classifyCredits(try AntigravityFixture.load("credits-1200").output) == .balance(1200))
-    }
-
-    @Test func malformedCreditsAreUnavailable() throws {
-        let live = try AntigravityFixture.load("credits-live").text
-        let cases: [AntigravityRunOutput?] = [
-            nil,
-            output(exit: 0, live.replacingOccurrences(of: #""remaining_credits":0"#, with: #""remaining_credits":"lots""#)),
-            output(exit: 0, live.replacingOccurrences(of: #""remaining_credits":0"#, with: #""remaining_credits":-5"#)),
-            output(exit: 0, live.replacingOccurrences(of: #""name":"credits""#, with: #""name":"usage""#)),
-            output(exit: 1, live),
-            output(exit: nil, "", timedOut: true),
-            output(exit: nil, "not json", timedOut: true),
-            output(exit: 0, ""),
-        ]
-        for run in cases {
-            #expect(AntigravityUsageClassifier.classifyCredits(run) == .unavailable)
-        }
-    }
-
-    @Test func creditsThatCanNotProveNoTurnAreUnsupportedClient() {
-        #expect(AntigravityUsageClassifier.classifyCredits(output(exit: 0, "not json")) == .unsupportedClient)
-        #expect(AntigravityUsageClassifier.classifyCredits(output(exit: 0, "", overflowed: true)) == .unsupportedClient)
-    }
-
-    @Test func creditsThatCostATurnAreUnsupportedClient() throws {
-        let live = try AntigravityFixture.load("credits-live").text
-        #expect(AntigravityUsageClassifier.classifyCredits(
-            output(exit: 0, live.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":2"#))) == .unsupportedClient)
-        #expect(AntigravityUsageClassifier.classifyCredits(
-            output(exit: 0, live.replacingOccurrences(of: #""input_tokens":0"#, with: #""input_tokens":40"#))) == .unsupportedClient)
-    }
-
     @Test func versionGateIsOnePointFiveNineOrNewer() {
         let cases: [(String, AntigravityCaptureFailure?)] = [
             ("1.5.9\n", nil),
@@ -298,18 +262,17 @@ struct AntigravityUsageClassifierTests {
         for name in AntigravityFixture.manifest where !name.hasPrefix("version") {
             let fixture = try AntigravityFixture.load(name)
             let text = String(describing: AntigravityUsageClassifier.classifyUsage(fixture.output))
-                + String(describing: AntigravityUsageClassifier.classifyCredits(fixture.output))
             for leak in ["Models within", "Gemini 4", "refresh in", "Limit Remaining", "authentication failed", "accounts.google"] {
                 #expect(!text.contains(leak), "\(name) leaked \(leak)")
             }
         }
     }
 
+    /// `--version` and `/usage` only: `/credits` is not read (its balance is not a plan).
     @Test func commandsAreTheClosedSet() {
-        #expect(AntigravityCommand.allCases.count == 3)
+        #expect(AntigravityCommand.allCases.count == 2)
         #expect(AntigravityCommand.version.arguments == ["--version"])
         #expect(AntigravityCommand.usage.arguments == ["-p", "/usage", "--output-format", "json"])
-        #expect(AntigravityCommand.credits.arguments == ["-p", "/credits", "--output-format", "json"])
         for command in AntigravityCommand.allCases {
             // Slash expansion is what routes the read to the no-turn answer.
             #expect(!command.arguments.contains("--disable-slash-commands"))
@@ -331,7 +294,6 @@ private enum FakeAgyScript {
     case "$*" in
       "--version") name=version ;;
       "-p /usage --output-format json") name=usage ;;
-      "-p /credits --output-format json") name=credits ;;
       *) name=unknown ;;
     esac
     pwd -P > "$dir/$name.pwd"
@@ -386,7 +348,6 @@ private struct FakeAgy {
             : FakeAgyScript.shared
         try set("version", fixture: "version-live")
         try set("usage", fixture: "usage-live")
-        try set("credits", fixture: "credits-live")
     }
 
     func set(_ command: String, stdout: String, exit: Int32) throws {
@@ -488,7 +449,8 @@ private final class MemoryBox: @unchecked Sendable {
 }
 
 struct AntigravityUsageSourceProcessTests {
-    @Test func liveFixturesReturnFourBucketsAndZeroCredits() async throws {
+    /// A live read runs `--version` and `/usage` and nothing else: `/credits` is never run.
+    @Test func liveFixturesReturnFourBucketsFromVersionAndUsageOnly() async throws {
         let fake = try FakeAgy()
         defer { fake.remove() }
         guard case .usage(let usage) = await fake.source().capture() else {
@@ -496,40 +458,7 @@ struct AntigravityUsageSourceProcessTests {
             return
         }
         #expect(usage.buckets.count == 4)
-        #expect(usage.credits == 0)
-        #expect(fake.argv == ["--version", "-p /usage --output-format json", "-p /credits --output-format json"])
-    }
-
-    @Test func creditsAreReadWhenAboveZero() async throws {
-        let fake = try FakeAgy()
-        defer { fake.remove() }
-        try fake.set("credits", fixture: "credits-1200")
-        guard case .usage(let usage) = await fake.source().capture() else {
-            Issue.record("expected a usage reading")
-            return
-        }
-        #expect(usage.credits == 1200)
-    }
-
-    @Test func malformedCreditsLeaveTheUsageReadingIntact() async throws {
-        let fake = try FakeAgy()
-        defer { fake.remove() }
-        let live = try AntigravityFixture.load("credits-live").text
-        try fake.set("credits", stdout: live.replacingOccurrences(of: #""remaining_credits":0"#, with: #""remaining_credits":"lots""#), exit: 0)
-        guard case .usage(let usage) = await fake.source().capture() else {
-            Issue.record("a malformed credits payload failed the usage reading")
-            return
-        }
-        #expect(usage.buckets.count == 4)
-        #expect(usage.credits == nil)
-    }
-
-    @Test func aFailedUsageReadSkipsCredits() async throws {
-        let fake = try FakeAgy()
-        defer { fake.remove() }
-        try fake.set("usage", stdout: "", exit: 1)
-        #expect(await fake.source().capture() == .failed(.transient(.unexpectedExit)))
-        #expect(fake.count(.credits) == 0)
+        #expect(fake.argv == ["--version", "-p /usage --output-format json"])
     }
 
     @Test func aProcessThatOutlivesTheDeadlineIsKilledWithItsGroup() async throws {
@@ -626,7 +555,6 @@ struct AntigravityUsageSourceProcessTests {
         let child = try #require(pid_t(fake.text("child.pid")))
         #expect(!isRunning(leader))
         #expect(!isRunning(child))
-        #expect(fake.count(.credits) == 0)
 
         let spawned = fake.argv.count
         #expect(await source.capture() == .failed(.signedOut))
@@ -735,7 +663,6 @@ struct AntigravityUsageSourceProcessTests {
         let fake = try FakeAgy(privateScript: true)
         defer { fake.remove() }
         try fake.hook("usage", pre: "env > \"$dir/usage.env\"\ncommand -v open > \"$dir/usage.open\"\n")
-        try fake.hook("credits", pre: "env > \"$dir/credits.env\"\ncommand -v open > \"$dir/credits.open\"\n")
         let source = fake.source(environment: ["BROWSER": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"])
         #expect(buckets(await source.capture())?.count == 4)
 
@@ -744,29 +671,15 @@ struct AntigravityUsageSourceProcessTests {
         let linkTarget = try FileManager.default.destinationOfSymbolicLink(atPath: expectedOpen)
         #expect(linkTarget == "/usr/bin/false")
 
-        for command in ["usage", "credits"] {
-            let envText = fake.text("\(command).env")
-            let comment = Comment(rawValue: command)
-            #expect(envText.contains("BROWSER=/usr/bin/false"), comment)
-            #expect(envText.contains("AGY_CLI_DISABLE_AUTO_UPDATE=true"), comment)
-            #expect(!envText.contains("SSH_CONNECTION="), comment)
-            #expect(fake.text("\(command).open") == expectedOpen, comment)
-        }
+        let envText = fake.text("usage.env")
+        #expect(envText.contains("BROWSER=/usr/bin/false"))
+        #expect(envText.contains("AGY_CLI_DISABLE_AUTO_UPDATE=true"))
+        #expect(!envText.contains("SSH_CONNECTION="))
+        #expect(fake.text("usage.open") == expectedOpen)
 
         // The working directory itself stays empty.
         let contents = try FileManager.default.contentsOfDirectory(atPath: fake.workingDirectory.path)
         #expect(contents.isEmpty)
-    }
-
-    @Test func aSignInPromptOnTheCreditsReadIsSignedOutToo() async throws {
-        let fake = try FakeAgy(privateScript: true)
-        defer { fake.remove() }
-        try fake.hook("credits", pre: "echo 'Authentication required. Please visit the URL to log in:' >&2\nsleep 60\n")
-        let source = fake.source(deadline: 30)
-        #expect(await source.capture() == .failed(.signedOut))
-        let spawned = fake.argv.count
-        #expect(await source.capture() == .failed(.signedOut))
-        #expect(fake.argv.count == spawned)
     }
 
     /// `agy`'s `keyringAuth` falls into interactive OAuth when a stored-token refresh stalls past
@@ -821,19 +734,6 @@ struct AntigravityUsageSourceProcessTests {
         #expect(await source.capture() == .failed(.unsupportedClient))
         #expect(await source.capture() == .failed(.unsupportedClient))
         #expect(fake.argv.count == spawned, "a sticky failure spawned agy again")
-        #expect(fake.count(.credits) == 0)
-    }
-
-    @Test func creditsThatCostATurnStopEveryLaterSpawn() async throws {
-        let fake = try FakeAgy(privateScript: true)
-        defer { fake.remove() }
-        let live = try AntigravityFixture.load("credits-live").text
-        try fake.set("credits", stdout: live.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":1"#), exit: 0)
-        let source = fake.source()
-        #expect(await source.capture() == .failed(.unsupportedClient))
-        let spawned = fake.argv.count
-        #expect(await source.capture() == .failed(.unsupportedClient))
-        #expect(fake.argv.count == spawned)
     }
 
     @Test func theStickyFailureClearsWhenTheModificationDateChanges() async throws {
@@ -893,7 +793,6 @@ struct AntigravityUsageSourceProcessTests {
         }
         let expected = try #require(physical(fake.workingDirectory.path))
         #expect(fake.text("usage.pwd") == expected)
-        #expect(fake.text("credits.pwd") == expected)
     }
 }
 

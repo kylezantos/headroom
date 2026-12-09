@@ -4,6 +4,96 @@ Non-blocking items. The earlier OAuth/Keychain-token approach and its U9 spike a
 Anthropic prohibits and blocks third-party subscription-OAuth use, so Claude now reads the
 official `claude` CLI's `/usage` panel instead.
 
+## Colab line follow-ups (2026-12-07)
+
+- **Sync ladder level 1 drops every Antigravity meter on extra accounts.** Level 1 removes
+  extra accounts' `.other` rows as model rows, and all four Antigravity pool rows are `.other`,
+  so an over-budget set leaves extra Antigravity accounts with no meter on the phone (the
+  20-account key drops from 8,983 to 2,520 bytes). OpenCode's Monthly row is exempt as a
+  window; Antigravity's rows probably should be too. Existing behavior, not changed by the
+  Colab work; the Colab `u`/`r` keys do survive.
+- **Compact's Colab column squeezes the account name.** With the 48pt column, an Antigravity
+  row leaves about 43pt for the name beside "+N", so "Antigravity" reads "A…ity". Accepted in
+  the mockup review for long names; tighter gaps or style-sized cells would buy room.
+- **Not measured:** large home widget Colab line (deferred by design), a separate observed-at
+  time for the balance so the phone could dim it apart from the reading, and a phone in another
+  time zone counting one day off from the Mac's refill date.
+
+## December code audit: found, not fixed (2026-12-02)
+
+Eight read-only audits (engine, setup, probes, sync, Mac UI, iOS and widgets, copy). Fixed in
+#277 to #283. What is left, none of it reproduced live unless it says so:
+
+- **Waiting on Kyle's decision (each changes something a user sees):**
+  - ~~Antigravity: a `/credits` call that hits the sign-in prompt right after a good `/usage`
+    read discards the reading and, on a user request, saves "signed out".~~ Resolved 2026-12-07:
+    `/credits` is no longer run (the credits badge was removed; a balance is not a plan).
+  - A retained spend total is shown under the new month's label after a failed fetch across the
+    month boundary, and after switching between "Current month" and "Last 30 days"
+    (`UsageStore` spend retention).
+  - With every subscription off on the Mac, the Lock Screen widget maps an empty provider list
+    to "Sync is off" (`LockScreenWidgetRecipe`) and the home widgets draw an empty tile. The
+    phone app and Siri handle the state correctly.
+  - Launch at login discards a failed or approval-pending registration; the switch stays on
+    until Settings reopens (`SettingsView`, `try? launchControl.setEnabled`).
+  - Popover card text on system `.tertiary` / `.secondary` instead of the checked inks
+    (DESIGN.md rule 3): setup-card notes, "Fetching usage…", emails, the footer refresh receipt.
+  - Siri never passes the phone's own Spark switch to `UsageAnswerComposer`, so with "Match my
+    Mac" off it follows the Mac's.
+  - The large widget's "From Mac · N ago" footer dates the manifest, not the oldest shown
+    reading; `CompanionFreshnessRule.updatedAt` exists for this and nothing calls it.
+  - Stop Waiting & Remove deletes an account folder while its CLI may still be signing in.
+  - Settings › Menu Bar wraps seven cards six over one with truncated names; AGENTS.md says
+    four over three. `MenuBarPillArrangerTests` pins six over one.
+  - The copy audit's 30 wording items (raw failure text in spend rows and the Mac's large
+    widget, retired words in VoiceOver labels, five names for Codex's storage mismatch).
+- **Login-shell lookups are repeated and some run on the main thread.** Each CLI spawn resolves
+  PATH through a full interactive login shell: 2 to 4 per Claude poll, 4 to 5 per Cursor poll.
+  At launch the Cursor path and one Grok path per account resolve on the main thread, even with
+  those providers off, and Grok's path is fixed at launch, so a later install reads "not
+  installed" until relaunch. A process-wide cached PATH refreshed on user actions would cover
+  it; measure before and after.
+- **The header waiting clock re-renders the whole popover once a second** during a built-in
+  Claude or Codex handoff (`waitingClockNow` is root `@State`). Move it into the header slot and
+  compare body counts.
+- **A layout or meter-format change replans after the next open's first frame**, or not at all
+  for Micro to Full: `PopoverPlanModel.setLayout` loads no saved heights.
+- **The continuity cache is decoded twice and rewritten on every merge**, and holds 64 records
+  where five multi-account providers at the tested envelope are 102 accounts.
+- **A switched-off provider's in-flight result still merges** and is evaluated for reminders
+  (`acceptsResult` does not check the surface switch).
+- **A failed account removal can strand queued refresh work**, leaving "Refreshing…" up until
+  the next engine tick; during the launch refresh the engine has not started.
+- **Widget countdown text freezes when WidgetKit reloads late.** A timeline holds 15 minutes of
+  entries; past that, "Resets in 6m" stays until the reload or the reset + 10 min entry.
+  `WidgetTimelineScheduleTests` pins the 15.
+- **The phone's "Updated" can lag nearly two intervals** for an idle single-account provider:
+  the publisher rewrites a key when an observation advances by a full interval, and a faster
+  probe lands a second short.
+- **Effective-interval changes force a flush that skips the 60 s spacing.** May feed the
+  unresolved 6.93 writes a minute entry below.
+- **Two narrow publisher races:** `republishNow` can replace a newer pending capture with an
+  older one, and a check-now finish racing sync-off can write a receipt after the sweep.
+- **No raw spawn site sets close-on-spawn**, so one lane's child can inherit another's PTY or
+  pipe and hold it open.
+- **Claude print-mode timeouts kill only `claude`**, not helpers it started; `CLIVersionReader`
+  already spawns its own process group.
+- **A garbled PTY capture can produce a ghost model row** ("Current week (Fab e)" beside
+  "Current week (Fable)"); only the "all models" misread is guarded.
+- **Closing Terminal after an already-confirmed sign-in replays "Confirming…" and the Connected
+  chip** for handoffs whose CLI stays open (Claude's Open Workspace, Cursor's trust windows).
+- **Sign Out & Set Up Again back to the same account repeats reminders already sent this
+  cycle**, and replays the banked-reset reveal.
+- **Removing an account during "Preparing" can leave an empty orphan folder.**
+- **A cancelled pill-shelf drag may leave a card lifted** (`dragged` and `drop` are plain
+  `@State`, cleared only in `onEnded`). Not reproduced.
+- **Copilot re-reads a changed session file whole** (up to about 1 MB) and scans the session
+  folder twice per poll.
+- **A paused Antigravity stays paused** when the cause was not the `agy` binary (for example a
+  skill that takes over `/usage`); only a changed binary lifts it.
+- **"Current month" for API spend starts at local midnight** while both vendors bucket by UTC
+  day.
+
 ## Credential environment variables in probes (2026-11-17)
 
 The Claude probe drops an inherited `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` (#244, issue
@@ -69,11 +159,12 @@ Review requests went to the author on #242 and #246; these items are ours.
   test's deadline before deciding whether this is a process-lifecycle bug or timing sensitivity;
   do not weaken the assertion. Initial failing run: GitHub Actions `43629168227`.
 
-- The Claude PTY fallback's teardown (`ClaudeUsageCLIProbe.runBlocking`) signals the child and waits
-  on it, unbounded after SIGKILL, before it closes the terminal: the order that left a
-  `cursor-agent` zombie on every Cursor probe (#273). No Claude zombie has been seen and the
-  path runs only for CLIs below the print-mode floor. Check it against a real old CLI before
-  reordering; its Ctrl-C write needs the terminal open.
+- The Claude PTY fallback's teardown (`ClaudeUsageCLIProbe.runBlocking`) now keeps Ctrl-C and
+  SIGTERM with the terminal open, then SIGKILLs, closes the terminal, waits 0.5 s and hands a
+  still-exiting child to `ChildProcessReaper`, as the Cursor probe does (#273). Not yet run
+  against a real `claude` on the PTY path. On Darwin, a SIGKILLed child with output queued on a
+  held terminal took about 0.6 s to exit and about 8 ms once the terminal was closed (python
+  `pty.fork` experiment), so the old blocking wait cost about 0.6 s rather than hanging.
 
 ## Follow the default login: open items (2026-11-10)
 
@@ -561,6 +652,11 @@ that name. Still to do:
   epoch + `bucket_width=1d`) is still unverified because no OpenAI admin key was available.
   xAI validated separately. Diagnostic:
   `swift run Headroom --probe-spend <openai|anthropic|xai> [--key-file <path>]`.
+- **OpenAI paging added from the API reference, not from a live response (2026-12-02).** The
+  costs endpoint returns seven daily buckets unless `limit` says otherwise, so a month's total
+  stopped at its first week. The request now sends `limit=31` and follows `has_more` /
+  `next_page` with the `page` parameter, and a missing or repeated token reads stale instead of
+  showing a partial total. Still unverified against a real admin key.
 
 ## Codex extra-account persistence is blocked on a valid live refresh gate
 
@@ -1596,7 +1692,7 @@ opens a tab. Re-check with a signed-out `--probe-antigravity` when `agy` changes
 If the link cannot be created, the probe runs without it (no fallback to the old gate).
 
 `agy` 1.5.13 starts every stdio MCP server in `~/.gemini/config/mcp_config.json` for
-`-p "/usage"` and `-p "/credits"` too, although neither runs a turn or calls a tool (seen live
+`-p "/usage"` and `-p "/credits"` too (Headroom has run only `/usage` since 2026-12-07), although neither runs a turn or calls a tool (seen live
 on 2026-11-19 with a marker server; hooks in `hooks.json` did not fire). `--settings` accepts no
 key that turns MCP off for one run. So each poll briefly starts the user's local MCP servers.
 
@@ -1610,18 +1706,18 @@ and Matt Van Horn's on 1.5.13):
   with no browser tab. Refresh recovering after a Terminal sign-in is covered by fake-`agy`
   tests only.
 - **Log retention.** Each `agy` run writes a new log file (about 15 KB) under
-  `~/.gemini/antigravity-cli/log/`, and each names the account's email. A poll is two runs, so
-  about 576 files and 9 MB a day at the 5-minute default. Whether `agy` ever deletes old files is
+  `~/.gemini/antigravity-cli/log/`, and each names the account's email. A poll is one run since
+  `/credits` was dropped on 2026-12-07 (two before), so about 288 files and 4.5 MB a day at the
+  5-minute default. Whether `agy` ever deletes old files is
   unmeasured. Kevin found `--log-file /dev/null` writes nothing and the read still succeeds.
-  Before adding it to `AntigravityCommand`'s `.usage` and `.credits`, confirm on a signed-out run
+  Before adding it to `AntigravityCommand`'s `.usage`, confirm on a signed-out run
   (scratch `HOME`, no subscription needed) that the sign-in lines still reach stderr: Headroom
   detects sign-out there, and missing it would run a sign-in attempt on every poll. This matches
   the Claude probe's `--no-session-persistence`.
-- **MCP servers start on every poll** (above). Reading `/credits` less often (only on a user
-  refresh, or every few polls) would halve the starts; credits only feed the plan badge. Mention
-  the behavior in the setup copy and privacy policy.
-- **A nonzero credits balance and a pool at its limit** have not been seen on a real account; the
-  badge rests on a derived fixture. Partly used pools were seen live (Kevin) and ordered
+- **MCP servers start on every poll** (above). Since 2026-12-07 a poll runs only `/usage`, so
+  the starts are already halved (`/credits` and its plan badge were removed). Mention the
+  behavior in the setup copy and privacy policy.
+- **A pool at its limit** has not been seen on a real account. Partly used pools were seen live (Kevin) and ordered
   tightest first as expected.
 - Settled by the live passes: hooks in `hooks.json` and installed plugins do not run for
   `/usage` or `/credits`; `agy --bg-updater` starts in its own process group, so Headroom's
@@ -1664,10 +1760,8 @@ options doc's area ids, written `CA-<area>` in code.
   ends "… Contact support", and the one-line row's tooltip (`rowHelp`) appends the button label,
   so it reads "… after an OpenCode change. Contact support. Contact Support." Antigravity's two
   equivalent sentences now state the cause only; OpenCode's needs the same change approved.
-- **Antigravity's credits badge reads "1,200 Credits".** The provider stores "1,200 credits",
-  but `PlanLabelPresentation`'s fallback raises every lowercase word, so the popover badge, the
-  phone and the widgets show Title Case for a count. Decide whether a label that starts with a
-  number keeps its own case.
+- ~~**Antigravity's credits badge reads "1,200 Credits".**~~ Resolved 2026-12-07: the credits
+  badge was removed, so Antigravity has no plan label to case.
 - **First-open arrival cap removed (CA-M6).** Staging the first-open draw-in for only the first 8
   accounts cut `multi20`'s cold post-open main-thread CPU by about 40–140ms, but it added a
   second body pass (about 72 `UsageBarView` bodies, about +90ms CPU) to every warm reopen, so the

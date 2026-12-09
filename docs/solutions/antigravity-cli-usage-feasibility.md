@@ -15,15 +15,16 @@ tags: [antigravity, agy, gemini, cli, usage, print-mode, no-turn, sign-in]
 Antigravity is feasible as a Headroom subscription provider, off by default. The built-in
 account is `agy`'s Keychain login; extra accounts are file logins in Headroom's own folders
 (see "Accounts").
-Headroom runs the official Antigravity CLI's read-only print-mode slash commands and parses the
-JSON result each prints:
+Headroom runs the official Antigravity CLI's read-only print-mode `/usage` slash command and
+parses the JSON result it prints:
 
 ```
 agy -p "/usage" --output-format json
-agy -p "/credits" --output-format json
 ```
 
-The CLI answers both without starting an agent turn. Headroom never reads an Antigravity
+The CLI answers it without starting an agent turn. Until 2026-12-07 Headroom also ran
+`agy -p "/credits" --output-format json` for the AI-credits balance and showed it as the plan
+badge; see "Credits badge removed" below. Headroom never reads an Antigravity
 credential, cookie or Keychain item, never talks to the IDE's local language server, and never
 calls a Google endpoint itself.
 
@@ -60,29 +61,26 @@ re-check safely with zero browser tabs opened (live-verified on `agy` 1.5.14; se
 
 `AntigravityCLIUsageSource` (`Sources/HeadroomCore/Providers/AntigravityUsageSource.swift`):
 
-1. The command set is closed (`AntigravityCommand`): `--version`, `-p "/usage" --output-format
-   json` and `-p "/credits" --output-format json`. No caller can pass a prompt, a path or another
-   argument.
-2. `--disable-slash-commands` is never passed. Slash expansion is what routes `/usage` and
-   `/credits` to the no-turn answer; without it the text would go to the model as a prompt.
+1. The command set is closed (`AntigravityCommand`): `--version` and `-p "/usage" --output-format
+   json`. No caller can pass a prompt, a path or another argument.
+2. `--disable-slash-commands` is never passed. Slash expansion is what routes `/usage` to the
+   no-turn answer; without it the text would go to the model as a prompt.
 3. The working folder is `~/Library/Application Support/Headroom/AntigravityProbe`
    (`AntigravityCLI.defaultWorkingDirectory`), created if missing, because print mode treats its
    working folder as the workspace (live: the log names it as `workspaceDirs`).
 4. `PATH` comes from the login shell (`CLIExecutableResolver`). Finder launches fall back to
    `/opt/homebrew/bin/agy`, `/usr/local/bin/agy` and `~/.local/bin/agy`.
 5. Every spawn goes through `StdioChildProcess` in its own session with stdin from `/dev/null`,
-   on the serial lane `antigravity-cli`. Deadline 20 s for `/usage` and `/credits`, 10 s for
+   on the serial lane `antigravity-cli`. Deadline 20 s for `/usage`, 10 s for
    `--version`; at the deadline, or when the read ends, the whole process group is terminated.
    stdout is capped at 64 KB (4 KB for `--version`); the live usage answer is about 2 KB.
 6. Stderr is watched only for the fixed marker `Authentication required`
    (`AntigravitySignInPromptScanner`, which keeps only a short tail to catch a marker split
    across reads). Its bytes are never kept, logged or returned.
-7. `/credits` runs only after a successful `/usage`. A credits failure never fails the usage
-   reading; it only leaves no badge.
 
 ### Runtime no-turn guard
 
-Every `/usage` and `/credits` result is checked before anything else: `num_turns` must be 0 and
+Every `/usage` result is checked before anything else: `num_turns` must be 0 and
 every token count must be 0, and a `SUCCESS` result must carry a `command` block. An answer that
 cannot show this (stdout over the size cap, or non-JSON output at exit 0) counts the same way.
 Otherwise the capture fails as `unsupportedClient`, and the failure is sticky: no routine poll spawns `agy`
@@ -145,9 +143,8 @@ seen, and that alone does not prove the account is signed out (synthetic fixture
   first. So the Compact popover shows one meter per pool (each pool's tighter row, all four rows
   in the tooltip), and single-slot surfaces (small and Lock Screen widgets, the menu bar pill,
   the phone summary, Siri) headline the row with the least left across both pools.
-- `/credits` `command.data.remaining_credits` becomes the plan badge (`planLabel`), formatted for
-  the locale (for example "1,200 credits"), only when above zero. Zero or unavailable credits
-  draw no badge (live: the contributor's account reads 0).
+- There is no plan label (`planLabel` is nil): `agy` reports no plan or tier name. See "Credits
+  badge removed".
 - What the Gemini pool covers: the live group description reads "Models within this group:
   Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Carbon), Orchestrator (Argon),
   Gemini 3.8 Flash" (live). This is the evidence that the pool governs Gemini 4 Argon. The Gemini
@@ -262,8 +259,7 @@ Inferred, not observed:
   confirmed, routine timer polls never spawn `agy` while it is set, even across relaunches.
   User-initiated refreshes (`.fullRefresh`, `.accountAction`, and `.setupCheck` in
   `UserRequestedProbeContext.origins`) re-check safely with zero browser tabs so signing back into
-  `agy` in a terminal outside Headroom recovers automatically on Refresh. The same holds when
-  `/credits` shows the prompt.
+  `agy` in a terminal outside Headroom recovers automatically on Refresh.
 - The safety stop (a read that ran a turn or couldn't prove it didn't) is stored too, keyed by
   executable path, modification date and version, so a relaunch can't spawn that client again.
 - Sign-in runs `agy acp --login` in Terminal through `SetupSessionCoordinator`. `agy help acp`
@@ -282,8 +278,9 @@ Inferred, not observed:
 On the contributor's Mac with `agy` 1.5.9:
 
 - **Shape and no-turn evidence.** `/usage` and `/credits` both answered with `num_turns: 0` and
-  every token count 0. Fixtures `usage-live`, `credits-live` and `version-live` are those
-  captures; they contain no email, token or account identifier.
+  every token count 0. Fixtures `usage-live` and `version-live` are those captures; they contain
+  no email, token or account identifier. (The `/credits` capture, `credits-live`, and its derived
+  `credits-1200` were deleted with the credits badge on 2026-12-07.)
 - **Headroom matches the CLI.** `swift run Headroom --probe-antigravity` matched
   `agy -p "/usage"`: the four percentages were equal after rounding and the resets were equal.
 - **An unused pool's reset moves with the clock.** An unused window reports its reset as now plus
@@ -293,13 +290,27 @@ On the contributor's Mac with `agy` 1.5.9:
 
 Synthetic or derived: `usage-signed-out` (modelled on the signed-out run, URL replaced by a
 placeholder, exit status a stand-in), `usage-missing-3p-5h`, `usage-one-turn`,
-`usage-output-tokens` and `credits-1200` (live captures with the named fields edited).
+and `usage-output-tokens` (live captures with the named fields edited).
+
+## Credits badge removed (2026-12-07)
+
+From the first release until 2026-12-07, each live read also ran `agy -p "/credits"
+--output-format json` after a successful `/usage` and showed `command.data.remaining_credits`
+as the plan capsule, formatted for the locale ("1,200 credits"), only when above zero. A credits
+failure never failed the usage reading; a turn or a sign-in prompt on it did, like `/usage`.
+
+It was removed because the capsule means "which plan you're on" on every other card, and a
+credits balance is not a plan. `agy` reports no plan or tier name at all, so Antigravity now has
+no plan label, like Copilot and OpenCode, whose CLIs report none either. With nothing left to
+use it, `/credits` is no longer run: the closed command set is `--version` and `/usage`, which
+also means one fewer `agy` start (and MCP server start) per poll. The `credits-live` and
+`credits-1200` fixtures, the `/credits` DTO and its classifier went with it. The Colab GPU
+balance (a separate, opt-in feature that runs the `colab` CLI) is unaffected.
 
 ## Still unverified
 
 - That `agy acp --login` stores the login where `agy -p` reads it, end to end through Headroom's
   Terminal handoff.
-- A nonzero credits balance on a real account (the badge rests on the derived `credits-1200`).
 - A partly used pool against Antigravity's own usage view beyond the rounding match above, and a
   pool at its limit.
 - `/usage` output on versions before 1.5.9.
@@ -316,9 +327,9 @@ placeholder, exit status a stand-in), `usage-missing-3p-5h`, `usage-one-turn`,
 
 Never run `agy` signed out or with an isolated empty `HOME` on a machine where a browser tab
 opening is a problem: any read starts the interactive sign-in. Never run `agy -p` with any prompt
-other than `/usage` or `/credits`, and never pass `--disable-slash-commands`.
+other than `/usage`, and never pass `--disable-slash-commands`.
 
-1. **Probe through Headroom.** Prints the parsed rows and the credits badge, or the outcome name
+1. **Probe through Headroom.** Prints the parsed rows, or the outcome name
    with its stage or cause only, never raw output, stderr, an email or anything identifying:
 
    ```bash

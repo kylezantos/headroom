@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Observation
 @testable import HeadroomCore
 
 /// U6 test scenarios: concurrent population, per-provider isolation, continuity on
@@ -1932,6 +1933,276 @@ struct UsageStoreTests {
         #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
     }
 
+    /// R6: "Show Claude & GPT weekly row" off drops Other weekly from the popover snapshot and
+    /// keeps the other three rows; another provider's "Other weekly" label stays.
+    @Test func appDisplaySnapshotCanHideAntigravityOtherWeeklyRowOnly() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.setSurfaceEnabled(true, for: .cursorSubscription)
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: antigravityRows()),
+            StubProvider(id: .cursor, displayName: "Cursor", snapshot: .live(.cursor, windows: [
+                UsageWindow(kind: .other("Other weekly"), utilization: 40, resetsAt: reset),
+            ])),
+        ], preferences: preferences)
+        await store.refreshAll()
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+        #expect(store.antigravityRowVisibility == .all)
+
+        store.setShowsAntigravityOtherWeeklyRow(false)
+        #expect(!preferences.showsAntigravityOtherWeeklyRow)
+        #expect(!store.showsAntigravityOtherWeeklyRow)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.map(\.kind) == [
+            .other("Gemini 5h"),
+            .other("Gemini weekly"),
+            .other("Other 5h"),
+        ])
+        #expect(store.appDisplaySnapshot(for: .cursor).windows.map(\.kind) == [.other("Other weekly")])
+        #expect(!store.menuBarWindowOptions(for: .antigravity).map(\.choice).contains(.window(id: "other:Other weekly")))
+
+        store.setShowsAntigravityOtherWeeklyRow(true)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+    }
+
+    /// Both switches off: only Gemini weekly shows, and the menu-bar summary follows it.
+    @Test func bothAntigravitySwitchesOffLeaveGeminiWeeklyForTheMenuBar() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        var rows = antigravityRows().windows
+        rows[3] = UsageWindow(kind: .other("Other weekly"), utilization: 70, resetsAt: reset)
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: .live(.antigravity, windows: rows)),
+        ], preferences: preferences)
+        await store.refreshAll()
+        store.setShowsAntigravityFiveHourWindows(false)
+        // Other weekly (30% left) is the tighter weekly row until it is hidden too.
+        #expect(store.menuBarSummary.detail == "Antigravity Other weekly")
+        #expect(store.menuBarSummary.text == "30%")
+        store.setShowsAntigravityOtherWeeklyRow(false)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.map(\.kind) == [.other("Gemini weekly")])
+        #expect(store.menuBarSummary.text == "80%")
+        #expect(store.menuBarSummary.detail == "Antigravity Gemini weekly")
+        #expect(store.resolvedMenuBarWindowKind(for: .antigravity) == .other("Gemini weekly"))
+    }
+
+    /// AE6: both switches off with Gemini weekly unavailable leaves no row with a number, so
+    /// every row shows.
+    @Test func bothAntigravitySwitchesOffWithGeminiWeeklyUnavailableShowEveryRow() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.showsAntigravityFiveHourWindows = false
+        preferences.showsAntigravityOtherWeeklyRow = false
+        let reading = UsageSnapshot.live(.antigravity, windows: [
+            UsageWindow(kind: .other("Gemini 5h"), utilization: 90, resetsAt: reset),
+            UsageWindow(
+                kind: .other("Gemini weekly"), utilization: 20, resetsAt: reset,
+                freshness: .unavailable(since: Date())),
+            UsageWindow(kind: .other("Other 5h"), utilization: 80, resetsAt: reset),
+            UsageWindow(kind: .other("Other weekly"), utilization: 10, resetsAt: reset),
+        ])
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: reading),
+        ], preferences: preferences)
+        await store.refreshAll()
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+    }
+
+    /// The Colab balance is a reading field, shown only through `appDisplaySnapshot` while the
+    /// switch is on. It never becomes a window, so the menu bar and every export are unchanged.
+    @Test func colabBalanceShowsOnlyInTheAppSnapshotWhileOn() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        let rows = antigravityRows()
+        let reading = UsageSnapshot(
+            providerID: .antigravity, windows: rows.windows, planLabel: nil,
+            capturedAt: rows.capturedAt, freshness: .live, colabComputeUnits: 12
+        )
+        let store = UsageStore(providers: [
+            StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: reading),
+        ], preferences: preferences)
+        await store.refreshAll()
+
+        #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == nil)
+        store.setShowsAntigravityColabCredits(true)
+        #expect(preferences.showsAntigravityColabCredits)
+        #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == 12)
+        #expect(store.appDisplaySnapshot(for: .antigravity).windows.count == 4)
+        #expect(store.menuBarSummary.detail?.contains("Colab") != true)
+        store.setShowsAntigravityColabCredits(false)
+        #expect(store.appDisplaySnapshot(for: .antigravity).colabComputeUnits == nil)
+    }
+
+    /// Colab refill plan R5: with the switch on, a runtime running and a billing day typed, the
+    /// menu bar, the widget projection and use-it-up reminders read exactly what they read
+    /// with no Colab at all. Only the app snapshot carries the balance.
+    @Test func colabBalanceRuntimeAndBillingDayReachNoMenuBarWidgetOrReminder() async {
+        let now = Date()
+        let rows = UsageSnapshot(
+            providerID: .antigravity,
+            windows: [
+                UsageWindow(kind: .other("Gemini 5h"), utilization: 90, resetsAt: now.addingTimeInterval(3_600)),
+                UsageWindow(kind: .other("Gemini weekly"), utilization: 20, resetsAt: now.addingTimeInterval(2 * 86_400)),
+                UsageWindow(kind: .other("Other 5h"), utilization: 80, resetsAt: now.addingTimeInterval(3_600)),
+                UsageWindow(kind: .other("Other weekly"), utilization: 10, resetsAt: now.addingTimeInterval(2 * 86_400)),
+            ],
+            planLabel: nil, capturedAt: now, freshness: .live)
+        let withColab = UsageSnapshot(
+            providerID: .antigravity, windows: rows.windows, planLabel: rows.planLabel,
+            capturedAt: rows.capturedAt, freshness: .live,
+            colabComputeUnits: 2_349, colabActiveRuntimes: 1, colabUnitsPerHour: 13)
+        func makeStore(colab: Bool) async -> UsageStore {
+            let preferences = freshPreferences()
+            preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+            preferences.menuBarFillSource = .providers([.antigravity])
+            if colab {
+                preferences.showsAntigravityColabCredits = true
+                preferences.setAntigravityColabBillingDay(10, for: .primary)
+            }
+            let store = UsageStore(providers: [
+                StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: colab ? withColab : rows),
+            ], preferences: preferences)
+            await store.refreshAll()
+            return store
+        }
+        let plain = await makeStore(colab: false)
+        let colab = await makeStore(colab: true)
+        #expect(colab.appDisplaySnapshot(for: .antigravity).colabComputeUnits == 2_349)
+        #expect(colab.antigravityColabBillingDay(for: .primary) == 10)
+
+        #expect(colab.menuBarMeters == plain.menuBarMeters)
+        #expect(colab.menuBarSummary == plain.menuBarSummary)
+
+        func widgets(_ store: UsageStore) -> WidgetSnapshotEnvelope {
+            WidgetSnapshotProjector.project(
+                snapshots: [.antigravity: store.snapshot(for: .antigravity)],
+                providerOrder: [.antigravity], displayNames: [.antigravity: "Antigravity"],
+                renewalDate: { _ in nil }, widgetsEnabled: true, generatedAt: now)
+        }
+        #expect(widgets(colab) == widgets(plain))
+
+        let settings = UseItUpSettings(
+            isEnabled: true, rules: [ReminderRule(amount: 3, unit: .days, threshold: 1)],
+            scope: Set(ReminderScope.allCases), showCodexSparkCounters: false)
+        func reminders(_ store: UsageStore) -> [UseItUpProposal] {
+            UseItUpEvaluator.evaluate(
+                snapshot: store.snapshot(for: .antigravity),
+                account: AccountKey(providerID: .antigravity, accountID: .primary),
+                settings: settings, ledger: [], now: now)
+        }
+        #expect(!reminders(plain).isEmpty)
+        #expect(reminders(colab) == reminders(plain))
+    }
+
+    /// Colab refill plan KTD3: typing a billing day changes the observed mirror, and the
+    /// line's recipe read from it gains the countdown on the next pass, with no new read.
+    @Test func typingABillingDayRedrawsTheColabLineWithoutARead() async throws {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        preferences.showsAntigravityColabCredits = true
+        let rows = antigravityRows()
+        let provider = CountingSnapshotProvider(
+            id: .antigravity,
+            snapshot: UsageSnapshot(
+                providerID: .antigravity, windows: rows.windows, planLabel: nil,
+                capturedAt: rows.capturedAt, freshness: .live, colabComputeUnits: 2_349.7))
+        let store = UsageStore(providers: [provider], preferences: preferences)
+        await store.refreshAll()
+        let reads = provider.fetchCount
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9)))
+        func line() -> ColabBalanceRecipe? {
+            ColabBalanceRecipe(
+                snapshot: store.appDisplaySnapshot(for: .antigravity),
+                billingDay: store.antigravityColabBillingDays[.primary],
+                dimmed: false, now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+        }
+        #expect(line()?.numberText == "2,349")
+        #expect(line()?.countdownText == nil)
+
+        let changed = ObservationFlag()
+        withObservationTracking { _ = store.antigravityColabBillingDays } onChange: { changed.set() }
+        store.setAntigravityColabBillingDay(10, for: .primary)
+        #expect(changed.isSet)
+        #expect(line()?.countdownText == "3d")
+        #expect(line()?.tooltipText == "Refills Dec 10. Unused units carry over.")
+        #expect(provider.fetchCount == reads)
+
+        store.setAntigravityColabBillingDay(nil, for: .primary)
+        #expect(line()?.countdownText == nil)
+    }
+
+    /// KTD3: each Antigravity account's billing day is observed on the store, so the card
+    /// redraws at once; one account's day never shows on another, and the next refill day
+    /// follows the typed day.
+    @Test func colabBillingDayIsPerAccountAndObserved() async throws {
+        let defaults = freshSignOutDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.setAntigravityColabBillingDay(5, for: .primary)
+        let rows = antigravityRows()
+        let store = UsageStore(
+            providers: [StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: rows)],
+            preferences: preferences,
+            accountRegistry: AccountRegistry(defaults: defaults),
+            accountStorage: SignOutTestStorage(),
+            providerFactory: { account in
+                AccountMutableStubProvider(id: account.providerID, accountID: account.id, snapshot: rows)
+            }
+        )
+        #expect(store.antigravityColabBillingDays == [.primary: 5])
+        let added = try #require(store.addAccount(for: .antigravity))
+        #expect(store.antigravityColabBillingDay(for: added.id) == nil)
+
+        store.setAntigravityColabBillingDay(10, for: added.id)
+        #expect(store.antigravityColabBillingDay(for: added.id) == 10)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+        #expect(preferences.antigravityColabBillingDay(for: added.id) == 10)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9)))
+        #expect(store.nextColabRefillDay(for: added.id, now: now, calendar: calendar)
+            == calendar.date(from: DateComponents(year: 2026, month: 12, day: 10)))
+        #expect(store.nextColabRefillDay(for: .primary, now: now, calendar: calendar)
+            == calendar.date(from: DateComponents(year: 2027, month: 1, day: 5)))
+
+        store.setAntigravityColabBillingDay(40, for: added.id)
+        #expect(store.antigravityColabBillingDay(for: added.id) == nil)
+        #expect(store.nextColabRefillDay(for: added.id, now: now, calendar: calendar) == nil)
+        #expect(preferences.antigravityColabBillingDay(for: added.id) == nil)
+    }
+
+    /// KTD3: removing an added account purges its billing day; stopping tracking of the
+    /// built-in keeps it, so resuming shows the same refill countdown.
+    @Test func removingAnAccountPurgesItsBillingDayAndStopTrackingKeepsTheBuiltIns() async throws {
+        let defaults = freshSignOutDefaults()
+        let preferences = Preferences(defaults: defaults)
+        let rows = antigravityRows()
+        let store = UsageStore(
+            providers: [StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: rows)],
+            preferences: preferences,
+            accountRegistry: AccountRegistry(defaults: defaults),
+            accountStorage: SignOutTestStorage(),
+            providerFactory: { account in
+                AccountMutableStubProvider(id: account.providerID, accountID: account.id, snapshot: rows)
+            }
+        )
+        let added = try #require(store.addAccount(for: .antigravity))
+        store.setAntigravityColabBillingDay(10, for: added.id)
+        store.setAntigravityColabBillingDay(5, for: .primary)
+
+        #expect(await store.stopTrackingBuiltInAccount(for: .antigravity) == .removed)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+        #expect(store.resumeTrackingBuiltInAccount(for: .antigravity) != nil)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+
+        #expect(await store.removeAccount(added.key) == .removed)
+        #expect(store.antigravityColabBillingDay(for: added.id) == nil)
+        #expect(preferences.antigravityColabBillingDay(for: added.id) == nil)
+        #expect(store.antigravityColabBillingDay(for: .primary) == 5)
+    }
+
     @Test func hidingAntigravityFiveHourWindowsNeverHidesEveryRow() async {
         let preferences = freshPreferences()
         preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
@@ -2442,6 +2713,30 @@ struct UsageStoreTests {
         #expect(exporter.exports.last?.providers.first?.windows.map(\.kind) == [
             .other("Gemini weekly"),
             .other("Other weekly"),
+        ])
+    }
+
+    @Test func hidingAntigravityOtherWeeklyRowReexportsWidgets() async {
+        let preferences = freshPreferences()
+        preferences.setSurfaceEnabled(true, for: .antigravitySubscription)
+        let exporter = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [StubProvider(id: .antigravity, displayName: "Antigravity", snapshot: antigravityRows())],
+            preferences: preferences,
+            widgetExporter: exporter
+        )
+
+        await store.refreshAll()
+        #expect(exporter.exports.last?.providers.first?.windows.count == 4)
+
+        let count = exporter.exports.count
+        store.setShowsAntigravityOtherWeeklyRow(false)
+
+        #expect(exporter.exports.count == count + 1)
+        #expect(exporter.exports.last?.providers.first?.windows.map(\.kind) == [
+            .other("Gemini 5h"),
+            .other("Gemini weekly"),
+            .other("Other 5h"),
         ])
     }
 
@@ -3091,4 +3386,28 @@ private final class AccountMutableStubProvider: UsageProvider, @unchecked Sendab
 private struct SignOutTestStorage: AccountStorageManaging {
     func ensureDirectories(for account: ProviderAccount) -> Result<Void, AccountStorageFailure> { .success(()) }
     func removeDirectories(for account: ProviderAccount) async -> Result<Void, AccountStorageFailure> { .success(()) }
+}
+
+/// Colab refill plan U3: serves one snapshot and counts the reads, so a test can show a
+/// change redrew without one.
+private final class CountingSnapshotProvider: UsageProvider, @unchecked Sendable {
+    let id: ProviderID
+    let displayName = "Counting"
+    private let snapshot: UsageSnapshot
+    private let lock = NSLock()
+    private var count = 0
+    var fetchCount: Int { lock.withLock { count } }
+    init(id: ProviderID, snapshot: UsageSnapshot) { self.id = id; self.snapshot = snapshot }
+    func fetchSnapshot() async -> UsageSnapshot {
+        lock.withLock { count += 1 }
+        return snapshot
+    }
+}
+
+/// Records that `withObservationTracking`'s change handler ran.
+private final class ObservationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }

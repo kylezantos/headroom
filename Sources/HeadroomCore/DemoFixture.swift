@@ -184,7 +184,8 @@ public enum DemoFixture {
     }
 
     /// Antigravity's four rows, shaped the way `AntigravityProvider` builds them: each pool's
-    /// tighter row first, distinct values so a render tells them apart, and the credits badge.
+    /// tighter row first, distinct values so a render tells them apart, and no plan label
+    /// (`agy` names no plan).
     public static var antigravitySnapshot: UsageSnapshot {
         UsageSnapshot(
             providerID: .antigravity,
@@ -194,11 +195,35 @@ public enum DemoFixture {
                 UsageWindow(kind: AntigravityProvider.windowKind(.claudeAndGPT, .weekly), utilization: 58, resetsAt: soon(days: 4, hours: 2, minutes: 9), resetLabel: "Resets in 4d 2h"),
                 UsageWindow(kind: AntigravityProvider.windowKind(.claudeAndGPT, .fiveHour), utilization: 12, resetsAt: soon(hours: 3, minutes: 19), resetLabel: "Resets 2:19pm"),
             ],
-            planLabel: "1,200 credits",
+            planLabel: nil,
             capturedAt: Date().addingTimeInterval(-135),
             freshness: .live
         )
     }
+
+    /// Colab refill plan U3: `antigravitySnapshot` with a Colab balance and Colab's running
+    /// report, the reading an account with "Show Colab GPU balance" on carries. The popover
+    /// draws it only while that switch is on (`UsageStore.appDisplaySnapshot`).
+    public static func antigravityColabSnapshot(
+        units: Double = 2_349.6,
+        activeRuntimes: Int? = 1,
+        unitsPerHour: Double? = 13.08
+    ) -> UsageSnapshot {
+        let base = antigravitySnapshot
+        return UsageSnapshot(
+            providerID: base.providerID,
+            windows: base.windows,
+            planLabel: base.planLabel,
+            capturedAt: base.capturedAt,
+            freshness: base.freshness,
+            colabComputeUnits: units,
+            colabActiveRuntimes: activeRuntimes,
+            colabUnitsPerHour: unitsPerHour
+        )
+    }
+
+    /// The billing day the Colab demos and harnesses type for the built-in Antigravity account.
+    public static let antigravityColabBillingDay = 10
 
     /// OpenCode plan U9 (KTD7): signed in to a workspace with no Go plan. Exactly what
     /// `OpenCodeProvider` returns: live, one Monthly row unavailable since the UTC month
@@ -834,7 +859,9 @@ extension DemoFixture {
                 demoAccount(provider: .codex, id: "codex-main", label: "Personal", plan: "Prolite", fiveHour: 9, weekly: 36, builtIn: true),
                 builtInProviderPair(provider: .grok, snapshot: grokSnapshot),
                 builtInProviderPair(provider: .cursor, snapshot: cursorSnapshot),
-                builtInProviderPair(provider: .antigravity, snapshot: antigravitySnapshot),
+                // Colab refill plan U3: a Colab balance with one runtime running; the demo and
+                // the render harness turn the switch on and type a billing day for it.
+                builtInProviderPair(provider: .antigravity, snapshot: antigravityColabSnapshot()),
                 builtInProviderPair(provider: .copilot, snapshot: copilotSnapshot),
                 builtInProviderPair(provider: .opencode, snapshot: opencodeSnapshot),
             ]

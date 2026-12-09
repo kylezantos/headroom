@@ -38,7 +38,14 @@ extension UsageStore {
 
         var providers: [CompanionCapturedProvider] = []
         var mainAttention: [ProviderID: CompanionAttention] = [:]
+        let captureTime = now()
         for id in subscription {
+            // Colab refill plan KTD5/KTD6: the capture reads raw snapshots, so it applies the
+            // Mac's Colab switch itself; with it off no Colab value reaches the phone.
+            let carriesColab = id == .antigravity && showsAntigravityColabCredits
+            func colabRefillDay(_ account: ProviderAccount) -> Date? {
+                carriesColab ? nextColabRefillDay(for: account.id, now: captureTime) : nil
+            }
             // KTD8: the capture reads the display projection and its primary. Remembered
             // rows follow the engine rows as extras, flagged (KTD14), under their random
             // local ids; the store serves their aged last reading (U6).
@@ -57,17 +64,18 @@ extension UsageStore {
             var extras: [CompanionAccountSummary] = []
             for row in projection.rows {
                 let account = row.account
-                // The Mac's "Show 5-hour windows" switch applies before anything is carried,
-                // so no phone surface shows an Antigravity row the Mac hides.
+                // The Mac's Antigravity row switches apply before anything is carried, so no
+                // phone surface shows an Antigravity row the Mac hides.
                 let snapshot = AntigravityFiveHourWindows.visibleSnapshot(
-                    snapshot(for: account.key), showsFiveHourWindows: showsAntigravityFiveHourWindows)
+                    snapshot(for: account.key), visibility: antigravityRowVisibility)
                 let title = titles[account.id] ?? account.label
                 guard row.kind == .engine else {
                     // R12: never the main account and never a source of attention, so it
                     // carries no attention and no session overlay.
                     if let summary = CompanionPhoneProjection.account(
                         id: account.id, title: title, snapshot: snapshot, attention: nil,
-                        isRemembered: true)
+                        isRemembered: true, carriesColab: carriesColab,
+                        colabNextRefillDay: colabRefillDay(account))
                     {
                         extras.append(summary)
                     }
@@ -78,7 +86,8 @@ extension UsageStore {
                     session: companionSession(for: account.key))
                 let summary = CompanionPhoneProjection.account(
                     id: account.id, title: title,
-                    snapshot: snapshot, attention: attention)
+                    snapshot: snapshot, attention: attention,
+                    carriesColab: carriesColab, colabNextRefillDay: colabRefillDay(account))
                 if account.key == projection.primaryKey {
                     main = summary
                     if let attention { mainAttention[id] = attention }
@@ -113,7 +122,7 @@ extension UsageStore {
             snapshots: primaries, providerOrder: subscription, displayNames: displayNames,
             renewalDate: { _ in nil }, widgetsEnabled: true, widgetProviderSelection: selection,
             showsCodexSparkCounters: showCodexSparkCountersInWidgets,
-            showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows,
+            antigravityRowVisibility: antigravityRowVisibility,
             apiSpendSnapshots: apiSpendSnapshots, apiSpendProviderOrder: spendOrder,
             generatedAt: stamp.date, context: .phoneSync(attention: mainAttention))
 

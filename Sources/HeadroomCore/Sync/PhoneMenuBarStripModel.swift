@@ -83,9 +83,11 @@ public enum PhoneMenuBarStripModel {
                 vesselLevel: nil)
         }
 
-        let visibleWindows = main.windows
-            .filter { showsSparkWindows || !$0.isSpark }
-            .map(\.summary)
+        // The card's own rows, so a window ten minutes past its reset has no number here either
+        // (`CompanionFreshnessRule`): the pill never shows a figure the card below it hides.
+        let visibleWindows = CompanionCardPresentation
+            .meterRows(main.windows.filter { showsSparkWindows || !$0.isSpark }, now: now)
+            .map(\.window)
 
         // Pick the closest-to-limit (lowest remaining %) live window, matching Headroom Mac's
         // Closest to limit menu-bar rule across every provider equally.

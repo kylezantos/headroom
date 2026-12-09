@@ -108,6 +108,13 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
     /// CA-P3: a dimmed engine row's "Last read 14 min ago" (or "Not refreshed"), from the
     /// snapshot's capture time, the same words its Standard chip prints.
     public let staleReadLabel: String
+    /// Colab refill plan (KTD7, R5): the whole-unit Colab balance ("2,349") an Antigravity row
+    /// prints in the card's Colab column, beside the meter cells rather than as one of them:
+    /// it is not a window, so it never counts toward `maximumShownWindows`, the "+N" overflow
+    /// or KTD15's limit slot. Set only while the row draws meters and its snapshot carries a
+    /// balance, which `UsageStore.appDisplaySnapshot` drops while "Show Colab GPU balance" is
+    /// off. No bar and no refill countdown; the tooltip and VoiceOver value name it.
+    public let colabBalanceText: String?
 
     public var fallsBackToStandard: Bool { content == .standardFallback }
 
@@ -131,8 +138,8 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
     ///     re-applied here so an unfiltered snapshot cannot leak a row Standard hides.
     ///   - showsCodexSparkCounters: `UsageStore.showCodexSparkCountersInApp`, the flag
     ///     `appDisplaySnapshot(for:)` filters the Standard bars with.
-    ///   - showsAntigravityFiveHourWindows: `UsageStore.showsAntigravityFiveHourWindows`, the
-    ///     other switch `appDisplaySnapshot(for:)` filters with.
+    ///   - antigravityRowVisibility: `UsageStore.antigravityRowVisibility`, the Antigravity
+    ///     row switches `appDisplaySnapshot(for:)` filters with (KTD1).
     ///   - isRemembered: U8, the row is an account the default login left. Its tooltip
     ///     names when it was last read and, per window, its reset (`RememberedRowRecipe`).
     ///   - lastReadAt: U8, when a remembered account was last read; the snapshot's capture
@@ -144,7 +151,7 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
         now: Date,
         requiresStandardSection: Bool,
         showsCodexSparkCounters: Bool,
-        showsAntigravityFiveHourWindows: Bool = true,
+        antigravityRowVisibility: AntigravityRowVisibility = .all,
         isRemembered: Bool = false,
         lastReadAt: Date? = nil,
         timeZone: TimeZone = .current,
@@ -161,7 +168,7 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
         var windows = Self.visibleWindows(
             in: snapshot,
             showsCodexSparkCounters: showsCodexSparkCounters,
-            showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+            antigravityRowVisibility: antigravityRowVisibility
         )
         if isRemembered {
             // U8 (R8): a cell past its reset prints no number, even before the aging pass
@@ -188,6 +195,7 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
             self.overflowCount = 0
             self.tooltip = ""
             self.accessibilityValue = ""
+            self.colabBalanceText = nil
             return
         }
 
@@ -218,8 +226,26 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
                 showsWindowState: !isRemembered, now: now
             )
         }
-        self.tooltip = lines.map(\.tooltip).joined(separator: "\n")
-        self.accessibilityValue = lines.map(\.spoken).joined(separator: "; ")
+        let colabText = snapshot.providerID == .antigravity
+            ? snapshot.colabComputeUnits.map { ColabBalanceText.units($0, locale: locale) }
+            : nil
+        self.colabBalanceText = colabText
+        // KTD7: the tooltip and VoiceOver value name the balance after the windows.
+        let colabLines = colabText.map { ["\(ColabBalanceText.label) \($0) \(ColabBalanceText.term)"] } ?? []
+        self.tooltip = (lines.map(\.tooltip) + colabLines).joined(separator: "\n")
+        self.accessibilityValue = (lines.map(\.spoken) + colabLines).joined(separator: "; ")
+    }
+
+    /// KTD7: the Compact card's Colab column header.
+    public static let colabColumnTitle = "Colab"
+
+    /// KTD7: a Compact card header column's words. A card piece with a Colab column drops the
+    /// left/used term ("Gemini 5h") to make room for it; every other card keeps it ("5h left").
+    public static func columnHeader(
+        for kind: WindowKind, percentageMode: UsagePercentageMode, showsColabColumn: Bool
+    ) -> String {
+        let label = shortLabel(for: kind)
+        return showsColabColumn ? label : "\(label) \(percentageMode.term)"
     }
 
     /// One Compact cell under a header column. `ownLabel` is set when the window sits under a
@@ -330,20 +356,20 @@ public struct CompactAccountRowRecipe: Sendable, Equatable {
     }
 
     /// The Standard stack's windows in the popover's order: `appDisplaySnapshot(for:)` drops
-    /// Codex Spark counters unless the in-app switch is on, and Antigravity's 5-hour rows while
-    /// "Show 5-hour windows" is off, then `fiveHourFirst()` leads with
+    /// Codex Spark counters unless the in-app switch is on, and the Antigravity rows its
+    /// switches hide (`AntigravityRowVisibility`), then `fiveHourFirst()` leads with
     /// 5-hour, then weekly or the billing periods, then model rows — each group in slot
     /// order. Taking the first two of this list is KTD7's choice: 5-hour then weekly for
     /// Claude and Codex, both pools for Cursor, the period for Grok, slot order otherwise.
     static func visibleWindows(
         in snapshot: UsageSnapshot,
         showsCodexSparkCounters: Bool,
-        showsAntigravityFiveHourWindows: Bool = true
+        antigravityRowVisibility: AntigravityRowVisibility = .all
     ) -> [UsageWindow] {
         let ordered = AntigravityFiveHourWindows.visibleWindows(
             snapshot.fiveHourFirst().windows,
             providerID: snapshot.providerID,
-            showsFiveHourWindows: showsAntigravityFiveHourWindows
+            visibility: antigravityRowVisibility
         )
         guard snapshot.providerID == .codex, !showsCodexSparkCounters else { return ordered }
         return ordered.filter { !$0.kind.isCodexSparkCounter }

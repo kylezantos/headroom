@@ -196,28 +196,6 @@ struct DirectSyncContractTests {
         #expect(pickedDifferent.content?.generation == 5)
     }
 
-    // MARK: - Menu Bar Pill Strip Model (P0-1)
-
-    @Test("PhoneMenuBarStripModel picks each provider's main account lowest remaining window")
-    func menuBarStripPillsSelectClosestToLimit() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let sourceID = UUID().uuidString.lowercased()
-        let resolved = try resolveBundle(makeSampleBundle(sourceID: sourceID, generation: 1, now: now), now: now)
-        let content = try #require(resolved.content)
-
-        let leftPills = PhoneMenuBarStripModel.pills(
-            from: content, percentageMode: .remaining, showsSparkWindows: true, surfaceDimmed: false, now: now)
-        #expect(leftPills.count == 1)
-        #expect(leftPills[0].providerID == "claude")
-        #expect(leftPills[0].percentRemaining == 42)
-        #expect(leftPills[0].percentageText == "42%")
-        #expect(leftPills[0].severity == .low)
-
-        let usedPills = PhoneMenuBarStripModel.pills(
-            from: content, percentageMode: .used, showsSparkWindows: true, surfaceDimmed: false, now: now)
-        #expect(usedPills[0].percentageText == "58%")
-    }
-
     @Test("orderedCandidateEndpoints always prefers Tailscale routes over a previously used LAN IP")
     func tailscaleRoutesStayAheadOfSavedLAN() {
         let profile = DirectSyncPairedProfile(

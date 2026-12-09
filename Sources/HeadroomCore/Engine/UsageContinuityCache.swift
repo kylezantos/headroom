@@ -139,6 +139,10 @@ struct StoredSnapshot: Codable, Equatable, Sendable {
     /// key and drops it on rewrite. Stored as the raw string and mapped leniently, so a value
     /// a later build adds reads as nil here instead of failing the whole record on rollback.
     let planStatus: String?
+    /// The Antigravity card's Colab balance, so a relaunch or a failed poll keeps the line.
+    /// Optional, same schema: an earlier build has no key and drops it on rewrite. Colab's
+    /// running report is deliberately not stored (KTD2, R4).
+    let colabComputeUnits: Double?
 
     init(key: AccountKey, snapshot: UsageSnapshot) {
         self.key = key
@@ -152,6 +156,7 @@ struct StoredSnapshot: Codable, Equatable, Sendable {
         self.identityDigestVersion = identity?.digestVersion
         self.identityStrength = identity?.strength
         self.planStatus = snapshot.planStatus?.rawValue
+        self.colabComputeUnits = snapshot.colabComputeUnits
     }
 
     private var identity: AccountIdentityOutcome? {
@@ -177,6 +182,7 @@ struct StoredSnapshot: Codable, Equatable, Sendable {
         self.identityDigestVersion = nil
         self.identityStrength = nil
         self.planStatus = nil
+        self.colabComputeUnits = nil
     }
 
     var snapshot: UsageSnapshot? {
@@ -191,7 +197,8 @@ struct StoredSnapshot: Codable, Equatable, Sendable {
             capturedAt: capturedAt,
             freshness: .stale(.transient("Last known usage — refreshing")),
             identity: identity,
-            planStatus: planStatus.flatMap(UsageSnapshot.PlanStatus.init(rawValue:))
+            planStatus: planStatus.flatMap(UsageSnapshot.PlanStatus.init(rawValue:)),
+            colabComputeUnits: colabComputeUnits
         )
     }
 }
@@ -394,7 +401,9 @@ enum UsageContinuityPolicy {
             capturedAt: cached.capturedAt,
             freshness: .stale(.transient("Last known usage — refreshing")),
             identity: cached.identity,
-            planStatus: cached.planStatus
+            planStatus: cached.planStatus,
+            // R4: a kept balance carries no running report; that described the earlier read.
+            colabComputeUnits: cached.colabComputeUnits
         )
     }
 
@@ -470,7 +479,10 @@ enum UsageContinuityPolicy {
             freshness: .stale(reason),
             identity: prior.identity,
             // KTD7: a failed poll says nothing about the plan, so the no-Go row survives it.
-            planStatus: prior.planStatus
+            planStatus: prior.planStatus,
+            // A failed Antigravity read keeps the last Colab balance, dimmed with the card,
+            // without its running report (R4).
+            colabComputeUnits: prior.colabComputeUnits
         )
     }
 
@@ -576,7 +588,10 @@ enum UsageContinuityPolicy {
             capturedAt: fresh.capturedAt,
             freshness: .live,
             identity: fresh.identity,
-            planStatus: fresh.planStatus
+            planStatus: fresh.planStatus,
+            colabComputeUnits: fresh.colabComputeUnits,
+            colabActiveRuntimes: fresh.colabActiveRuntimes,
+            colabUnitsPerHour: fresh.colabUnitsPerHour
         )
     }
 

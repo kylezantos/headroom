@@ -390,7 +390,9 @@ struct WidgetSnapshotProjectorTests {
             UsageWindow(kind: .other("Other 5h"), utilization: 90, resetsAt: reset),
             UsageWindow(kind: .other("Other weekly"), utilization: 40, resetsAt: reset),
         ]
-        func project(shows: Bool, context: WidgetProjectionContext = .localWidget) -> WidgetSnapshotEnvelope {
+        func project(
+            shows: Bool, showsOtherWeekly: Bool = true, context: WidgetProjectionContext = .localWidget
+        ) -> WidgetSnapshotEnvelope {
             WidgetSnapshotProjector.project(
                 snapshots: [
                     .antigravity: .live(.antigravity, windows: rows, at: now),
@@ -402,7 +404,8 @@ struct WidgetSnapshotProjectorTests {
                 displayNames: [.antigravity: "Antigravity", .codex: "Codex"],
                 renewalDate: { _ in nil },
                 widgetsEnabled: true,
-                showsAntigravityFiveHourWindows: shows,
+                antigravityRowVisibility: AntigravityRowVisibility(
+                    showsFiveHourWindows: shows, showsOtherWeeklyRow: showsOtherWeekly),
                 generatedAt: now,
                 context: context
             )
@@ -415,6 +418,15 @@ struct WidgetSnapshotProjectorTests {
             #expect(hidden.providers[1].windows.map(\.kind) == [.weekly])
             // The tightest row the widgets rank is a weekly one now.
             #expect(hidden.providers[0].windows.map(\.percentRemaining).min() == 60)
+
+            // R6: "Show Claude & GPT weekly row" off drops Other weekly and keeps the rest.
+            let noOtherWeekly = project(shows: true, showsOtherWeekly: false, context: context)
+            #expect(noOtherWeekly.providers[0].windows.map(\.kind)
+                == [.other("Gemini 5h"), .other("Gemini weekly"), .other("Other 5h")])
+            #expect(noOtherWeekly.providers[1].windows.map(\.kind) == [.weekly])
+
+            let bothOff = project(shows: false, showsOtherWeekly: false, context: context)
+            #expect(bothOff.providers[0].windows.map(\.kind) == [.other("Gemini weekly")])
         }
     }
 

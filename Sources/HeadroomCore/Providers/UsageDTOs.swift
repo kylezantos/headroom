@@ -156,6 +156,15 @@ struct CodexNamedWindowDTO: Decodable {
 
 struct OpenAICostsDTO: Decodable {
     let data: [CostBucketDTO]
+    /// Absent on the last page and in older fixtures, so both decode as "no more pages".
+    let hasMore: Bool?
+    let nextPage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case hasMore = "has_more"
+        case nextPage = "next_page"
+    }
 }
 
 struct AnthropicCostReportDTO: Decodable {

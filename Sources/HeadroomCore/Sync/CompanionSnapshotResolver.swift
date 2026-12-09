@@ -90,6 +90,14 @@ public struct CompanionResolvedAccount: Equatable, Sendable, Identifiable {
     /// Default-login plan KTD14: a last-known row for an account the Mac's default login
     /// left. Never the main account (R12); false for every v3 lift and older Mac.
     public var isRemembered: Bool = false
+    /// Colab refill plan KTD5 (R8, R9): the Antigravity account's Colab balance in whole
+    /// units, present only while the Mac's Colab switch is on. Nil for every v3 lift and for
+    /// a Mac that predates the field.
+    public var colabComputeUnits: Int? = nil
+    /// KTD6: the start of the next Colab refill day as the Mac computed it. The phone counts
+    /// calendar days to it in its own calendar and shows no countdown for a day before today
+    /// (`ColabBalanceRecipe`). Nil without a billing day, a balance, or a v4 source.
+    public var colabNextRefillDay: Date? = nil
 
     public var id: String { accountID ?? "main" }
     public var widgetWindows: [WidgetWindowSummary] { windows.map(\.summary) }
@@ -645,7 +653,9 @@ extension CompanionSnapshotResolver {
                 capturedAt: account.freshness == .unknown ? nil : account.capturedAt?.date,
                 windows: windows, isMain: isMain,
                 // R12: a main account is live by definition, so a flagged main is ignored.
-                isRemembered: account.isRemembered && !isMain)
+                isRemembered: account.isRemembered && !isMain,
+                colabComputeUnits: account.colabComputeUnits,
+                colabNextRefillDay: account.colabComputeUnits == nil ? nil : account.colabNextRefillDay?.date)
         }
 
         // MARK: v3 lift (rule 7)

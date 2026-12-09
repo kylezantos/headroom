@@ -31,6 +31,10 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         static let showCodexSparkCountersInApp = "showCodexSparkCountersInApp"
         static let showCodexSparkCountersInWidgets = "showCodexSparkCountersInWidgets"
         static let showsAntigravityFiveHourWindows = "showsAntigravityFiveHourWindows"
+        static let showsAntigravityOtherWeeklyRow = "showsAntigravityOtherWeeklyRow"
+        static let showsAntigravityColabCredits = "showsAntigravityColabCredits"
+        static let antigravityColabCommands = "antigravityColabCommands"
+        static let antigravityColabBillingDays = "antigravityColabBillingDays"
         static let antigravityStoppedClient = "antigravityStoppedClient"
         static let antigravitySignedOut = "antigravitySignedOut"
         static let syncToIPhoneEnabled = "syncToIPhoneEnabled"
@@ -285,14 +289,88 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
     }
 
     /// Default **on**: Antigravity's "Gemini 5h" and "Other 5h" rows show until the user
-    /// turns them off. The weekly rows always show. One switch for every surface: the
-    /// popover, the menu bar, widgets, the phone and reminders.
+    /// turns them off. One switch for every surface: the popover, the menu bar, widgets, the
+    /// phone and reminders.
     public var showsAntigravityFiveHourWindows: Bool {
         get {
             guard defaults.object(forKey: Key.showsAntigravityFiveHourWindows) != nil else { return true }
             return defaults.bool(forKey: Key.showsAntigravityFiveHourWindows)
         }
         nonmutating set { defaults.set(newValue, forKey: Key.showsAntigravityFiveHourWindows) }
+    }
+
+    /// Default **on**: "Show Claude & GPT weekly row", Antigravity's "Other weekly" row, for
+    /// people who never use that pool (R6). The same surfaces as the 5-hour switch. Gemini
+    /// weekly always shows.
+    public var showsAntigravityOtherWeeklyRow: Bool {
+        get {
+            guard defaults.object(forKey: Key.showsAntigravityOtherWeeklyRow) != nil else { return true }
+            return defaults.bool(forKey: Key.showsAntigravityOtherWeeklyRow)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Key.showsAntigravityOtherWeeklyRow) }
+    }
+
+    /// KTD1: both Antigravity row switches as the one value every filtering site takes.
+    public var antigravityRowVisibility: AntigravityRowVisibility {
+        AntigravityRowVisibility(
+            showsFiveHourWindows: showsAntigravityFiveHourWindows,
+            showsOtherWeeklyRow: showsAntigravityOtherWeeklyRow)
+    }
+
+    /// Default **off**: Headroom never runs `colab` until the user turns this on. When on, each
+    /// Antigravity card shows its Google account's Colab compute-unit balance as a number line
+    /// (`UsageSnapshot.colabComputeUnits`). Colab reports a balance with no limit and no reset,
+    /// so it is never a meter, a window, a menu-bar value or a reminder.
+    public var showsAntigravityColabCredits: Bool {
+        get { defaults.bool(forKey: Key.showsAntigravityColabCredits) }
+        nonmutating set { defaults.set(newValue, forKey: Key.showsAntigravityColabCredits) }
+    }
+
+    /// The `colab` command each Antigravity account reads its GPU credits with, keyed by
+    /// account ID. Each Google account has its own Colab login, so an extra account names its
+    /// own command (for example a wrapper that keeps its login in its own Keychain item). The
+    /// built-in account uses `colab` when it has no entry; an extra account with no entry
+    /// shows no Colab line rather than another account's balance.
+    public func antigravityColabCommand(for accountID: AccountID) -> String? {
+        let commands = defaults.dictionary(forKey: Key.antigravityColabCommands) as? [String: String]
+        let value = commands?[accountID.raw]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value?.isEmpty == false ? value : nil
+    }
+
+    public func setAntigravityColabCommand(_ command: String?, for accountID: AccountID) {
+        var commands = (defaults.dictionary(forKey: Key.antigravityColabCommands) as? [String: String]) ?? [:]
+        let trimmed = command?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty { commands[accountID.raw] = trimmed } else { commands[accountID.raw] = nil }
+        if commands.isEmpty { defaults.removeObject(forKey: Key.antigravityColabCommands) }
+        else { defaults.set(commands, forKey: Key.antigravityColabCommands) }
+    }
+
+    /// The day of the month each Antigravity account's Google account gets its Colab grant,
+    /// typed by the user and keyed by account ID (KTD3, Colab refill plan). The only source of
+    /// the Colab line's refill countdown: Colab reports no date. Values outside 1...31 are
+    /// never stored and never read.
+    public var antigravityColabBillingDays: [AccountID: Int] {
+        var days: [AccountID: Int] = [:]
+        for (raw, day) in storedColabBillingDays {
+            if let valid = ColabRefillSchedule.validDay(day) { days[AccountID(raw)] = valid }
+        }
+        return days
+    }
+
+    public func antigravityColabBillingDay(for accountID: AccountID) -> Int? {
+        ColabRefillSchedule.validDay(storedColabBillingDays[accountID.raw])
+    }
+
+    /// Nil or a day outside 1...31 clears the entry.
+    public func setAntigravityColabBillingDay(_ day: Int?, for accountID: AccountID) {
+        var days = storedColabBillingDays
+        days[accountID.raw] = ColabRefillSchedule.validDay(day)
+        if days.isEmpty { defaults.removeObject(forKey: Key.antigravityColabBillingDays) }
+        else { defaults.set(days, forKey: Key.antigravityColabBillingDays) }
+    }
+
+    private var storedColabBillingDays: [String: Int] {
+        (defaults.dictionary(forKey: Key.antigravityColabBillingDays) as? [String: Int]) ?? [:]
     }
 
     /// The Antigravity safety stop (`AntigravityCaptureFailure.unsupportedClient`), encoded by

@@ -21,11 +21,11 @@ struct AntigravityHeadlineTests {
             AntigravityBucket(pool: .claudeAndGPT, window: .fiveHour, remainingFraction: 0.10, resetsAt: now.addingTimeInterval(2 * hour)),
         ])
         return UsageSnapshot(
-            providerID: .antigravity, windows: windows, planLabel: "1,200 credits", capturedAt: now, freshness: .live)
+            providerID: .antigravity, windows: windows, planLabel: nil, capturedAt: now, freshness: .live)
     }
 
     private func envelope(
-        _ context: WidgetProjectionContext, showsFiveHourWindows: Bool = true
+        _ context: WidgetProjectionContext, showsFiveHourWindows: Bool = true, showsOtherWeeklyRow: Bool = true
     ) -> WidgetSnapshotEnvelope {
         WidgetSnapshotProjector.project(
             snapshots: [.antigravity: snapshot],
@@ -33,7 +33,8 @@ struct AntigravityHeadlineTests {
             displayNames: [.antigravity: "Antigravity"],
             renewalDate: { _ in nil },
             widgetsEnabled: true,
-            showsAntigravityFiveHourWindows: showsFiveHourWindows,
+            antigravityRowVisibility: AntigravityRowVisibility(
+                showsFiveHourWindows: showsFiveHourWindows, showsOtherWeeklyRow: showsOtherWeeklyRow),
             generatedAt: now,
             context: context
         )
@@ -79,6 +80,26 @@ struct AntigravityHeadlineTests {
         }
     }
 
+    /// Both switches off: Gemini weekly is the only row left, so every widget style and the
+    /// Lock Screen headline it even though Other weekly had less left.
+    @Test(arguments: [WidgetProjectionContext.localWidget, .phoneSync(attention: [:])])
+    func widgetsHeadlineGeminiWeeklyWhileBothSwitchesAreOff(_ context: WidgetProjectionContext) throws {
+        let hidden = envelope(context, showsFiveHourWindows: false, showsOtherWeeklyRow: false)
+        let provider = try #require(hidden.providers.first)
+        #expect(provider.windows.map(\.kind) == [.other("Gemini weekly")])
+        for style in WidgetLayoutStyle.allCases {
+            let small = WidgetStyleRecipe(style: style, family: .small, envelope: hidden)
+            #expect(small.providers.first?.primary?.kind == .other("Gemini weekly"), "\(style)")
+        }
+        for family in LockScreenWidgetFamily.allCases {
+            let lock = LockScreenWidgetRecipe(
+                style: .liquidLevel, family: family, providerChoice: .antigravity,
+                state: .content(envelope(.phoneSync(attention: [:]), showsFiveHourWindows: false, showsOtherWeeklyRow: false)),
+                now: now)
+            #expect(lock.slots.first?.primary.window?.kind == .other("Gemini weekly"), "\(family)")
+        }
+    }
+
     @Test(arguments: LockScreenWidgetFamily.allCases)
     func lockScreenHeadlinesTheTightestRow(_ family: LockScreenWidgetFamily) {
         for choice in [LockScreenProviderChoice.automatic, .antigravity] {
@@ -121,6 +142,11 @@ struct AntigravityHeadlineTests {
         store.setShowsAntigravityFiveHourWindows(false)
         #expect(store.resolvedMenuBarWindowKind(for: .antigravity) == .other("Other weekly"))
         #expect(store.menuBarSummary.text == "50%")
+
+        // Both switches off: the pill follows Gemini weekly, the only row left.
+        store.setShowsAntigravityOtherWeeklyRow(false)
+        #expect(store.resolvedMenuBarWindowKind(for: .antigravity) == .other("Gemini weekly"))
+        #expect(store.menuBarSummary.text == "60%")
     }
 
     @Test func siriSpeaksTheTightestRowFirst() throws {
@@ -128,7 +154,7 @@ struct AntigravityHeadlineTests {
             CompanionResolvedWindow(summary: $0.widgetSummary, isSpark: $0.isSpark)
         }
         let account = CompanionResolvedAccount(
-            accountID: "primary", title: "Antigravity", planName: "1,200 credits", freshness: .live, attention: nil,
+            accountID: "primary", title: "Antigravity", planName: nil, freshness: .live, attention: nil,
             bankedResets: nil, capturedAt: now, windows: rows, isMain: true)
         let provider = CompanionResolvedProvider(
             id: ProviderID.antigravity.raw, displayName: "Antigravity", source: .v4(.manifestDigestMatched),

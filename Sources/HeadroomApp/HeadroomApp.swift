@@ -388,9 +388,9 @@ enum Entry {
         semaphore.wait()
     }
 
-    /// `--probe-antigravity`: one read through the official `agy` CLI's no-turn `/usage` and
-    /// `/credits` answers. Prints the parsed rows, the credits badge, or the outcome name with
-    /// its stage or cause only: never raw output, stderr, an email or anything identifying.
+    /// `--probe-antigravity`: one read through the official `agy` CLI's no-turn `/usage`
+    /// answer. Prints the parsed rows or the outcome name with its stage or cause only: never
+    /// raw output, stderr, an email or anything identifying.
     private static func runAntigravityProbe() {
         print("agy CLI: \(AntigravityCLI.resolveExecutable() == nil ? "missing" : "available")")
         let semaphore = DispatchSemaphore(value: 0)
@@ -414,7 +414,6 @@ enum Entry {
                     let remaining = String(format: "%.2f", 100 - window.utilization)
                     print("  • \(window.kind.shortLabel)  \(remaining)% remaining  \(reset)")
                 }
-                print("  credits badge: \(snapshot.planLabel ?? "none")")
             case .failed(let failure):
                 let detail: String
                 switch failure {
@@ -1215,6 +1214,9 @@ enum AppComposition {
                 useItUpLedger: UseItUpLedger(defaults: launchDefaults),
                 bankedResetBaseline: BankedResetNotificationBaseline(defaults: launchDefaults)
             ),
+            // System uptime stops while the Mac sleeps, so a night asleep is never read as
+            // a polling gap or as probe busy time.
+            awakeTime: { ProcessInfo.processInfo.systemUptime },
             widgetExporter: widgetExporter(),
             phoneSyncExporter: phoneSyncExporter()
         )
@@ -1299,6 +1301,8 @@ enum AppComposition {
         prefs.meterStyle = meterStyle
         prefs.accountTitleInk = demoAccountTitleInk()
         prefs.accountLayout = demoAccountLayout()
+        prefs.showsAntigravityOtherWeeklyRow = demoShowsAntigravityOtherWeeklyRow()
+        demoSeedColab(prefs, scenario: scenario)
         prefs.useEmailAsAccountName = ProcessInfo.processInfo.arguments.contains("--email-account-names")
         prefs.expandAccountsHorizontally = !ProcessInfo.processInfo.arguments.contains("--vertical-accounts")
         prefs.showMenuBarPercentage = true
@@ -1441,6 +1445,21 @@ enum AppComposition {
               let layout = AccountLayout(rawValue: arguments[index + 1])
         else { return .standard }
         return layout
+    }
+
+    /// `--hide-antigravity-other-weekly`: poses "Show Claude & GPT weekly row" off (R6) in the
+    /// demos and harnesses. Absent reseeds the default (on), as `demoMeterStyle` does.
+    static func demoShowsAntigravityOtherWeeklyRow(arguments: [String] = CommandLine.arguments) -> Bool {
+        !arguments.contains("--hide-antigravity-other-weekly")
+    }
+
+    /// Colab refill plan U3: `six-providers` poses the Colab line, so the demo and the render
+    /// harness turn "Show Colab GPU balance" on and type the built-in account's billing day.
+    /// Every other scenario keeps the default (off, no day).
+    static func demoSeedColab(_ prefs: Preferences, scenario: DemoFixture.MultiAccountScenario) {
+        guard scenario == .sixProviders else { return }
+        prefs.showsAntigravityColabCredits = true
+        prefs.setAntigravityColabBillingDay(DemoFixture.antigravityColabBillingDay, for: .primary)
     }
 
     /// One provider instance per configured account, in registry order (built-in first).
@@ -1617,7 +1636,18 @@ enum AppComposition {
         guard let home = ProviderAccountConfiguration.make(for: account).antigravityHome else {
             return UnavailableAccountProvider(account: account)
         }
-        return AntigravityProvider(source: antigravityUsageSource, accountID: account.id, home: home)
+        let preferences = Preferences(defaults: launchDefaults)
+        let accountID = account.id
+        return AntigravityProvider(
+            source: antigravityUsageSource,
+            accountID: account.id,
+            home: home,
+            gpuCreditsSource: ColabCLIGPUCreditsSource(
+                command: { preferences.antigravityColabCommand(for: accountID) },
+                isBuiltIn: account.isBuiltIn
+            ),
+            showsColabCredits: { preferences.showsAntigravityColabCredits }
+        )
     }
 
     private static func apiSpendProviders(credentials: CredentialStore) -> [any APISpendProvider] {

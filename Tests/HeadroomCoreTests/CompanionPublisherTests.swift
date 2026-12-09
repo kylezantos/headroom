@@ -881,6 +881,185 @@ struct CompanionPublisherTests {
         #expect(CompanionPublishImage.fingerprint(ordinary) == CompanionPublishImage.fingerprint(try payload(remembered: false)))
         #expect(CompanionPublishImage.fingerprint(ordinary) != CompanionPublishImage.fingerprint(remembered))
     }
+
+    // MARK: Colab line (Colab refill plan KTD5)
+
+    /// The fingerprint of an Antigravity payload projected from a raw reading with the Colab
+    /// switch on, as the capture builds it.
+    static func colabFingerprint(
+        balance: Double, runtimes: Int? = nil, rate: Double? = nil, refill: Int64 = 864_000,
+        captured: Int64 = 0
+    ) throws -> String {
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity,
+            windows: [UsageWindow(kind: .other("Gemini weekly"), utilization: 20, resetsAt: F.date(9_000).date)],
+            planLabel: nil, capturedAt: F.date(captured).date, freshness: .live,
+            colabComputeUnits: balance, colabActiveRuntimes: runtimes, colabUnitsPerHour: rate)
+        let account = try #require(
+            CompanionPhoneProjection.account(
+                id: .primary, title: "Antigravity", snapshot: snapshot, attention: nil,
+                carriesColab: true, colabNextRefillDay: F.date(refill).date))
+        return CompanionPublishImage.fingerprint(
+            try CompanionProviderPayload(
+                sourceID: F.macA, providerID: "antigravity", payloadGeneration: 1, mode: .subscription,
+                mainAccount: account))
+    }
+
+    /// KTD5: a whole-unit balance change or a new refill day publishes; Colab's running report
+    /// and a fractional change inside the same whole unit never do, nor a new capture time.
+    @Test func onlyAWholeUnitOrRefillDayChangeChangesTheFingerprint() throws {
+        let base = try Self.colabFingerprint(balance: 120.9, runtimes: 1, rate: 13)
+        #expect(try Self.colabFingerprint(balance: 120.1, runtimes: 1, rate: 13) == base)
+        #expect(try Self.colabFingerprint(balance: 120.9, runtimes: 3, rate: 41.5) == base)
+        #expect(try Self.colabFingerprint(balance: 120.9) == base)
+        #expect(try Self.colabFingerprint(balance: 120.9, runtimes: 1, rate: 13, captured: 300) == base)
+        #expect(try Self.colabFingerprint(balance: 119.99, runtimes: 1, rate: 13) != base)
+        #expect(try Self.colabFingerprint(balance: 120.9, runtimes: 1, rate: 13, refill: 864_000 + 86_400) != base)
+    }
+
+    /// One 30-minute run of the seven-provider multi-20 envelope at a 2-minute interval, as
+    /// `sevenProvidersAtMultiTwenty…` runs it, except that each Antigravity account is read
+    /// once a pass in its own slot instead of every second. With `colab` on, every Antigravity
+    /// account has a runtime running and its balance drops one whole unit on every read.
+    struct ColabRateRun {
+        let merges: Int
+        let total: Int
+        let average: Double
+        let busiestMinute: Int
+        let largestFlush: Int
+        let antigravityWrites: Int
+        /// The Antigravity main account's balance in the last written key.
+        let publishedColab: Int?
+    }
+
+    static func colabRateRun(antigravityAccounts: Int, colab: Bool) async -> ColabRateRun {
+        let h = Harness()
+        await h.bindHeartbeat()
+        var captured: [String: [Int64]] = [:]
+        var remaining: [String: [Double]] = [:]
+        let ids = ["claude", "codex", "grok", "opencode"]
+        for id in ids {
+            captured[id] = Array(repeating: 0, count: 20)
+            remaining[id] = (0..<20).map { Double($0) + 10 }
+        }
+        var agyCaptured = Array(repeating: Int64(0), count: antigravityAccounts)
+        var agyBalance = (0..<antigravityAccounts).map { 5_000.6 - Double($0) * 37 }
+        func extraRows(_ id: String) -> [CompanionSlimWindow] {
+            switch id {
+            case "codex": [Self.row(.other, name: "GPT-5.3-Codex-Spark 5h", spark: true)]
+            case "opencode":
+                [F.window(.billingPeriod, name: "Monthly", duration: 2_592_000, remaining: 70, utilization: 30)]
+            default: []
+            }
+        }
+        func antigravity(_ i: Int) -> CompanionAccountSummary {
+            try! CompanionAccountSummary(
+                id: i == 0 ? "primary" : "antigravity-\(i)", title: "Account \(i + 1)",
+                capturedAt: F.date(agyCaptured[i]),
+                windows: [Self.row(.other, name: "Gemini 5h", remaining: 63), Self.row(.other, name: "Gemini weekly", remaining: 40)],
+                colabComputeUnits: colab ? CompanionPhoneProjection.colabWholeUnits(agyBalance[i]) : nil,
+                colabNextRefillDay: colab ? F.date(864_000) : nil)
+        }
+        func state(at t: Int64) -> CompanionPublishCapture {
+            var providers = ids.map { id in
+                let accounts = (0..<20).map { i in
+                    Self.account(
+                        i == 0 ? "primary" : "\(id)-\(i)", title: "Account \(i + 1)",
+                        captured: captured[id]![i], remaining: remaining[id]![i], extraRows: extraRows(id))
+                }
+                return Self.provider(id, main: accounts[0], extras: Array(accounts.dropFirst()))
+            }
+            providers.insert(Self.provider("cursor", main: Self.account(captured: t)), at: 3)
+            providers.insert(Self.provider("copilot", main: Self.account(captured: t)), at: 4)
+            let agy = (0..<antigravityAccounts).map(antigravity)
+            providers.append(Self.provider("antigravity", main: agy[0], extras: Array(agy.dropFirst())))
+            return Self.capture(at: t, providers: providers)
+        }
+        await h.submit(state(at: 0))
+        h.store.clearLog()
+
+        let engineSlots = ids.count * 20
+        let cycle = engineSlots + 2 + antigravityAccounts
+        var setsPerMinute: [Int] = []
+        var lastCount = 0
+        var flushSizes: [Int] = []
+        var before = 0
+        var merges = 0
+        for second in 1...1_800 {
+            let t = Int64(second)
+            let due = second * cycle / 120
+            if merges < due {
+                while merges < due {
+                    let slot = merges % cycle
+                    merges += 1
+                    if slot < engineSlots {
+                        let id = ids[slot / 20]
+                        let index = slot % 20
+                        captured[id]![index] = t
+                        if merges % 3 != 0 { remaining[id]![index] = Double((merges * 7) % 100) }
+                    } else if slot >= engineSlots + 2 {
+                        // A runtime burning about 30 units an hour drops one whole unit a read.
+                        let index = slot - engineSlots - 2
+                        agyCaptured[index] = t
+                        agyBalance[index] -= 1
+                    }
+                }
+                h.state = state(at: t)
+                await h.advance(1)
+                await h.submit(state(at: t))
+            } else {
+                await h.advance(1)
+            }
+            let count = h.store.setCount
+            if count > before { flushSizes.append(count - before) }
+            before = count
+            if second % 60 == 0 {
+                setsPerMinute.append(count - lastCount)
+                lastCount = count
+            }
+        }
+        var agyWrites = 0
+        for case .set(let key) in h.store.operations where key == CompanionSyncKeys.provider("antigravity")! {
+            agyWrites += 1
+        }
+        return ColabRateRun(
+            merges: merges, total: h.store.setCount, average: Double(h.store.setCount) / 30,
+            busiestMinute: setsPerMinute.max() ?? 0, largestFlush: flushSizes.max() ?? 0,
+            antigravityWrites: agyWrites,
+            publishedColab: h.payload("antigravity")?.mainAccount?.colabComputeUnits)
+    }
+
+    /// Plan risk (KTD5): with a Colab runtime running, the whole-unit balance changes on every
+    /// Antigravity read, so its key republishes more often, inside the existing 60 s
+    /// coalescing. Measured back to back without and with Colab: one Antigravity account (the
+    /// envelope AGENTS.md records) and twenty (every account running a runtime). The bounds
+    /// are the existing seven-provider ones: nine keys a flush and a minute, 6.5 a minute on
+    /// average. Measured: a balance only moves on its account's own read, which already
+    /// advances that account's capture time, and the publisher already rewrites a key once an
+    /// observation advances by the chosen interval, so the falling balance adds almost nothing
+    /// (none with one account, one Antigravity write in 30 minutes with twenty).
+    @Test func aRunningColabRuntimeStaysInsideTheExistingWriteBounds() async throws {
+        for accounts in [1, 20] {
+            let off = await Self.colabRateRun(antigravityAccounts: accounts, colab: false)
+            let on = await Self.colabRateRun(antigravityAccounts: accounts, colab: true)
+            for (label, run) in [("off", off), ("on", on)] {
+                print("COLAB-WRITE-RATE antigravityAccounts=\(accounts) colab=\(label) merges=\(run.merges) "
+                    + "total=\(run.total) average=\(run.average) max=\(run.busiestMinute) "
+                    + "maxFlush=\(run.largestFlush) antigravityKey=\(run.antigravityWrites)")
+                #expect(run.largestFlush <= 9)
+                #expect(run.busiestMinute <= 9)
+            }
+            print("COLAB-WRITE-RATE antigravityAccounts=\(accounts) added=\(on.average - off.average) per minute, "
+                + "antigravityKey +\(on.antigravityWrites - off.antigravityWrites) in 30 min")
+            #expect(on.average <= 6.5 && off.average <= 6.5)
+            #expect(on.antigravityWrites >= off.antigravityWrites)
+            // The run is not vacuous: the falling balance reached the phone key, and only with
+            // the switch on.
+            #expect(off.publishedColab == nil)
+            let published = try #require(on.publishedColab)
+            #expect(published < 5_000)
+        }
+    }
 }
 
 /// KTD22 / R35: the what-syncs footnote and the Mac status line.
@@ -889,7 +1068,7 @@ struct CompanionPrivacyCopyTests {
     @Test func whatSyncsNamesEveryWireCategoryAndClaimsNoEncryption() {
         let copy = CompanionPrivacyCopy.whatSyncs
         for phrase in [
-            "account names", "plan names", "usage", "reset times", "API spend",
+            "account names", "plan names", "usage", "reset times", "API spend", "Colab GPU",
             "display choices", "check-now requests", "random IDs for this Mac",
             "each iPhone or iPad", "your iCloud account’s sync",
             "If you use an email address as an account name, that address syncs as the name.",

@@ -28,15 +28,26 @@ and polling never sends a model prompt or spends your allowance.
   dashboard sessions.
 - **Antigravity** is off by default; turn it on in Settings → Accounts. The official `agy` CLI
   1.5.9 or newer reports the Gemini and Claude & GPT quota pools, each with 5-hour and weekly
-  windows, plus any AI-credits balance. Headroom reads only `/usage` and `/credits` and checks
-  that each answer used no model turn or tokens. “Show 5-hour windows” in Settings → Appearance
-  applies across the popover, menu bar, widgets, iPhone and reminders. A signed-out read opens no
+  windows. Headroom reads only `/usage` and checks that each answer used no model turn or
+  tokens. `agy` names no plan, so the Antigravity card shows no plan label. “Show 5-hour windows” and “Show Claude & GPT
+  weekly row” in Settings → Appearance apply across the popover, menu bar, widgets, iPhone and
+  reminders. A signed-out read opens no
   sign-in page; Headroom then waits for Refresh, the row’s Try Again or a sign-in through
   Headroom. The CLI starts configured MCP servers and writes its own local logs during checks.
   Headroom reads no Keychain item and not your main Antigravity sign-in; for an added account it
   reads only the email from the sign-in file `agy` saved in Headroom's folder. These are
   Antigravity allowances,
   not Gemini app, Gemini CLI or Gemini API usage.
+  “Show Colab GPU balance” in Settings → Appearance (off by default) adds your Google Colab
+  compute-unit balance under each Antigravity account, read with the official `colab`
+  command-line tool: a line in the Standard card and a “Colab” column in Compact on the Mac, and
+  a line on the iPhone app's Antigravity card. Colab reports a balance with no limit or reset, so
+  it shows as a number with no meter and never reaches the menu bar, widgets or reminders. If you
+  type your plan's billing day for an account, the line also counts the days to the next monthly
+  grant (“3d”, “today”); Colab doesn't report that date, so Headroom never guesses it. Hovering
+  the line on the Mac says when the units refill and, while a runtime runs, Colab's own running
+  report. An added Antigravity account needs its own `colab` command, set under “Colab command
+  per account”.
 - **GitHub Copilot** is off by default; turn it on in Settings → Accounts. It shows one monthly
   AI credit meter for the account signed in to the official `copilot` CLI. Headroom asks the
   CLI's local server for the monthly allowance (no prompt, no session, no credits spent) and

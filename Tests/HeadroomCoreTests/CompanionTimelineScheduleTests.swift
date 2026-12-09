@@ -33,6 +33,28 @@ struct CompanionTimelineScheduleTests {
                                  largestEffectiveIntervalSeconds: interval, isV3Only: v3Only)
     }
 
+    // MARK: Past-reset entries cover every synced provider
+
+    @Test func aProviderOutsideTheHomeSelectionStillGetsItsPastResetEntry() {
+        // A Lock Screen widget pinned to Cursor draws Cursor while the home widgets show
+        // Claude: Cursor's reset + grace entry must exist or its old number never hides.
+        let reset = Self.now.addingTimeInterval(4 * 60 * Self.minute)
+        let cursor = WidgetProviderSummary(
+            id: "cursor", displayName: "Cursor", planLabel: nil, freshness: .live,
+            windows: [Self.window(.weekly, deadline: reset, observedAt: Self.now)], renewalDate: nil)
+        let claude = WidgetProviderSummary(
+            id: "claude", displayName: "Claude", planLabel: nil, freshness: .live,
+            windows: [], renewalDate: nil)
+        let envelope = WidgetSnapshotEnvelope(
+            generatedAt: Self.now, status: .enabled, providers: [claude, cursor],
+            apiSpendProviders: [], widgetProviderSelection: ["claude"])
+        #expect(envelope.widgetProviders.map(\.id) == ["claude"])
+
+        let timeline = CompanionTimelineSchedule.timeline(for: envelope, freshness: nil, now: Self.now)
+
+        #expect(timeline.entryDates.contains(reset.addingTimeInterval(CompanionFreshnessRule.pastResetGrace)))
+    }
+
     // MARK: Dim moment (KTD15)
 
     @Test func aWidgetTimelineHasAnEntryAtTheWidgetDimMoment() {

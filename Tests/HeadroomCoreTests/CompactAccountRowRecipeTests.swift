@@ -30,7 +30,8 @@ struct CompactAccountRowRecipeTests {
         mode: UsagePercentageMode = .remaining,
         requiresStandardSection: Bool = false,
         showsCodexSparkCounters: Bool = true,
-        showsAntigravityFiveHourWindows: Bool = true
+        showsAntigravityFiveHourWindows: Bool = true,
+        showsAntigravityOtherWeeklyRow: Bool = true
     ) -> CompactAccountRowRecipe {
         CompactAccountRowRecipe(
             snapshot: snapshot,
@@ -39,7 +40,9 @@ struct CompactAccountRowRecipeTests {
             now: now,
             requiresStandardSection: requiresStandardSection,
             showsCodexSparkCounters: showsCodexSparkCounters,
-            showsAntigravityFiveHourWindows: showsAntigravityFiveHourWindows
+            antigravityRowVisibility: AntigravityRowVisibility(
+                showsFiveHourWindows: showsAntigravityFiveHourWindows,
+                showsOtherWeeklyRow: showsAntigravityOtherWeeklyRow)
         )
     }
 
@@ -138,6 +141,91 @@ struct CompactAccountRowRecipeTests {
         #expect(geminiOnly.overflowCount == 1)
     }
 
+    /// Colab refill plan AE7 (KTD7): an Antigravity row with a Colab balance carries the number
+    /// for the card's Colab column. It is not a window: the shown meters, the "+N" count and
+    /// the per-window tooltip lines are exactly the row's without it, and the balance joins
+    /// the tooltip and VoiceOver value as "Colab GPU 2,349 units".
+    @Test func antigravityColabBalanceSitsBesideTheMetersNotAmongThem() {
+        let reset = now.addingTimeInterval(2 * hour)
+        let windows = AntigravityProvider.windows(for: [
+            AntigravityBucket(pool: .gemini, window: .fiveHour, remainingFraction: 0.66, resetsAt: reset),
+            AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.79, resetsAt: reset),
+            AntigravityBucket(pool: .claudeAndGPT, window: .fiveHour, remainingFraction: 0.88, resetsAt: reset),
+            AntigravityBucket(pool: .claudeAndGPT, window: .weekly, remainingFraction: 0.42, resetsAt: reset),
+        ])
+        let english = Locale(identifier: "en_US")
+        func compact(_ snapshot: UsageSnapshot) -> CompactAccountRowRecipe {
+            CompactAccountRowRecipe(
+                snapshot: snapshot, meterStyle: .default, percentageMode: .remaining, now: now,
+                requiresStandardSection: false, showsCodexSparkCounters: false, locale: english)
+        }
+        let plain = compact(snapshot(.antigravity, windows))
+        let withColab = compact(UsageSnapshot(
+            providerID: .antigravity, windows: windows, planLabel: nil, capturedAt: now, freshness: .live,
+            colabComputeUnits: 2_349.9, colabActiveRuntimes: 1, colabUnitsPerHour: 13))
+
+        #expect(plain.colabBalanceText == nil)
+        #expect(withColab.colabBalanceText == "2,349")
+        #expect(withColab.shownWindows == plain.shownWindows)
+        #expect(withColab.shownWindows.count == CompactAccountRowRecipe.maximumShownWindows)
+        #expect(withColab.overflowCount == plain.overflowCount)
+        #expect(withColab.tooltip == plain.tooltip + "\nColab GPU 2,349 units")
+        #expect(withColab.accessibilityValue == plain.accessibilityValue + "; Colab GPU 2,349 units")
+        // No countdown and no running report reach the Compact row.
+        #expect(!withColab.tooltip.contains("Refills"))
+        #expect(!withColab.tooltip.contains("runtime"))
+    }
+
+    /// KTD15's limit slot ignores the balance: a window at its limit still takes its slot, and
+    /// a huge balance never displaces a meter.
+    @Test func colabBalanceNeverTakesALimitSlot() {
+        let windows = [
+            window(.other("Gemini 5h"), used: 30, resetIn: 2 * hour),
+            window(.other("Other 5h"), used: 100, resetIn: 2 * hour),
+        ]
+        let result = recipe(UsageSnapshot(
+            providerID: .antigravity, windows: windows, planLabel: nil, capturedAt: now, freshness: .live,
+            colabComputeUnits: 99_999))
+        #expect(result.shownWindows.map(\.window.kind) == [.other("Gemini 5h"), .other("Other 5h")])
+        #expect(result.overflowCount == 0)
+        #expect(result.colabBalanceText != nil)
+    }
+
+    /// R5: only Antigravity rows draw the column, and a row that falls back to Standard or is
+    /// still pending carries none.
+    @Test func colabBalanceIsAntigravityAndMetersOnly() {
+        let claude = recipe(UsageSnapshot(
+            providerID: .claude, windows: [window(.fiveHour, used: 20, resetIn: hour)], planLabel: nil,
+            capturedAt: now, freshness: .live, colabComputeUnits: 12))
+        #expect(claude.colabBalanceText == nil)
+        #expect(!claude.tooltip.contains("Colab"))
+
+        let pending = recipe(UsageSnapshot.pending(for: .antigravity).withColabComputeUnits(12))
+        #expect(pending.content == .skeleton)
+        #expect(pending.colabBalanceText == nil)
+
+        let fallback = recipe(
+            UsageSnapshot(
+                providerID: .antigravity, windows: [window(.other("Gemini 5h"), used: 20, resetIn: hour)],
+                planLabel: nil, capturedAt: now, freshness: .live, colabComputeUnits: 12),
+            requiresStandardSection: true)
+        #expect(fallback.colabBalanceText == nil)
+    }
+
+    /// KTD7: the header keeps "5h left" without a Colab column and drops the term with one.
+    @Test func columnHeadersDropTheirTermOnlyBesideAColabColumn() {
+        let gemini = WindowKind.other("Gemini 5h")
+        #expect(CompactAccountRowRecipe.columnHeader(for: gemini, percentageMode: .remaining, showsColabColumn: false)
+            == "Gemini 5h left")
+        #expect(CompactAccountRowRecipe.columnHeader(for: gemini, percentageMode: .used, showsColabColumn: false)
+            == "Gemini 5h used")
+        #expect(CompactAccountRowRecipe.columnHeader(for: gemini, percentageMode: .remaining, showsColabColumn: true)
+            == "Gemini 5h")
+        #expect(CompactAccountRowRecipe.columnHeader(for: .fiveHour, percentageMode: .remaining, showsColabColumn: false)
+            == "5h left")
+        #expect(CompactAccountRowRecipe.colabColumnTitle == "Colab")
+    }
+
     /// "Show 5-hour windows" off: the row shows both weekly rows, and the tooltip and
     /// VoiceOver stop naming the hidden 5-hour rows, as Standard hides them.
     @Test func antigravityFiveHourWindowsFollowTheStandardVisibilityRule() {
@@ -166,6 +254,29 @@ struct CompactAccountRowRecipeTests {
             window(.other("14d"), used: 1, resetIn: 3 * day),
         ]), showsAntigravityFiveHourWindows: false)
         #expect(grok.shownWindows.count == 2)
+    }
+
+    /// R6: "Show Claude & GPT weekly row" off. Other weekly is the Other pool's tighter row, so
+    /// it fills the Other cell until it is hidden; then the cell uses Other 5-hour, and the
+    /// tooltip stops naming Other weekly.
+    @Test func antigravityOtherPoolCellUsesOtherFiveHourWhileOtherWeeklyIsHidden() {
+        let reset = now.addingTimeInterval(2 * hour)
+        let windows = AntigravityProvider.windows(for: [
+            AntigravityBucket(pool: .gemini, window: .fiveHour, remainingFraction: 0.80, resetsAt: reset),
+            AntigravityBucket(pool: .gemini, window: .weekly, remainingFraction: 0.60, resetsAt: reset),
+            AntigravityBucket(pool: .claudeAndGPT, window: .fiveHour, remainingFraction: 0.50, resetsAt: reset),
+            AntigravityBucket(pool: .claudeAndGPT, window: .weekly, remainingFraction: 0.05, resetsAt: reset),
+        ])
+        let shown = recipe(snapshot(.antigravity, windows))
+        #expect(shown.shownWindows.map(\.window.kind) == [.other("Gemini weekly"), .other("Other weekly")])
+
+        let hidden = recipe(snapshot(.antigravity, windows), showsAntigravityOtherWeeklyRow: false)
+        #expect(hidden.shownWindows.map(\.window.kind) == [.other("Gemini weekly"), .other("Other 5h")])
+        #expect(hidden.shownWindows.map(\.shortLabel) == ["Gemini wk", "Other 5h"])
+        #expect(hidden.overflowCount == 1)
+        // One tooltip line per visible row: the hidden one is not named.
+        #expect(shown.tooltip.split(separator: "\n").count == 4)
+        #expect(hidden.tooltip.split(separator: "\n").count == 3)
     }
 
     /// The Compact header names each Antigravity column by pool and period, short enough for

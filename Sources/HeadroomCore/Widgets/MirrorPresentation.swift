@@ -367,6 +367,23 @@ extension CompanionCardPresentation {
         accountDimmed || surfaceDimmed
     }
 
+    /// Colab refill plan R8–R10 (KTD4, KTD6): the Antigravity account's Colab line, decided by
+    /// the same `ColabBalanceRecipe` the Mac card uses, or nil when the Mac published no balance
+    /// (its switch off, a v3 lift, an older Mac). Colab's running report never syncs, so the
+    /// line is the balance and the refill countdown only. The phone counts calendar days to
+    /// the Mac's refill day in its own calendar; a day before today has no countdown and no
+    /// refill sentence (the recipe drops both).
+    public static func colabRecipe(
+        for account: CompanionResolvedAccount, dimmed: Bool, now: Date,
+        calendar: Calendar = ColabRefillSchedule.calendar, locale: Locale = .current
+    ) -> ColabBalanceRecipe? {
+        guard let units = account.colabComputeUnits else { return nil }
+        return ColabBalanceRecipe(
+            balance: Double(units), activeRuntimes: nil, unitsPerHour: nil,
+            nextRefillDay: account.colabNextRefillDay, dimmed: dimmed, now: now,
+            calendar: calendar, locale: locale)
+    }
+
     /// AE6: "Reset at 2:00 PM · waiting for your Mac".
     public static func pastResetLine(
         _ resetAt: Date, now: Date, timeZone: TimeZone = .current, locale: Locale = .current

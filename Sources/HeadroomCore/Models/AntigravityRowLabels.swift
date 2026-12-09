@@ -41,25 +41,53 @@ enum AntigravityRowLabels {
     }
 }
 
-/// The "Show 5-hour windows" switch for Antigravity (`UsageStore.showsAntigravityFiveHourWindows`).
-/// A row is a 5-hour Antigravity row only when the snapshot is Antigravity's and its stored
-/// label parses as a 5-hour pool row, so no other provider's row can be hidden by a label
-/// that happens to match. Every surface filters through `visibleWindows`, so the popover,
-/// Compact rows, the menu bar, widgets, the phone and reminders agree on what is hidden.
-public enum AntigravityFiveHourWindows {
-    public static func isFiveHourRow(_ kind: WindowKind, providerID: ProviderID) -> Bool {
-        guard providerID == .antigravity, case .other(let label) = kind else { return false }
-        return AntigravityRowLabels.parse(label)?.window == .fiveHour
+/// KTD1: Antigravity's two row switches as one value, "Show 5-hour windows"
+/// (`UsageStore.showsAntigravityFiveHourWindows`) and "Show Claude & GPT weekly row"
+/// (`UsageStore.showsAntigravityOtherWeeklyRow`). Every surface that filters Antigravity's rows
+/// takes this one value, so a new switch is one more field here rather than a second Bool
+/// through every site. Rows are matched by stored label ("Other weekly"), never display text,
+/// and only on Antigravity's snapshot, so no other provider's row can be hidden by a label
+/// that happens to match.
+public struct AntigravityRowVisibility: Sendable, Equatable, Hashable {
+    public var showsFiveHourWindows: Bool
+    /// The Claude and GPT pool's weekly row (stored as "Other weekly").
+    public var showsOtherWeeklyRow: Bool
+
+    public init(showsFiveHourWindows: Bool = true, showsOtherWeeklyRow: Bool = true) {
+        self.showsFiveHourWindows = showsFiveHourWindows
+        self.showsOtherWeeklyRow = showsOtherWeeklyRow
     }
 
-    /// `windows` without Antigravity's 5-hour rows while the switch is off. The 5-hour rows
-    /// are hidden only while some remaining row has a usable number: when every other row is
-    /// unavailable or has no finite percentage (or there is none), every row stays.
+    /// Both switches on, the unset default: every row shows.
+    public static let all = AntigravityRowVisibility()
+
+    public var hidesAnyRow: Bool { !showsFiveHourWindows || !showsOtherWeeklyRow }
+
+    /// Whether a switch hides this row. The fallback that keeps rows with a number on screen
+    /// lives in `AntigravityFiveHourWindows.visibleWindows`, not here.
+    public func hides(_ kind: WindowKind, providerID: ProviderID) -> Bool {
+        guard providerID == .antigravity, case .other(let label) = kind,
+              let row = AntigravityRowLabels.parse(label)
+        else { return false }
+        switch row.window {
+        case .fiveHour: return !showsFiveHourWindows
+        case .weekly: return row.pool == .other && !showsOtherWeeklyRow
+        }
+    }
+}
+
+/// Antigravity's row switches applied to a reading (`AntigravityRowVisibility`). Every surface
+/// filters through `visibleWindows`, so the popover, Compact rows, the menu bar, widgets, the
+/// phone and reminders agree on what is hidden.
+public enum AntigravityFiveHourWindows {
+    /// `windows` without the rows `visibility` hides. R7: rows are hidden only while some
+    /// remaining row has a usable number: when every remaining row is unavailable or has no
+    /// finite percentage (or there is none), every row stays.
     public static func visibleWindows(
-        _ windows: [UsageWindow], providerID: ProviderID, showsFiveHourWindows: Bool
+        _ windows: [UsageWindow], providerID: ProviderID, visibility: AntigravityRowVisibility
     ) -> [UsageWindow] {
-        guard providerID == .antigravity, !showsFiveHourWindows else { return windows }
-        let kept = windows.filter { !isFiveHourRow($0.kind, providerID: providerID) }
+        guard providerID == .antigravity, visibility.hidesAnyRow else { return windows }
+        let kept = windows.filter { !visibility.hides($0.kind, providerID: providerID) }
         return kept.contains(where: hasUsableNumber) ? kept : windows
     }
 
@@ -67,10 +95,9 @@ public enum AntigravityFiveHourWindows {
         !window.freshness.isUnavailable && window.utilization.isFinite
     }
 
-    public static func visibleSnapshot(_ snapshot: UsageSnapshot, showsFiveHourWindows: Bool) -> UsageSnapshot {
-        guard snapshot.providerID == .antigravity, !showsFiveHourWindows else { return snapshot }
-        let windows = visibleWindows(
-            snapshot.windows, providerID: snapshot.providerID, showsFiveHourWindows: false)
+    public static func visibleSnapshot(_ snapshot: UsageSnapshot, visibility: AntigravityRowVisibility) -> UsageSnapshot {
+        guard snapshot.providerID == .antigravity, visibility.hidesAnyRow else { return snapshot }
+        let windows = visibleWindows(snapshot.windows, providerID: snapshot.providerID, visibility: visibility)
         return windows.count == snapshot.windows.count ? snapshot : snapshot.replacingWindows(windows)
     }
 }

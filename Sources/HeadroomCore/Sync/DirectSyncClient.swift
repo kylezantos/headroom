@@ -12,7 +12,11 @@ public enum DirectSyncClientError: Error, Equatable, Sendable {
     case rateLimited(retryAfterSeconds: Int?)
     case funnelForbidden
     case snapshotUnavailable
-    case httpError(statusCode: Int, message: String)
+    /// Any other error response. `code` is the server's stable error category, used only to
+    /// pick fixed phone copy; the server's `message` is never kept or shown.
+    case httpError(statusCode: Int, code: String?)
+    /// The pairing key could not be written to this device's Keychain.
+    case pairingKeyNotSaved
     case localNetworkDenied
     case unreachable(String)
 
@@ -40,8 +44,17 @@ public enum DirectSyncClientError: Error, Equatable, Sendable {
             "Headroom refuses Tailscale Funnel traffic. Use your private tailnet address instead."
         case .snapshotUnavailable:
             "Your Mac hasn’t published a reading yet. Try again in a moment."
-        case .httpError(_, let message):
-            message.isEmpty ? "Your Mac returned an unexpected response." : message
+        case .httpError(_, let code):
+            switch code {
+            case "too_many_streams":
+                "Your Mac is sending to too many devices right now. Try again in a moment."
+            case "bad_request", "invalid_request", "not_found", "payload_too_large", "headers_too_large":
+                "Your Mac didn’t understand the request. Update Headroom on your Mac and iPhone."
+            default:
+                "Your Mac returned an unexpected response."
+            }
+        case .pairingKeyNotSaved:
+            "Couldn’t save the pairing key on this device."
         case .localNetworkDenied:
             "Local Network access is off for Headroom. Allow it in iOS Settings or use Tailscale."
         case .unreachable:
@@ -185,7 +198,7 @@ public final class DirectSyncClient: Sendable {
         let (data, http) = try await perform(request)
         try validateStatus(http, data: data)
         guard let descriptor = try? JSONDecoder().decode(DirectSyncEnvironmentDescriptor.self, from: data) else {
-            throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "Unreadable Mac descriptor.")
+            throw DirectSyncClientError.httpError(statusCode: http.statusCode, code: nil)
         }
         guard descriptor.protocolVersion == DirectSyncProtocol.protocolVersion else {
             throw DirectSyncClientError.incompatibleProtocol(descriptor.protocolVersion)
@@ -217,7 +230,7 @@ public final class DirectSyncClient: Sendable {
         let (data, http) = try await perform(request)
         try validateStatus(http, data: data)
         guard let decoded = try? JSONDecoder().decode(DirectSyncPairExchangeResponse.self, from: data) else {
-            throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "Unreadable pairing response.")
+            throw DirectSyncClientError.httpError(statusCode: http.statusCode, code: nil)
         }
         let endpoint = DirectSyncEndpoint(
             kind: DirectSyncPairingURL.inferredRouteKind(for: normalizedBase),
@@ -240,7 +253,7 @@ public final class DirectSyncClient: Sendable {
             let (data, http) = try await self.perform(request)
             try self.validateStatus(http, data: data)
             guard let decoded = try? JSONDecoder().decode(DirectSyncHealthResponse.self, from: data) else {
-                throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "Unreadable health response.")
+                throw DirectSyncClientError.httpError(statusCode: http.statusCode, code: nil)
             }
             guard decoded.sourceID == pairedSourceID else { throw Self.otherMacAnswered }
             return decoded
@@ -260,7 +273,7 @@ public final class DirectSyncClient: Sendable {
             let (data, http) = try await self.perform(request)
             try self.validateStatus(http, data: data)
             guard let decoded = try? JSONDecoder().decode(DirectSyncSnapshotBundle.self, from: data) else {
-                throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "Unreadable snapshot payload.")
+                throw DirectSyncClientError.httpError(statusCode: http.statusCode, code: nil)
             }
             guard decoded.sourceID == pairedSourceID else { throw Self.otherMacAnswered }
             return decoded
@@ -283,7 +296,7 @@ public final class DirectSyncClient: Sendable {
             let (data, http) = try await self.perform(request)
             try self.validateStatus(http, data: data)
             guard let decoded = try? JSONDecoder().decode(DirectSyncCheckNowResponse.self, from: data) else {
-                throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "Unreadable check-now response.")
+                throw DirectSyncClientError.httpError(statusCode: http.statusCode, code: nil)
             }
             return decoded
         }
@@ -299,6 +312,14 @@ public final class DirectSyncClient: Sendable {
             try self.validateStatus(http, data: data)
             return true
         }
+    }
+
+    /// Forgets every route's identity check, so each plain-HTTP route proves the paired Mac
+    /// again before it next receives the token. The phone calls this when it comes to the
+    /// foreground or leaves it: a network change while suspended may not have moved the
+    /// path generation yet.
+    public func forgetVerifiedRoutes() {
+        verifiedRoutes.removeAll()
     }
 
     // MARK: - Live SSE Stream (Raw-Byte Framing — P1-8)
@@ -371,7 +392,7 @@ public final class DirectSyncClient: Sendable {
         }
         if http.statusCode == 403 { throw DirectSyncClientError.funnelForbidden }
         guard (200..<300).contains(http.statusCode) else {
-            throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "")
+            throw DirectSyncClientError.httpError(statusCode: http.statusCode, code: nil)
         }
     }
 
@@ -453,8 +474,10 @@ public final class DirectSyncClient: Sendable {
     /// Before the bearer token goes to a plain-HTTP route, the route must answer the
     /// unauthenticated environment request with the paired Mac's `sourceID`. This stops the
     /// token going to a stranger who now holds a saved address (a recycled LAN IP, a 100.x
-    /// address reached without Tailscale). It does not make plain-HTTP Wi-Fi private: a listener
-    /// on the home network itself still sees the token, as Settings says.
+    /// address reached without Tailscale). `sourceID` is not a secret: the Mac serves it to
+    /// anyone who asks, so someone who has learned it can pass this check. It does not make
+    /// plain-HTTP Wi-Fi private either: a listener on the home network itself still sees the
+    /// token, as Settings says.
     func verifyIdentity(
         of endpoint: DirectSyncEndpoint,
         pairedSourceID: String,
@@ -541,9 +564,7 @@ public final class DirectSyncClient: Sendable {
         case (429, _): throw DirectSyncClientError.rateLimited(retryAfterSeconds: errorBody?.retryAfterSeconds)
         case (503, "snapshot_unavailable"): throw DirectSyncClientError.snapshotUnavailable
         default:
-            throw DirectSyncClientError.httpError(
-                statusCode: http.statusCode,
-                message: errorBody?.message ?? "")
+            throw DirectSyncClientError.httpError(statusCode: http.statusCode, code: errorBody?.code)
         }
     }
 
@@ -778,7 +799,7 @@ enum TailscaleNWHTTPClient {
                                         return
                                     }
                                     guard (200..<300).contains(http.statusCode) else {
-                                        finish(.failure(DirectSyncClientError.httpError(statusCode: http.statusCode, message: "")))
+                                        finish(.failure(DirectSyncClientError.httpError(statusCode: http.statusCode, code: nil)))
                                         return
                                     }
                                     box.parsedResponse = http
@@ -930,5 +951,9 @@ private final class VerifiedRouteCache: @unchecked Sendable { // guarded by `loc
 
     func remove(_ baseURL: String) {
         lock.withLock { _ = verified.removeValue(forKey: baseURL) }
+    }
+
+    func removeAll() {
+        lock.withLock { verified.removeAll() }
     }
 }

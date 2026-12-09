@@ -257,6 +257,9 @@ public struct DirectSyncPairedProfile: Codable, Equatable, Sendable {
     public let pairedAt: Date
     public var lastSyncedAt: Date?
     public var lastRouteKind: DirectSyncRouteKind?
+    /// The address the user entered (or scanned) to pair. Stored on this device only, and kept
+    /// in the saved routes whatever the Mac later advertises.
+    public var pairingEndpoint: DirectSyncEndpoint?
 
     public init(
         sourceID: String,
@@ -266,7 +269,8 @@ public struct DirectSyncPairedProfile: Codable, Equatable, Sendable {
         preferredEndpointURL: String? = nil,
         pairedAt: Date = Date(),
         lastSyncedAt: Date? = nil,
-        lastRouteKind: DirectSyncRouteKind? = nil
+        lastRouteKind: DirectSyncRouteKind? = nil,
+        pairingEndpoint: DirectSyncEndpoint? = nil
     ) {
         self.sourceID = sourceID
         self.deviceID = deviceID
@@ -276,6 +280,7 @@ public struct DirectSyncPairedProfile: Codable, Equatable, Sendable {
         self.pairedAt = pairedAt
         self.lastSyncedAt = lastSyncedAt
         self.lastRouteKind = lastRouteKind
+        self.pairingEndpoint = pairingEndpoint
     }
 
     /// Candidate endpoints ordered by route priority (`tailscaleHTTPS` > `tailscaleIP` > `lanIP`),
@@ -293,19 +298,81 @@ public struct DirectSyncPairedProfile: Codable, Equatable, Sendable {
         return reordered
     }
 
-    /// The Mac's latest authenticated list replaces the saved routes, so an address it stopped
-    /// advertising (Wi-Fi sharing off, a new LAN IP) drops off. The route the phone reached the
-    /// Mac through in this same contact is always kept, so a Mac that momentarily advertises
-    /// nothing never strands the phone and the list never ends empty.
+    /// Folds the Mac's advertised route list into the saved routes. The list is not trusted:
+    /// anyone answering on a plain-HTTP route can write it, and the Mac sends an empty or partial
+    /// list while its own network read is still running or timed out.
     public mutating func applyAdvertisedEndpoints(
-        _ advertised: [DirectSyncEndpoint],
+        _ advertised: [DirectSyncEndpoint]?,
         connectedThrough current: DirectSyncEndpoint
     ) {
-        var combined = advertised
-        if !combined.contains(where: { $0.baseURL == current.baseURL }) {
-            combined.append(current)
+        endpoints = Self.mergedEndpoints(
+            saved: endpoints, advertised: advertised, connectedThrough: current, pairingEndpoint: pairingEndpoint)
+    }
+
+    /// The pure rule behind `applyAdvertisedEndpoints`:
+    /// - an empty or absent list (or one with no valid entry) changes nothing;
+    /// - entries whose scheme and host do not match their kind are dropped, and a list that
+    ///   arrived over plain HTTP may never add or change a Tailscale HTTPS route;
+    /// - advertised LAN routes replace the saved LAN routes, and a list with none removes them
+    ///   (old Wi-Fi addresses);
+    /// - advertised routes of a Tailscale kind replace that kind, but a kind the list leaves out
+    ///   keeps its saved routes, so the Mac's Tailscale being briefly down strips nothing;
+    /// - the route this response arrived on and the route entered at pairing always stay.
+    public static func mergedEndpoints(
+        saved: [DirectSyncEndpoint],
+        advertised: [DirectSyncEndpoint]?,
+        connectedThrough current: DirectSyncEndpoint,
+        pairingEndpoint: DirectSyncEndpoint? = nil
+    ) -> [DirectSyncEndpoint] {
+        let receivedOverHTTPS = current.url?.scheme?.lowercased() == "https"
+        let valid = (advertised ?? []).filter {
+            isValidAdvertisedEndpoint($0, receivedOverHTTPS: receivedOverHTTPS)
         }
-        endpoints = Self.sortedDeduplicated(combined)
+        guard !valid.isEmpty else { return sortedDeduplicated(saved) }
+
+        var combined: [DirectSyncEndpoint] = []
+        for kind in DirectSyncRouteKind.allCases {
+            let advertisedOfKind = valid.filter { $0.kind == kind }
+            if kind == .lanIP || !advertisedOfKind.isEmpty {
+                combined += advertisedOfKind
+            } else {
+                combined += saved.filter { $0.kind == kind }
+            }
+        }
+        combined.append(current)
+        if let pairingEndpoint { combined.append(pairingEndpoint) }
+        return sortedDeduplicated(combined)
+    }
+
+    /// `tailscaleHTTPS` must be `https` to a `*.ts.net` name (and only over HTTPS);
+    /// `tailscaleIP` must be `http` to a literal 100.64.0.0/10 or fd7a:115c:a1e0::/48 address;
+    /// `lanIP` must be `http` to a literal RFC 1918, fc00::/7 or fe80::/10 address.
+    public static func isValidAdvertisedEndpoint(
+        _ endpoint: DirectSyncEndpoint,
+        receivedOverHTTPS: Bool
+    ) -> Bool {
+        guard let components = URLComponents(string: endpoint.baseURL),
+            let scheme = components.scheme?.lowercased(),
+            let host = components.host, !host.isEmpty,
+            components.user == nil, components.password == nil,
+            components.path.isEmpty, components.query == nil, components.fragment == nil
+        else { return false }
+        switch endpoint.kind {
+        case .tailscaleHTTPS:
+            return receivedOverHTTPS && scheme == "https" && host.lowercased().hasSuffix(".ts.net")
+        case .tailscaleIP:
+            guard scheme == "http" else { return false }
+            switch TailscaleHostClassification.classifyPeer(host) {
+            case .tailscaleIPv4, .tailscaleIPv6: return true
+            default: return false
+            }
+        case .lanIP:
+            guard scheme == "http" else { return false }
+            switch TailscaleHostClassification.classifyPeer(host) {
+            case .lanPrivateIPv4, .lanUniqueLocalIPv6, .linkLocalIPv6: return true
+            default: return false
+            }
+        }
     }
 
     public static func sortedDeduplicated(_ raw: [DirectSyncEndpoint]) -> [DirectSyncEndpoint] {

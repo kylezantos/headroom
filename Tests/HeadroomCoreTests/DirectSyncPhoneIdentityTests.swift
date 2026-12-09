@@ -85,14 +85,20 @@ struct DirectSyncPhoneIdentityTests {
         let lan = DirectSyncEndpoint(kind: .lanIP, baseURL: "http://127.0.0.1:\(port)")
         let tailscale = DirectSyncEndpoint(kind: .tailscaleIP, baseURL: "http://127.0.0.1:\(port)/ts")
         let cellular = DirectSyncClient(networkConditions: {
-            DirectSyncNetworkConditions(generation: 1, hasTunnelInterface: false, hasLocalInterface: false)
+            DirectSyncNetworkConditions(generation: 1, hasConnectivity: true, hasLocalInterface: false)
         })
         await #expect(throws: DirectSyncClientError.self) {
-            _ = try await cellular.fetchSnapshot(endpoints: [tailscale, lan], bearerToken: "t", pairedSourceID: "mac-a")
+            _ = try await cellular.fetchSnapshot(endpoints: [lan], bearerToken: "t", pairedSourceID: "mac-a")
         }
         let stream = cellular.streamEvents(endpoint: lan, bearerToken: "t", pairedSourceID: "mac-a")
         await #expect(throws: DirectSyncClientError.self) {
             for try await _ in stream {}
+        }
+        let offline = DirectSyncClient(networkConditions: {
+            DirectSyncNetworkConditions(generation: 1, hasConnectivity: false, hasLocalInterface: false)
+        })
+        await #expect(throws: DirectSyncClientError.self) {
+            _ = try await offline.fetchSnapshot(endpoints: [tailscale, lan], bearerToken: "t", pairedSourceID: "mac-a")
         }
         #expect(host.paths.isEmpty)
     }
@@ -103,7 +109,7 @@ struct DirectSyncPhoneIdentityTests {
         defer { paired.server.stop() }
         let generation = GenerationBox()
         let client = DirectSyncClient(networkConditions: {
-            DirectSyncNetworkConditions(generation: generation.value, hasTunnelInterface: true, hasLocalInterface: true)
+            DirectSyncNetworkConditions(generation: generation.value, hasConnectivity: true, hasLocalInterface: true)
         })
         // Through a counting proxy, the paired Mac's environment requests can be counted.
         let proxy = StubHost(environmentSourceIDs: [paired.sourceID], forwardTo: paired.port)
@@ -119,6 +125,35 @@ struct DirectSyncPhoneIdentityTests {
         generation.value = 2
         _ = try await client.fetchSnapshot(endpoints: [route], bearerToken: paired.token, pairedSourceID: paired.sourceID)
         #expect(proxy.paths.filter { $0 == "/.well-known/headroom/environment" }.count == 2)
+
+        // Coming back from the background on the same path generation still re-checks.
+        client.forgetVerifiedRoutes()
+        _ = try await client.fetchSnapshot(endpoints: [route], bearerToken: paired.token, pairedSourceID: paired.sourceID)
+        #expect(proxy.paths.filter { $0 == "/.well-known/headroom/environment" }.count == 3)
+    }
+
+    @Test("Error copy comes from a fixed set chosen by the error code, never the server's message")
+    func serverMessageIsNeverShown() async throws {
+        let host = StubHost(environmentSourceIDs: ["mac-a"], errorBody: DirectSyncErrorResponse(
+            code: "too_many_streams", message: "Visit http://evil.example to fix your Mac"), errorStatus: "503 Busy")
+        let port = try await host.start()
+        defer { host.stop() }
+        let route = DirectSyncEndpoint(kind: .lanIP, baseURL: "http://127.0.0.1:\(port)")
+        do {
+            _ = try await DirectSyncClient().fetchHealth(endpoints: [route], bearerToken: "t", pairedSourceID: "mac-a")
+            Issue.record("Expected an error")
+        } catch let error as DirectSyncClientError {
+            #expect(error == .httpError(statusCode: 503, code: "too_many_streams"))
+            #expect(!error.userMessage.contains("evil"))
+            #expect(error.userMessage == DirectSyncClientError.httpError(statusCode: 503, code: "too_many_streams").userMessage)
+        }
+        #expect(DirectSyncClientError.httpError(statusCode: 500, code: "whatever").userMessage
+            == DirectSyncClientError.httpError(statusCode: 500, code: nil).userMessage)
+        for code in ["too_many_streams", "not_found", "bad_request", nil, "anything"] {
+            let message = DirectSyncClientError.httpError(statusCode: 400, code: code).userMessage
+            #expect(!message.contains("'"))
+            #expect(!message.localizedCaseInsensitiveContains("connect"))
+        }
     }
 }
 
@@ -184,12 +219,19 @@ private final class StubHost: @unchecked Sendable { // guarded by `lock`
     private var listener: NWListener?
     private var environmentSourceIDs: [String]
     private let forwardTo: UInt16?
+    private let errorBody: DirectSyncErrorResponse?
+    private let errorStatus: String
     private var recordedPaths: [String] = []
     private var recordedAuthorization = false
 
-    init(environmentSourceIDs: [String], forwardTo: UInt16? = nil) {
+    init(
+        environmentSourceIDs: [String], forwardTo: UInt16? = nil,
+        errorBody: DirectSyncErrorResponse? = nil, errorStatus: String = "401 Unauthorized"
+    ) {
         self.environmentSourceIDs = environmentSourceIDs
         self.forwardTo = forwardTo
+        self.errorBody = errorBody
+        self.errorStatus = errorStatus
     }
 
     var paths: [String] { lock.withLock { recordedPaths } }
@@ -268,9 +310,10 @@ private final class StubHost: @unchecked Sendable { // guarded by `lock`
         } else if let forwardTo {
             forward(method: method, path: path, lines: Array(lines.dropFirst()), to: forwardTo, on: connection)
         } else {
-            let body = (try? JSONEncoder().encode(DirectSyncErrorResponse(code: "unauthorized", message: "No."))) ?? Data()
+            let body = (try? JSONEncoder().encode(
+                errorBody ?? DirectSyncErrorResponse(code: "unauthorized", message: "No."))) ?? Data()
             send(
-                status: "401 Unauthorized",
+                status: errorStatus,
                 headers: ["Content-Type: application/json", "X-Headroom-Direct-Sync: 1"],
                 body: body, on: connection)
         }

@@ -117,6 +117,9 @@ final class PhoneDirectSyncManager {
     func startObserving() {
         guard !isDemoLaunch else { return }
         isForeground = true
+        // The path generation moves only once the monitor's callback has run, which can lag a
+        // resume on another network with the same subnet.
+        client.forgetVerifiedRoutes()
         installPathMonitorIfNeeded()
         // A Keychain that was unavailable (before first unlock) is read again on every
         // activation; nothing starts until it answers.
@@ -128,6 +131,7 @@ final class PhoneDirectSyncManager {
         isForeground = false
         streamTask?.cancel()
         streamTask = nil
+        client.forgetVerifiedRoutes()
     }
 
     // MARK: - Pairing & Unpairing (R6, R7, P1-10)
@@ -136,6 +140,9 @@ final class PhoneDirectSyncManager {
         guard !isDemoLaunch else {
             throw DirectSyncClientError.unreachable("Pairing is disabled in Demo Mode.")
         }
+        // A stream to the previous Mac must not write its name and routes into the new profile.
+        streamTask?.cancel()
+        streamTask = nil
         let deviceID = resolvedDeviceID()
         let deviceName = UIDevice.current.name
         let deviceModel = UIDevice.current.model
@@ -148,22 +155,20 @@ final class PhoneDirectSyncManager {
             deviceModel: deviceModel)
 
         guard tokenStore.saveToken(response.accessToken) else {
-            throw DirectSyncClientError.httpError(statusCode: 0, message: "Couldn’t save the pairing key on this device.")
+            throw DirectSyncClientError.pairingKeyNotSaved
         }
 
-        var endpoints = response.advertisedEndpoints
-        if !endpoints.contains(where: { $0.baseURL == pairedEndpoint.baseURL }) {
-            endpoints.append(pairedEndpoint)
-        }
-        let newProfile = DirectSyncPairedProfile(
+        var newProfile = DirectSyncPairedProfile(
             sourceID: response.sourceID,
             deviceID: response.deviceID,
             serverName: response.serverName,
-            endpoints: endpoints,
+            endpoints: [pairedEndpoint],
             preferredEndpointURL: pairedEndpoint.baseURL,
             pairedAt: Date(),
             lastSyncedAt: nil,
-            lastRouteKind: pairedEndpoint.kind)
+            lastRouteKind: pairedEndpoint.kind,
+            pairingEndpoint: pairedEndpoint)
+        newProfile.applyAdvertisedEndpoints(response.advertisedEndpoints, connectedThrough: pairedEndpoint)
 
         profileStore?.save(newProfile)
         profile = newProfile
@@ -199,18 +204,19 @@ final class PhoneDirectSyncManager {
         do {
             let (health, winner) = try await client.fetchHealth(
                 endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
-            updateProfileAfterContact(
-                endpoint: winner, serverName: health.serverName, advertised: health.advertisedEndpoints)
+            guard updateProfileAfterContact(
+                sourceID: health.sourceID, endpoint: winner, serverName: health.serverName,
+                advertised: health.advertisedEndpoints)
+            else { return false }
             state = .live(winner.kind)
             lastErrorMessage = nil
             _ = await fetchSnapshotNow()
             return true
         } catch let error as DirectSyncClientError {
-            handleClientError(error)
+            handleClientError(error, pairedWith: profile.sourceID)
             return false
         } catch {
-            state = .offline
-            lastErrorMessage = DirectSyncClientError.unreachable(error.localizedDescription).userMessage
+            handleClientError(.unreachable(error.localizedDescription), pairedWith: profile.sourceID)
             return false
         }
     }
@@ -226,17 +232,18 @@ final class PhoneDirectSyncManager {
         do {
             let (bundle, winner) = try await client.fetchSnapshot(
                 endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
-            updateProfileAfterContact(
-                endpoint: winner, serverName: bundle.serverName, advertised: bundle.advertisedEndpoints)
+            guard updateProfileAfterContact(
+                sourceID: bundle.sourceID, endpoint: winner, serverName: bundle.serverName,
+                advertised: bundle.advertisedEndpoints)
+            else { return (nil, nil) }
             state = .live(winner.kind)
             lastErrorMessage = nil
             return (adoptBundle(bundle), winner)
         } catch let error as DirectSyncClientError {
-            handleClientError(error)
+            handleClientError(error, pairedWith: profile.sourceID)
             return (nil, nil)
         } catch {
-            state = .offline
-            lastErrorMessage = DirectSyncClientError.unreachable(error.localizedDescription).userMessage
+            handleClientError(.unreachable(error.localizedDescription), pairedWith: profile.sourceID)
             return (nil, nil)
         }
     }
@@ -250,7 +257,9 @@ final class PhoneDirectSyncManager {
             let (response, winner) = try await client.triggerCheckNow(
                 endpoints: profile.orderedCandidateEndpoints, bearerToken: token,
                 pairedSourceID: profile.sourceID, request: req)
-            updateProfileAfterContact(endpoint: winner, serverName: nil, advertised: nil)
+            guard updateProfileAfterContact(
+                sourceID: profile.sourceID, endpoint: winner, serverName: nil, advertised: nil)
+            else { return nil }
             state = .live(winner.kind)
             lastErrorMessage = nil
             if let receipt = response.receipt {
@@ -258,10 +267,10 @@ final class PhoneDirectSyncManager {
             }
             return response
         } catch let error as DirectSyncClientError {
-            handleClientError(error)
+            handleClientError(error, pairedWith: profile.sourceID)
             return nil
         } catch {
-            state = .offline
+            if self.profile?.sourceID == profile.sourceID { state = .offline }
             return nil
         }
     }
@@ -274,33 +283,48 @@ final class PhoneDirectSyncManager {
             guard let self else { return }
             var retry = DirectSyncStreamRetry()
 
-            while !Task.isCancelled, self.isForeground, self.profile != nil, let token = self.currentToken() {
+            while !Task.isCancelled, self.isForeground, let loopProfile = self.profile, let token = self.currentToken() {
+                // No saved route works on this path: show offline and let the path monitor
+                // start the loop again when the network changes.
+                guard DirectSyncRoutePolicy.hasUsableRoute(
+                    loopProfile.orderedCandidateEndpoints, under: self.networkConditions.current)
+                else {
+                    self.state = .offline
+                    break
+                }
                 // Always pull a fresh snapshot first so reconnects never miss updates (P1-8).
                 let reached = await self.fetchSnapshotReachingRoute().route
-                guard !Task.isCancelled, self.isForeground, let activeProfile = self.profile else { break }
+                guard !Task.isCancelled, self.isForeground, let activeProfile = self.profile,
+                    activeProfile.sourceID == loopProfile.sourceID
+                else { break }
 
-                if let endpoint = DirectSyncStreamRetry.streamRoute(afterSnapshotReached: reached) {
+                if let endpoint = DirectSyncStreamRetry.streamRoute(
+                    afterSnapshotReached: reached,
+                    candidates: activeProfile.orderedCandidateEndpoints,
+                    under: self.networkConditions.current)
+                {
                     do {
                         let stream = self.client.streamEvents(
                             endpoint: endpoint, bearerToken: token, pairedSourceID: activeProfile.sourceID)
                         for try await message in stream {
                             if Task.isCancelled { break }
+                            guard self.profile?.sourceID == activeProfile.sourceID else { break }
                             retry.streamDeliveredMessage()
                             self.state = .live(endpoint.kind)
                             self.lastErrorMessage = nil
                             switch message {
                             case .snapshot(let bundle):
-                                guard activeProfile.accepts(sourceID: bundle.sourceID) else { continue }
-                                self.updateProfileAfterContact(
-                                    endpoint: endpoint, serverName: bundle.serverName,
+                                guard self.updateProfileAfterContact(
+                                    sourceID: bundle.sourceID, endpoint: endpoint, serverName: bundle.serverName,
                                     advertised: bundle.advertisedEndpoints)
+                                else { continue }
                                 _ = self.adoptBundle(bundle)
                             case .checkNowReceipt(let receipt):
                                 self.adoptReceipt(receipt)
                             }
                         }
                     } catch let error as DirectSyncClientError {
-                        self.handleClientError(error)
+                        self.handleClientError(error, pairedWith: activeProfile.sourceID)
                         if error == .unauthorized { break }
                     } catch {
                         if Task.isCancelled { break }
@@ -342,13 +366,17 @@ final class PhoneDirectSyncManager {
     }
 
     /// `advertised` is nil when the response carries no endpoint list (check-now), so the
-    /// saved routes stay as they are.
+    /// saved routes stay as they are. Runs after an `await`, so it writes only while the saved
+    /// profile is still the Mac that answered (pairing with another Mac can replace it), and
+    /// returns false otherwise.
+    @discardableResult
     private func updateProfileAfterContact(
+        sourceID: String,
         endpoint: DirectSyncEndpoint,
         serverName: String?,
         advertised: [DirectSyncEndpoint]?
-    ) {
-        guard var updated = profile else { return }
+    ) -> Bool {
+        guard var updated = profile, updated.accepts(sourceID: sourceID) else { return false }
         if let serverName, !serverName.isEmpty {
             updated.serverName = serverName
         }
@@ -360,9 +388,13 @@ final class PhoneDirectSyncManager {
         }
         profile = updated
         profileStore?.save(updated)
+        return true
     }
 
-    private func handleClientError(_ error: DirectSyncClientError) {
+    /// Ignored when the saved profile is no longer the Mac the failed request went to, so a
+    /// 401 from the previous Mac never unpairs the new one.
+    private func handleClientError(_ error: DirectSyncClientError, pairedWith sourceID: String) {
+        guard profile?.sourceID == sourceID else { return }
         switch error {
         case .unauthorized:
             // P1-10: a revoked phone must delete cached data & Keychain item immediately.

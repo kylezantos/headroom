@@ -163,7 +163,7 @@ public enum DevinCLI {
         }
         let launch = completionMarker.map {
             SetupCompletionCommand.wrap(invocation, marker: $0, mode: .standard)
-        } ?? "exec \(invocation)"
+        } ?? invocation
 
         return introduction + "\n" + """
         if [[ ! -x \(executable) ]]; then

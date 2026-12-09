@@ -82,35 +82,35 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
     }
 
     public func capture(home: DevinAccountHome) async -> DevinCaptureResult {
-        let resolvedPath = executablePath ?? executableResolver()
-        guard let devinPath = resolvedPath,
-              FileManager.default.isExecutableFile(atPath: devinPath)
-        else { return .failed(.cliNotFound) }
+        return await CLIProcessThread.run { [executablePath, executableResolver, workingDirectory, authTimeout, bootTimeout, panelTimeout, now] in
+            let resolvedPath = executablePath ?? executableResolver()
+            guard let devinPath = resolvedPath,
+                  FileManager.default.isExecutableFile(atPath: devinPath)
+            else { return .failed(.cliNotFound) }
 
-        do {
-            try FileManager.default.createDirectory(
-                atPath: workingDirectory,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
+            do {
+                try FileManager.default.createDirectory(
+                    atPath: workingDirectory,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: 0o700],
+                    ofItemAtPath: workingDirectory
+                )
+            } catch {
+                return .failed(.transient)
+            }
+
+            let loginPath = CLIExecutableResolver.resolveLoginPath(
+                fallback: "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
             )
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: workingDirectory
+            let environment = DevinCLI.environment(
+                inherited: ProcessInfo.processInfo.environment,
+                home: home,
+                loginPath: loginPath
             )
-        } catch {
-            return .failed(.transient)
-        }
 
-        let loginPath = CLIExecutableResolver.resolveLoginPath(
-            fallback: "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        )
-        let environment = DevinCLI.environment(
-            inherited: ProcessInfo.processInfo.environment,
-            home: home,
-            loginPath: loginPath
-        )
-
-        return await CLIProcessThread.run { [workingDirectory, authTimeout, bootTimeout, panelTimeout, now] in
             switch Self.runAuthStatus(
                 devinPath: devinPath,
                 environment: environment,
@@ -347,12 +347,23 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
 
     private static let dsrCursorQuery = Data("\u{1B}[6n".utf8)
     private static let oscBackgroundQuery = Data("\u{1B}]11;?".utf8)
+    private static let maxQueryOverlap = 8
 
-    private static func answerTerminalQueries(in chunk: Data, master: Int32) {
-        if chunk.range(of: dsrCursorQuery) != nil {
+    /// Scans the newly appended bytes together with a short overlap from the prior buffer tail
+    /// so queries split across two `read()` chunks are answered without replying twice.
+    private static func answerTerminalQueries(
+        previousTail: Data,
+        newChunk: Data,
+        master: Int32
+    ) {
+        var window = Data(capacity: previousTail.count + newChunk.count)
+        window.append(previousTail)
+        window.append(newChunk)
+        let boundary = previousTail.count
+        if let match = window.range(of: dsrCursorQuery), match.upperBound > boundary {
             writeText("\u{1B}[1;1R", to: master)
         }
-        if chunk.range(of: oscBackgroundQuery) != nil {
+        if let match = window.range(of: oscBackgroundQuery), match.upperBound > boundary {
             writeText("\u{1B}]11;rgb:0000/0000/0000\u{07}", to: master)
         }
     }
@@ -375,15 +386,19 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
             if !(quietRemaining > 0) { return }
             let timeoutMS = Int32(min(100, max(10, quietRemaining * 1000)))
             let ready = poll(&descriptor, 1, timeoutMS)
-            if ready < 0 { return }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return
+            }
             if ready == 0 { continue }
             var chunk = [UInt8](repeating: 0, count: 8_192)
             let count = read(master, &chunk, chunk.count)
             if count <= 0 { return }
+            let previousTail = buffer.suffix(maxQueryOverlap)
             let bytes = Data(chunk.prefix(count))
             buffer.append(bytes)
             lastData = Date()
-            answerTerminalQueries(in: bytes, master: master)
+            answerTerminalQueries(previousTail: previousTail, newChunk: bytes, master: master)
         }
     }
 
@@ -397,14 +412,18 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         var descriptor = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
         while Date() < deadline {
             let ready = poll(&descriptor, 1, 100)
-            if ready < 0 { return false }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
             if ready == 0 { continue }
             var chunk = [UInt8](repeating: 0, count: 8_192)
             let count = read(master, &chunk, chunk.count)
             if count <= 0 { return false }
+            let previousTail = buffer.suffix(maxQueryOverlap)
             let bytes = Data(chunk.prefix(count))
             buffer.append(bytes)
-            answerTerminalQueries(in: bytes, master: master)
+            answerTerminalQueries(previousTail: previousTail, newChunk: bytes, master: master)
             let stripped = ANSI.strip(String(decoding: buffer, as: UTF8.self))
             if condition(stripped) { return true }
         }
@@ -414,23 +433,35 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
     private static func terminateProcessGroup(_ pid: pid_t) {
         guard pid > 0 else { return }
         var status: Int32 = 0
+        var leaderReaped = false
         let initial = waitpid(pid, &status, WNOHANG)
-        if initial == pid || (initial == -1 && errno == ECHILD) { return }
+        if initial == pid || (initial == -1 && errno == ECHILD) {
+            leaderReaped = true
+            if kill(-pid, 0) != 0 { return }
+        }
 
         kill(-pid, SIGTERM)
         let deadline = Date().addingTimeInterval(1.0)
         while Date() < deadline {
-            let result = waitpid(pid, &status, WNOHANG)
-            if result == pid || (result == -1 && errno == ECHILD) { return }
+            if !leaderReaped {
+                let result = waitpid(pid, &status, WNOHANG)
+                if result == pid || (result == -1 && errno == ECHILD) { leaderReaped = true }
+            }
+            if leaderReaped, kill(-pid, 0) != 0 { return }
             usleep(20_000)
         }
         kill(-pid, SIGKILL)
         let killDeadline = Date().addingTimeInterval(0.5)
         while Date() < killDeadline {
-            let result = waitpid(pid, &status, WNOHANG)
-            if result == pid || (result == -1 && errno == ECHILD) { return }
+            if !leaderReaped {
+                let result = waitpid(pid, &status, WNOHANG)
+                if result == pid || (result == -1 && errno == ECHILD) { leaderReaped = true }
+            }
+            if leaderReaped, kill(-pid, 0) != 0 { return }
             usleep(20_000)
         }
-        ChildProcessReaper.reapWhenExited(pid)
+        if !leaderReaped {
+            ChildProcessReaper.reapWhenExited(pid)
+        }
     }
 }

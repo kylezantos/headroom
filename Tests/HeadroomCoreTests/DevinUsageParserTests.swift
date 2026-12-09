@@ -75,13 +75,17 @@ struct DevinUsageParserTests {
         #expect(DevinUsageParser.parse(text, now: Self.anchor) == .noQuotaData)
     }
 
-    @Test func parsesCountdownDurationsAndAbsoluteTimestamps() {
+    @Test func parsesCountdownDurationsAndAbsoluteTimestamps() throws {
         #expect(DevinUsageParser.parseCountdownSeconds("5d 10h") == TimeInterval(5 * 86_400 + 10 * 3_600))
         #expect(DevinUsageParser.parseCountdownSeconds("2d 3h 15m") == TimeInterval(2 * 86_400 + 3 * 3_600 + 15 * 60))
         #expect(DevinUsageParser.parseCountdownSeconds("45m") == TimeInterval(45 * 60))
         #expect(DevinUsageParser.parseCountdownSeconds("< 1m") == TimeInterval(60))
         #expect(DevinUsageParser.parseCountdownSeconds("soon") == nil)
 
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        // Self.anchor is 2027-01-15T08:00:00Z, so Nov 8 resolves to 2027-11-08T08:00:00Z.
         let absolute = """
         Usage
         Weekly 19% used · resets Nov 8, 8:00 AM UTC
@@ -91,8 +95,23 @@ struct DevinUsageParserTests {
             Issue.record("expected absolute timestamp parse")
             return
         }
-        #expect(parsed.windows.first?.resetsAt != nil)
+        let expectedSameYear = try #require(utc.date(from: DateComponents(year: 2027, month: 11, day: 8, hour: 8, minute: 0)))
+        #expect(parsed.windows.first?.resetsAt == expectedSameYear)
         #expect(parsed.windows.first?.resetLabel == "Resets Nov 8, 8:00 AM UTC")
+
+        // December anchor + January reset rolls forward by +1 year.
+        let decAnchor = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 12, minute: 0)))
+        let rollover = """
+        Usage
+        Weekly 55% used · resets Jan 2, 8:00 AM UTC
+        No usage yet in this session.
+        """
+        guard case .usage(let rolled) = DevinUsageParser.parse(rollover, now: decAnchor) else {
+            Issue.record("expected year rollover parse")
+            return
+        }
+        let expectedNextYear = try #require(utc.date(from: DateComponents(year: 2027, month: 1, day: 2, hour: 8, minute: 0)))
+        #expect(rolled.windows.first?.resetsAt == expectedNextYear)
     }
 
     @Test func failsSafeOnMalformedOrEmptyOutput() {

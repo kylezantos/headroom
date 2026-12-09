@@ -100,16 +100,38 @@ struct DevinProviderTests {
         #expect(isolatedEnv["XDG_STATE_HOME"] == "/tmp/headroom-devin-work/state")
     }
 
-    @Test func loginScriptAndManualCommandRouteBuiltInIsolatedAndReset() {
+    @Test func loginScriptAndManualCommandRouteBuiltInIsolatedAndReset() throws {
         let builtInScript = DevinCLI.loginScript(executablePath: "/opt/homebrew/bin/devin", home: .builtIn)
         #expect(builtInScript.contains("unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME"))
-        #expect(builtInScript.contains("exec '/opt/homebrew/bin/devin' auth login"))
+        #expect(builtInScript.contains("'/opt/homebrew/bin/devin' auth login"))
         #expect(!builtInScript.contains("export XDG_DATA_HOME="))
 
-        let isolatedHome = DevinAccountHome.isolated(root: "/tmp/Headroom Accounts/devin/work")
+        let isolatedHome = DevinAccountHome.isolated(root: "/tmp/Headroom's Accounts/devin/work")
         let isolatedScript = DevinCLI.loginScript(executablePath: "/opt/homebrew/bin/devin", home: isolatedHome, purpose: .reset)
-        #expect(isolatedScript.contains("export XDG_DATA_HOME='/tmp/Headroom Accounts/devin/work/data'"))
-        #expect(isolatedScript.contains("'/opt/homebrew/bin/devin' auth logout || true; '/opt/homebrew/bin/devin' auth login"))
+        #expect(isolatedScript.contains("export XDG_DATA_HOME='/tmp/Headroom'\\''s Accounts/devin/work/data'"))
+        #expect(isolatedScript.contains("{ '/opt/homebrew/bin/devin' auth logout || true; '/opt/homebrew/bin/devin' auth login; }"))
+        #expect(!isolatedScript.contains("exec {"))
+
+        // Every generated script (setup, reset, with and without completionMarker, and paths
+        // with single quotes) must parse cleanly under `zsh -n`.
+        let marker = SetupCompletionMarker(
+            pendingPath: "/tmp/Headroom's Marker/pending.status",
+            completedPath: "/tmp/Headroom's Marker/done.status"
+        )
+        for script in [
+            builtInScript,
+            isolatedScript,
+            DevinCLI.loginScript(executablePath: "/opt/homebrew/bin/devin", home: isolatedHome, purpose: .setup, completionMarker: marker),
+            DevinCLI.loginScript(executablePath: "/opt/homebrew/bin/devin", home: isolatedHome, purpose: .reset, completionMarker: marker),
+            DevinCLI.loginScript(executablePath: nil),
+        ] {
+            let check = Process()
+            check.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            check.arguments = ["-n", "-c", script]
+            try check.run()
+            check.waitUntilExit()
+            #expect(check.terminationStatus == 0, "zsh -n failed for script:\n\(script)")
+        }
 
         let manual = DevinCLI.manualLoginCommand(executablePath: "/opt/homebrew/bin/devin", home: isolatedHome)
         #expect(manual.contains("XDG_DATA_HOME"))
@@ -166,5 +188,267 @@ struct DevinProviderTests {
             deadline: 5,
             interpreter: "/bin/sh"
         ) == .loggedIn(planLabel: "Max", email: "test@example.com"))
+    }
+
+    // MARK: - Fake-CLI and PTY probe integration tests
+
+    private struct FakeDevin {
+        let root: URL
+        let executable: URL
+        let probeDirectory: URL
+        let traceFile: URL
+
+        init(script: String) throws {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("headroom-fake-devin-\(UUID().uuidString)", isDirectory: true)
+            probeDirectory = root.appendingPathComponent("probe", isDirectory: true)
+            executable = root.appendingPathComponent("devin")
+            traceFile = root.appendingPathComponent("trace.log")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let body = script.replacingOccurrences(of: "__TRACE__", with: traceFile.path)
+            try Data(body.utf8).write(to: executable)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        }
+
+        func probe(
+            authTimeout: TimeInterval = 5,
+            bootTimeout: TimeInterval = 5,
+            panelTimeout: TimeInterval = 5,
+            now: @escaping @Sendable () -> Date = { DevinProviderTests.anchor }
+        ) -> DevinUsageCLIProbe {
+            DevinUsageCLIProbe(
+                executablePath: executable.path,
+                workingDirectory: probeDirectory.path,
+                authTimeout: authTimeout,
+                bootTimeout: bootTimeout,
+                panelTimeout: panelTimeout,
+                now: now
+            )
+        }
+
+        func traceLines() -> [String] {
+            guard let text = try? String(contentsOf: traceFile, encoding: .utf8) else { return [] }
+            return text.split(separator: "\n").map(String.init)
+        }
+
+        func remove() {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    @Test func captureReturnsCLIMissingWhenExecutableDoesNotExist() async {
+        let probe = DevinUsageCLIProbe(
+            executablePath: "/nonexistent/headroom-missing-devin-\(UUID().uuidString)",
+            workingDirectory: FileManager.default.temporaryDirectory.path
+        )
+        #expect(await probe.capture(home: .builtIn) == .failed(.cliNotFound))
+    }
+
+    @Test func captureShortCircuitsSignedOutWithoutStartingPTY() async throws {
+        let fake = try FakeDevin(script: """
+        #!/bin/zsh
+        print -r -- "argv:$*" >> "__TRACE__"
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Not logged in.'
+          exit 0
+        fi
+        print -r -- "pty-started" >> "__TRACE__"
+        exit 0
+        """)
+        defer { fake.remove() }
+
+        let result = await fake.probe().capture(home: .builtIn)
+        #expect(result == .failed(.signedOut))
+        let trace = fake.traceLines()
+        #expect(trace.contains("argv:auth status"))
+        #expect(!trace.contains("pty-started"))
+    }
+
+    @Test func captureReturnsTransientOnAuthNonZeroExitOrTimeout() async throws {
+        let failing = try FakeDevin(script: """
+        #!/bin/zsh
+        exit 2
+        """)
+        defer { failing.remove() }
+        #expect(await failing.probe().capture(home: .builtIn) == .failed(.transient))
+
+        let hanging = try FakeDevin(script: """
+        #!/bin/zsh
+        sleep 10
+        """)
+        defer { hanging.remove() }
+        #expect(await hanging.probe(authTimeout: 0.8).capture(home: .builtIn) == .failed(.transient))
+    }
+
+    @Test func captureDrivesPTYUsagePanelAnswersSplitQueriesAndIsolatesXDG() async throws {
+        let fake = try FakeDevin(script: """
+        #!/bin/zsh
+        stty -echo -icanon 2>/dev/null || true
+        print -r -- "argv:$*" >> "__TRACE__"
+        print -r -- "xdg:${XDG_DATA_HOME:-unset}" >> "__TRACE__"
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          print 'User:'
+          print '  Email: personal@example.com'
+          print 'Account:'
+          print '  Plan: Max'
+          exit 0
+        fi
+        # Emit DSR and OSC 11 split across writes to exercise cross-chunk query detection.
+        printf '\\033[6'
+        sleep 0.05
+        printf 'n'
+        printf '\\033]11;'
+        sleep 0.05
+        printf '?\\007'
+        print 'Devin CLI v3000.14.30821'
+        print 'Ask Devin to build features'
+        # Consume query replies + /usage command.
+        buf=""
+        while read -r -k 1 -t 4 ch; do
+          buf="${buf}${ch}"
+          if [[ "$buf" == *"/usage"* ]]; then
+            print -r -- "got-usage-typing" >> "__TRACE__"
+            break
+          fi
+        done
+        if [[ "$buf" == *$'\\033[1;1R'* ]]; then
+          print -r -- "got-dsr-reply" >> "__TRACE__"
+        fi
+        if [[ "$buf" == *$'\\033]11;rgb:0000/0000/0000'* ]]; then
+          print -r -- "got-osc-reply" >> "__TRACE__"
+        fi
+        print '○ /usage Show session usage of credits / ACUs'
+        if read -r -k 1 -t 4 enter; then
+          print -r -- "got-enter" >> "__TRACE__"
+          print 'Max · 89% remaining (resets in 5d 10h)'
+          print 'Usage'
+          print 'Weekly  11% used · resets in 5d 10h'
+          print 'Extra usage balance  $25.00'
+          print 'No usage yet in this session.'
+        fi
+        sleep 5
+        """)
+        defer { fake.remove() }
+
+        let xdgRoot = fake.root.appendingPathComponent("isolated-home", isDirectory: true)
+        let result = await fake.probe().capture(home: .isolated(root: xdgRoot.path))
+        guard case .usage(let parsed, let authPlan, let email) = result else {
+            Issue.record("expected .usage, got \(result)")
+            return
+        }
+        #expect(authPlan == "Max")
+        #expect(email == "personal@example.com")
+        #expect(parsed.planLabel == "Max")
+        #expect(parsed.windows.count == 1)
+        #expect(parsed.windows[0].kind == .weekly)
+        #expect(parsed.windows[0].percentUsed == 11)
+        #expect(parsed.windows[0].resetsAt == Self.anchor.addingTimeInterval(5 * 86_400 + 10 * 3_600))
+
+        let trace = fake.traceLines()
+        #expect(trace.contains("argv:--process-model in-process --respect-workspace-trust false"))
+        #expect(trace.contains("xdg:\(xdgRoot.appendingPathComponent("data").path)"))
+        #expect(trace.contains("got-dsr-reply"))
+        #expect(trace.contains("got-osc-reply"))
+        #expect(trace.contains("got-usage-typing"))
+        #expect(trace.contains("got-enter"))
+    }
+
+    @Test func captureAbortsWithoutSendingInputOnUnknownBootOrMissingAutocomplete() async throws {
+        let unknownBoot = try FakeDevin(script: """
+        #!/bin/zsh
+        stty -echo -icanon 2>/dev/null || true
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        print 'Welcome to a brand new onboarding screen'
+        if read -r -k 1 -t 2 ch; then
+          print -r -- "unexpected-input" >> "__TRACE__"
+        fi
+        """)
+        defer { unknownBoot.remove() }
+        #expect(await unknownBoot.probe(bootTimeout: 1.2).capture(home: .builtIn) == .failed(.unknownUI))
+        #expect(!unknownBoot.traceLines().contains("unexpected-input"))
+
+        let missingAutocomplete = try FakeDevin(script: """
+        #!/bin/zsh
+        stty -echo -icanon 2>/dev/null || true
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        print 'Devin CLI v3000.14.30821'
+        print 'Ask Devin to build features'
+        buf=""
+        while read -r -k 1 -t 4 ch; do
+          buf="${buf}${ch}"
+          if [[ "$buf" == *"/usage"* ]]; then
+            print 'No matching slash commands'
+            break
+          fi
+        done
+        if read -r -k 1 -t 4 ch; then
+          if [[ "$ch" == $'\\r' || "$ch" == $'\\n' ]]; then
+            print -r -- "sent-cr" >> "__TRACE__"
+          fi
+        fi
+        """)
+        defer { missingAutocomplete.remove() }
+        #expect(await missingAutocomplete.probe().capture(home: .builtIn) == .failed(.unknownUI))
+        #expect(!missingAutocomplete.traceLines().contains("sent-cr"))
+    }
+
+    @Test func captureClassifiesNoQuotaDataAndUnparseablePanels() async throws {
+        let noQuota = try FakeDevin(script: """
+        #!/bin/zsh
+        stty -echo -icanon 2>/dev/null || true
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          print 'User:'
+          print '  Email: team@example.com'
+          print 'Account:'
+          print '  Plan: Teams'
+          exit 0
+        fi
+        print 'Devin CLI v3000.14.30821'
+        print 'Ask Devin to build features'
+        buf=""
+        while read -r -k 1 -t 4 ch; do
+          buf="${buf}${ch}"
+          [[ "$buf" == *"/usage"* ]] && break
+        done
+        print '○ /usage Show session usage of credits / ACUs'
+        read -r -k 1 -t 4 _ || true
+        print 'Usage'
+        print 'No quota data available.'
+        sleep 5
+        """)
+        defer { noQuota.remove() }
+        #expect(await noQuota.probe().capture(home: .builtIn) == .noQuotaData(authPlanLabel: "Teams", email: "team@example.com"))
+
+        let unparseable = try FakeDevin(script: """
+        #!/bin/zsh
+        stty -echo -icanon 2>/dev/null || true
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        print 'Devin CLI v3000.14.30821'
+        print 'Ask Devin to build features'
+        buf=""
+        while read -r -k 1 -t 4 ch; do
+          buf="${buf}${ch}"
+          [[ "$buf" == *"/usage"* ]] && break
+        done
+        print '○ /usage Show session usage of credits / ACUs'
+        read -r -k 1 -t 4 _ || true
+        print 'Usage'
+        print 'Summary: Weekly 11% used · resets in 5d 10h'
+        print 'No usage yet in this session.'
+        sleep 5
+        """)
+        defer { unparseable.remove() }
+        #expect(await unparseable.probe().capture(home: .builtIn) == .failed(.formatChanged))
     }
 }

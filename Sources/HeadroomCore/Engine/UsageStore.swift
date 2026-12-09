@@ -1543,9 +1543,9 @@ public final class UsageStore {
         #if os(macOS)
         // When iCloud sync is on, `CompanionPhoneSync.onStampedCapture` already forwards the
         // exact stamped capture to `directSyncCoordinator` (P0-6). When iCloud sync is off,
-        // Direct Sync stamps from the same shared `CompanionLineage` directly.
+        // Direct Sync builds and stamps its own capture, and only when it actually sends one.
         if !syncToIPhoneEnabled, directSyncEnabled, let directSyncCoordinator {
-            directSyncCoordinator.publishUnstampedCapture(companionCapture(enabled: true))
+            directSyncCoordinator.captureDidChange()
         }
         #endif
     }

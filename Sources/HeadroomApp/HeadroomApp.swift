@@ -1227,6 +1227,10 @@ enum AppComposition {
                 guard capture.status == .enabled else { return }
                 directSync?.publishStampedCapture(capture)
             }
+            companionPhoneSync?.onForcedStampedCapture = { [weak directSync] capture in
+                guard capture.status == .enabled else { return }
+                directSync?.publishForcedStampedCapture(capture)
+            }
             directSync.bind(
                 captureProvider: { [weak store] in
                     store?.companionCapture(enabled: true)

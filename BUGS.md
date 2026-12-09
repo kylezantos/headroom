@@ -29,6 +29,10 @@ Direct Sync (#285, off by default) merged on simulator and unit evidence. Open i
   repo carries no copy of that license notice. Add one (MIT asks for it).
 - **The privacy policy paragraph is unpublished.** `docs/release/privacy-policy.md` has it;
   `headroom-site` does not yet.
+- **App-test flake seen once in CI (2026-12-08).**
+  `PopoverColumnsSizingTests.aSignedOutAccountKeepsItsStandardSectionInCompact` failed
+  `hosted.size.height > compactHeight + 20` on #285's first CI run, then passed on rerun and
+  three times locally. Nothing in #285 touches the popover; cause not investigated.
 
 ## Colab line follow-ups (2026-12-07)
 

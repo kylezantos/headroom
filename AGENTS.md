@@ -94,7 +94,10 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     port is free or already Headroom's own route, and only Headroom's route is ever removed.
     On the phone, a plain-HTTP route must return the paired Mac's `sourceID` from
     `/.well-known/headroom/environment` before it is sent the token, a 401 unpairs only from a
-    route that proved it, and only a Keychain "not found" means unpaired. Direct Sync is off by
+    route that proved it, and only a Keychain "not found" means unpaired. The Mac's advertised
+    route list is untrusted (`DirectSyncPairedProfile.mergedEndpoints`): entries must match their
+    kind, a list read over plain HTTP never adds a Tailscale HTTPS route, an empty list changes
+    nothing, LAN routes follow the list and a Tailscale kind it leaves out is kept. Direct Sync is off by
     default and unverified on real devices (BUGS.md).
 - `Sources/HeadroomSharedUI` — the popover's stateless components, compiled into the Mac app,
   the iPhone app and both widget extensions: `MeterGauge`, `UsageBarView`, `IdentityRow`,

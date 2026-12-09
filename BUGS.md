@@ -13,11 +13,11 @@ merged code were then worked through in one follow-up; what is left:
   Wi-Fi. Do that before the release that ships it. Three things rest on reasoning, not a run:
   - Headroom launched before Tailscale connects: the Mac's network watcher assumes Tailscale's
     `utun` interface coming up produces an `NWPathMonitor` update.
-  - The phone offers Tailscale-IP routes only when its path has a tunnel interface
-    (`DirectSyncNetworkConditions`): that iOS reports Tailscale as an `.other` `utun*`
-    interface, and that iCloud Private Relay or another VPN does not look the same, is unchecked.
-    A wrong guess the other way only costs one failed attempt, because a plain-HTTP route must
-    prove the paired Mac's ID before it is sent the token.
+  - The phone tries Tailscale-IP routes on any path with connectivity, because whether iOS
+    lists Tailscale's tunnel among the path's interfaces is unchecked. On a phone without
+    Tailscale running, a 100.x address can go out over cellular to whatever holds it; that host
+    gets the environment request only, since a plain-HTTP route must prove the paired Mac's ID
+    before it is sent the token.
   - `TailscaleCLI` parses `tailscale serve status --json` from the documented shape (`TCP`,
     `Web`, `Foreground`), never from a captured run. A misread fails closed: Headroom reports a
     port conflict and leaves the port alone.

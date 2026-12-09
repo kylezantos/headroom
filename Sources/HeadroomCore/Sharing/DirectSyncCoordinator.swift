@@ -61,19 +61,33 @@ public final class DirectSyncCoordinator {
     private var managedServePort: UInt16?
     private var captureProvider: (@MainActor () -> CompanionPublishCapture?)?
     private var checkNowHandler: (@MainActor (DirectSyncCheckNowRequest) -> DirectSyncCheckNowResponse)?
+    private let networkChanges: any DirectSyncNetworkChangeSource
+    private let networkChangeDebounce: Duration
+    private let networkPolicyRefreshOverride: (@MainActor () async -> Void)?
+    private var isWatchingNetwork = false
+    private var networkChangePending = false
+    private var networkRefreshTask: Task<Void, Never>?
 
+    /// `networkPolicyRefresh` replaces `refreshNetworkPolicy()` on network changes only, so
+    /// tests can count refreshes without spawning `tailscale`.
     public init(
         preferences: Preferences,
         lineage: CompanionLineage,
         authStore: DirectSyncAuthStore = DirectSyncAuthStore(fileURL: DirectSyncAuthStore.defaultStorageURL()),
         macAppVersion: String? = nil,
-        serverName: String = Host.current().localizedName ?? "Mac"
+        serverName: String = Host.current().localizedName ?? "Mac",
+        networkChanges: any DirectSyncNetworkChangeSource = NWPathNetworkChangeSource(),
+        networkChangeDebounce: Duration = .seconds(1),
+        networkPolicyRefresh: (@MainActor () async -> Void)? = nil
     ) {
         self.preferences = preferences
         self.lineage = lineage
         self.authStore = authStore
         self.macAppVersion = macAppVersion
         self.serverName = serverName
+        self.networkChanges = networkChanges
+        self.networkChangeDebounce = networkChangeDebounce
+        self.networkPolicyRefreshOverride = networkPolicyRefresh
         self.isEnabled = preferences.directSyncEnabled
         self.allowLAN = preferences.directSyncAllowLAN
         self.tailscaleServeEnabled = preferences.directSyncTailscaleServeEnabled
@@ -97,6 +111,7 @@ public final class DirectSyncCoordinator {
 
     /// Clean shutdown on app termination (stops listener and turns off any Serve route we created).
     public func shutdown() async {
+        stopWatchingNetwork()
         clearActiveGrant()
         server?.stop()
         server = nil
@@ -282,6 +297,7 @@ public final class DirectSyncCoordinator {
         do {
             let bound = try await newServer.start(port: port)
             serverState = .running(port: bound)
+            startWatchingNetwork()
             if tailscaleServeEnabled {
                 await applyTailscaleServeState()
             } else {
@@ -294,6 +310,55 @@ public final class DirectSyncCoordinator {
             server = nil
             serverState = .failed(error.localizedDescription)
         }
+    }
+
+    // MARK: - Network Changes
+
+    // Tailscale-IPv4 peers are accepted only on `policy.tailscaleInterfaceNames` (a `utunN` on
+    // macOS). Headroom usually launches before Tailscale connects at login, so without this the
+    // set stays empty and the paired phone is refused until the user flips a switch.
+    func startWatchingNetwork() {
+        guard !isWatchingNetwork else { return }
+        isWatchingNetwork = true
+        networkChanges.start { [weak self] in
+            Task { @MainActor [weak self] in self?.networkPathChanged() }
+        }
+    }
+
+    func stopWatchingNetwork() {
+        guard isWatchingNetwork else { return }
+        isWatchingNetwork = false
+        networkChanges.stop()
+        networkRefreshTask?.cancel()
+        networkRefreshTask = nil
+        networkChangePending = false
+    }
+
+    /// At most one refresh runs; changes during the debounce join it, and changes during the
+    /// refresh schedule exactly one more.
+    private func networkPathChanged() {
+        guard isWatchingNetwork else { return }
+        networkChangePending = true
+        guard networkRefreshTask == nil else { return }
+        networkRefreshTask = Task { [weak self] in
+            await self?.drainNetworkChanges()
+        }
+    }
+
+    private func drainNetworkChanges() async {
+        while networkChangePending {
+            if networkChangeDebounce > .zero {
+                try? await Task.sleep(for: networkChangeDebounce)
+            }
+            guard !Task.isCancelled, isWatchingNetwork else { return }
+            networkChangePending = false
+            if let networkPolicyRefreshOverride {
+                await networkPolicyRefreshOverride()
+            } else {
+                await refreshNetworkPolicy()
+            }
+        }
+        if !Task.isCancelled { networkRefreshTask = nil }
     }
 
     private func applyTailscaleServeState() async {

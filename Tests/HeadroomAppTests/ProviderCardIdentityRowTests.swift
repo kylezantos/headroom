@@ -851,7 +851,7 @@ struct RecoveryRowTextTests {
         for (outcome, provider) in [
             (ProviderSetupOutcome.claudeLoginRequired, ProviderID.claude), (.codexAuthAbsent, .codex),
             (.grokAuthAbsent, .grok), (.cursorAuthAbsent, .cursor), (.copilotSignedOut, .copilot),
-            (.opencodeSignedOut, .opencode),
+            (.opencodeSignedOut, .opencode), (.devinSignedOut, .devin),
         ] {
             let presentation = outcome.recoveryPresentation
             #expect(!presentation.appendsShortAction)
@@ -943,6 +943,7 @@ struct RecoveryRowBudgetTests {
         .antigravityAddAccountUpdateRequired,
         .antigravityUnsupportedClient, .antigravitySignedOut, .antigravityFormatChanged,
         .antigravityTransientCapture,
+        .devinCLIMissing, .devinSignedOut, .devinUnknownUI, .devinFormatChanged, .devinTransientCapture,
     ]
 
     private static var presentations: [(String, ProviderRecoveryPresentation)] {

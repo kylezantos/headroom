@@ -154,6 +154,9 @@ public enum HeadroomBrandColorValues {
     /// survive AppKit's SVG renderer), so it takes a neutral like the other monochrome marks.
     /// The mark, not this accent, tells them apart.
     public static let antigravity = HeadroomRGBColor(red: 0.36, green: 0.36, blue: 0.38)
+    /// Devin ships its monochrome mark (light/dark pair), taking a cool slate neutral like
+    /// the other monochrome brands.
+    public static let devin = HeadroomRGBColor(red: 0.32, green: 0.38, blue: 0.42)
 
     /// R2C13: the value ceiling for the two monochrome marks. Their artwork shipped at the
     /// numeral's own value (`#F5F5F7` dark / `#0D0D0F` light), which put Cursor's solid cube
@@ -271,6 +274,9 @@ public enum HeadroomWidgetColorValues {
         // Antigravity: a plain neutral at Cursor's legible lightnesses.
         case (ProviderID.antigravity.raw, false): HeadroomRGBColor(red: 0.18, green: 0.18, blue: 0.20)
         case (ProviderID.antigravity.raw, true): HeadroomRGBColor(red: 0.81, green: 0.82, blue: 0.84)
+        // Devin: cool slate neutral at legible WCAG AA lightnesses.
+        case (ProviderID.devin.raw, false): HeadroomRGBColor(red: 0.17, green: 0.20, blue: 0.23)
+        case (ProviderID.devin.raw, true): HeadroomRGBColor(red: 0.79, green: 0.83, blue: 0.86)
         default: nil
         }
     }
@@ -864,6 +870,8 @@ public enum HeadroomBrandMark {
         // like Copilot it scores a little under Claude by optical size. At 1.00 it is 13pt
         // wide, Claude's width, which keeps the title gap level with the other marks.
         case ProviderID.antigravity.raw: 1.00
+        // Devin 1.00: portrait hexagon cluster (aspect ~0.87), reads level with Cursor/OpenCode.
+        case ProviderID.devin.raw: 1.00
         default: 1.0
         }
     }
@@ -892,6 +900,7 @@ public enum HeadroomBrandMark {
         // OpenCode's block is a 4:5 portrait (its official 240 × 300 artboard is all ink).
         case ProviderID.opencode.raw: 240.0 / 300.0
         case ProviderID.antigravity.raw: 24.0 / 22.1087
+        case ProviderID.devin.raw: 20.5312 / 23.6602
         default: 1.0
         }
     }

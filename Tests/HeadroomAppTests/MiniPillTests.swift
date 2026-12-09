@@ -88,11 +88,11 @@ struct MiniPillTests {
         #expect(abs(layout.origins.last! + layout.pillWidth - 44) < 0.0001)
     }
 
-    /// Seven providers can be selected: seven 5pt pills with 1.5pt gaps fill the same 44pt
-    /// slot, so the Refresh button keeps its size; an eighth is never drawn.
+    /// Seven providers fit at 5pt with 1.5pt gaps; eight fit at 4.5pt inside the same 44pt
+    /// slot, so the Refresh button keeps its size; a ninth is never drawn.
     @Test func sevenPillsAreFivePointsWideInsideTheSameSlot() {
         let layout = HalftonePillRow.Layout(count: 7)
-        #expect(HalftonePillRow.Layout.maximumCount == 7)
+        #expect(HalftonePillRow.Layout.maximumCount == 8)
         #expect(layout.width == 44)
         #expect(layout.pillWidth == 5)
         #expect(abs(layout.gap - 1.5) < 0.0001)
@@ -103,7 +103,13 @@ struct MiniPillTests {
         }
         #expect(layout.origins.first! >= 0)
         #expect(abs(layout.origins.last! + layout.pillWidth - 44) < 0.0001)
-        #expect(HalftonePillRow.Layout(count: 8).origins.count == 7)
+
+        let eight = HalftonePillRow.Layout(count: 8)
+        #expect(eight.pillWidth == 4.5)
+        #expect(eight.origins.count == 8)
+        #expect(eight.origins.first! >= 0)
+        #expect(abs(eight.origins.last! + eight.pillWidth - 44) < 0.0001)
+        #expect(HalftonePillRow.Layout(count: 9).origins.count == 8)
     }
 
     @Test nonisolated func timelinePausesWhenStillPinnedOrAfterItsTail() {

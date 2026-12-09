@@ -269,6 +269,11 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
     /// The usage answer no longer matches the contract; only a Headroom update fixes it.
     case antigravityFormatChanged
     case antigravityTransientCapture
+    case devinCLIMissing
+    case devinSignedOut
+    case devinUnknownUI
+    case devinFormatChanged
+    case devinTransientCapture
 
     // W2A: these render in the popover's 295pt recovery line and again, wrapping freely
     // since S2B, in a ≈197pt account state row. The `\u{00A0}` runs glue tails that would otherwise
@@ -340,6 +345,11 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         case .antigravitySignedOut: ProviderSignInCopy.status(for: .antigravity)
         case .antigravityFormatChanged: "Headroom can’t read Antigravity usage after an agy change"
         case .antigravityTransientCapture: Self.retrying("Couldn’t read Antigravity usage")
+        case .devinCLIMissing: ProviderSignInCopy.cliMissing(for: .devin)
+        case .devinSignedOut: ProviderSignInCopy.status(for: .devin)
+        case .devinUnknownUI: "Devin CLI opened an unrecognized screen"
+        case .devinFormatChanged: "Headroom can’t read Devin usage after a Devin CLI change"
+        case .devinTransientCapture: Self.retrying("Couldn’t read Devin usage")
         }
     }
 
@@ -411,6 +421,11 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         case .antigravitySignedOut: ProviderSignInCopy.shortStatus(for: .antigravity)
         case .antigravityFormatChanged: "Can’t read Antigravity"
         case .antigravityTransientCapture: "Couldn’t read Antigravity"
+        case .devinCLIMissing: ProviderSignInCopy.cliMissingShort(for: .devin)
+        case .devinSignedOut: ProviderSignInCopy.shortStatus(for: .devin)
+        case .devinUnknownUI: "Unrecognized screen"
+        case .devinFormatChanged: "Can’t read Devin"
+        case .devinTransientCapture: "Couldn’t read Devin"
         // CA-P5: no default. Every outcome now has a one-line form, so a new outcome has to
         // choose one (and `RecoveryRowBudgetTests` measures it).
         }
@@ -422,7 +437,8 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
              .grokCredentialIO, .grokTransientCapture, .cursorUnknownUI,
              .cursorTransientCapture, .copilotLogsUnreadable,
              .opencodeFormatChanged, .opencodeTransientCapture,
-             .antigravityFormatChanged, .antigravityTransientCapture:
+             .antigravityFormatChanged, .antigravityTransientCapture,
+             .devinUnknownUI, .devinFormatChanged, .devinTransientCapture:
             false
         default:
             true
@@ -435,7 +451,7 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         switch self {
         // KTD12 (OpenCode plan): an API-key connection has never signed in to the Console.
         case .claudeLoginRequired, .codexAuthAbsent, .grokAuthAbsent, .cursorAuthAbsent, .copilotSignedOut,
-             .opencodeSignedOut, .opencodeConsoleSignInRequired, .antigravitySignedOut:
+             .opencodeSignedOut, .opencodeConsoleSignInRequired, .antigravitySignedOut, .devinSignedOut:
             true
         default:
             false
@@ -603,6 +619,19 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
                   automaticPolicy: .boundedChecksAfterHandoff)
         case .antigravityTransientCapture:
             .init(status: message, primaryLabel: "Check Now", primaryAction: .checkNow)
+        case .devinCLIMissing:
+            .init(status: message, primaryLabel: "Install Devin CLI", primaryAction: .installDevinCLI,
+                  secondaryLabel: "Check Now", secondaryAction: .checkNow)
+        case .devinSignedOut:
+            .init(status: message, primaryLabel: ProviderSignInCopy.button, primaryAction: .connectDevin,
+                  secondaryLabel: "Check Now", secondaryAction: .checkNow,
+                  automaticPolicy: .boundedChecksAfterHandoff)
+        case .devinFormatChanged:
+            .init(status: message, primaryLabel: "Contact Support", primaryAction: .contactSupport,
+                  secondaryLabel: "Check Now", secondaryAction: .checkNow)
+        case .devinUnknownUI, .devinTransientCapture:
+            .init(status: message, primaryLabel: "Check Now", primaryAction: .checkNow,
+                  secondaryLabel: ProviderSignInCopy.buttonAgain, secondaryAction: .connectDevin)
         }
     }
 }
@@ -633,6 +662,10 @@ public enum SetupRecoveryAction: Sendable, Equatable, Hashable {
     case installAntigravityCLI
     /// Runs the CLI's own interactive Google sign-in in Terminal.
     case connectAntigravity
+    /// Opens the Devin CLI installation guide.
+    case installDevinCLI
+    /// Runs `devin auth login` in Terminal.
+    case connectDevin
     /// Opens the same pre-filled feedback email as Settings › About › Send Feedback
     /// (KTD21), so Headroom still sends nothing itself.
     case contactSupport
@@ -715,7 +748,7 @@ public struct ProviderRecoveryPresentation: Sendable, Equatable {
         // page), so the update row keeps its own verb.
         case .installAntigravityCLI where primaryLabel.hasPrefix("Update"): "Update"
         case .installClaudeCLI, .installCodexCLI, .installGrokCLI, .installCursorAgent,
-             .installCopilotCLI, .installOpenCodeCLI, .installAntigravityCLI:
+             .installCopilotCLI, .installOpenCodeCLI, .installAntigravityCLI, .installDevinCLI:
             "Install"
         // CA-P5: the act the Terminal launch is for; "Approve Headroom’s folder · Open
         // Terminal" wrapped, and the row's Terminal glyph already says where it opens.
@@ -786,6 +819,7 @@ extension SetupRecoveryAction {
         case .installCopilotCLI: .copilot
         case .installOpenCodeCLI: .opencode
         case .installAntigravityCLI: .antigravity
+        case .installDevinCLI: .devin
         default: nil
         }
     }

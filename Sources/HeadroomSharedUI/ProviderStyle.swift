@@ -20,6 +20,7 @@ public enum ProviderStyle {
         case .copilot: return scheme == .dark ? "copilot-dark" : "copilot-light"
         case .opencode: return scheme == .dark ? "opencode-dark" : "opencode-light"
         case .antigravity: return scheme == .dark ? "antigravity-dark" : "antigravity-light"
+        case .devin: return scheme == .dark ? "devin-dark" : "devin-light"
         default: return nil
         }
     }
@@ -33,6 +34,7 @@ public enum ProviderStyle {
         case .copilot: return Color(HeadroomBrandColorValues.copilot)
         case .opencode: return Color(HeadroomBrandColorValues.opencode)
         case .antigravity: return Color(HeadroomBrandColorValues.antigravity)
+        case .devin: return Color(HeadroomBrandColorValues.devin)
         default: return .secondary
         }
     }
@@ -300,6 +302,7 @@ public enum ProviderStyle {
         case .copilot: return "person.2"
         case .opencode: return "rectangle.portrait"
         case .antigravity: return "chevron.up"
+        case .devin: return "hexagon"
         default: return "circle.dashed"
         }
     }

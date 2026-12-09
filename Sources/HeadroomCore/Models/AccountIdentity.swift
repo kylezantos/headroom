@@ -83,6 +83,10 @@ public struct AccountIdentity: Sendable, Equatable, Hashable, Codable {
         make(.copilot, field: "login", value: login, strength: .weak)
     }
 
+    public static func devin(email: String?) -> AccountIdentity? {
+        make(.devin, field: "email", value: email, strength: .weak)
+    }
+
     /// The canonical input is fixed: version, provider, field name and the value trimmed
     /// and lowercased (upstream ids are UUID-shaped and emails compare case-blind).
     /// Changing any part of it needs a new `currentDigestVersion`; the golden vectors in

@@ -23,6 +23,7 @@ struct BrandMarkInkTests {
         "claude-color", "codex-color", "cursor-dark", "cursor-light", "grok-dark", "grok-light",
         "copilot-dark", "copilot-light", "opencode-dark", "opencode-light",
         "antigravity-dark", "antigravity-light",
+        "devin-dark", "devin-light",
     ]
 
     /// The ink box as a fraction of the drawn image, plus the image's own aspect. Drawn into
@@ -83,7 +84,8 @@ struct BrandMarkInkTests {
     /// so their trimmed boxes must be identical — otherwise the mark would jump sideways
     /// when the appearance changes.
     @Test(arguments: [("grok-light", "grok-dark"), ("cursor-light", "cursor-dark"), ("copilot-light", "copilot-dark"),
-        ("opencode-light", "opencode-dark"), ("antigravity-light", "antigravity-dark")])
+        ("opencode-light", "opencode-dark"), ("antigravity-light", "antigravity-dark"),
+        ("devin-light", "devin-dark")])
     func lightAndDarkPairsTrimToTheSameBox(_ pair: (String, String)) throws {
         let light = try Self.inkBox(of: pair.0)
         let dark = try Self.inkBox(of: pair.1)
@@ -107,6 +109,8 @@ struct BrandMarkInkTests {
         (ProviderID.opencode.raw, "opencode-dark"),
         (ProviderID.antigravity.raw, "antigravity-light"),
         (ProviderID.antigravity.raw, "antigravity-dark"),
+        (ProviderID.devin.raw, "devin-light"),
+        (ProviderID.devin.raw, "devin-dark"),
     ])
     func coreInkAspectMatchesTheShippedArtwork(_ pair: (String, String)) throws {
         let measured = try Self.inkBox(of: pair.1).aspect

@@ -84,10 +84,10 @@ struct CLIVersionReaderTests {
                 return path.hasSuffix("cursor") ? nil : "\(path.split(separator: "/").last!) 1.2.3"
             }
         )
-        #expect(versions.map(\.providerID) == [.claude, .codex, .grok, .cursor, .antigravity, .copilot, .opencode])
+        #expect(versions.map(\.providerID) == [.claude, .codex, .grok, .cursor, .antigravity, .copilot, .opencode, .devin])
         #expect(versions.map(\.version) == [
             .version("1.2.3"), .version("1.2.3"), .notInstalled, .unknown, .version("1.2.3"), .version("1.2.3"),
-            .version("1.2.3"),
+            .version("1.2.3"), .version("1.2.3"),
         ])
     }
 
@@ -167,14 +167,19 @@ struct CLIVersionReaderTests {
     }
 
     /// Every other provider's read is unchanged: the inherited environment with the login PATH,
-    /// from the home folder.
+    /// from the home folder. OpenCode and Devin isolate their own CLI/XDG environments.
     @Test func otherProvidersKeepTheInheritedEnvironment() {
-        for providerID in CLIVersionReader.providers where providerID != .opencode {
+        for providerID in CLIVersionReader.providers where providerID != .opencode && providerID != .devin {
             let launch = CLIVersionReader.launch(for: providerID, loginPath: "/login/bin", inherited: Self.inherited)
             #expect(launch.environment == Self.inherited.merging(["PATH": "/login/bin"]) { $1 }, "\(providerID.raw)")
             #expect(launch.workingDirectory == NSHomeDirectory())
             #expect(!launch.readsNullStdin)
         }
+        let devinLaunch = CLIVersionReader.launch(for: .devin, loginPath: "/login/bin", inherited: Self.inherited)
+        #expect(!devinLaunch.environment.keys.contains { $0.hasPrefix("DEVIN_") || $0.hasPrefix("XDG_") })
+        #expect(devinLaunch.environment["PATH"] == "/login/bin")
+        #expect(devinLaunch.workingDirectory == DevinCLI.defaultWorkingDirectory.path)
+        #expect(devinLaunch.readsNullStdin)
     }
 
     /// `yes --version` prints forever and never exits, so this is the deadline path, and

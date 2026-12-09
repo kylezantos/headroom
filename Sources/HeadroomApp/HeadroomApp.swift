@@ -8,7 +8,7 @@ import HeadroomCore
 
 /// Entry point. Supports hidden diagnostics: `--probe-claude` / `--probe-codex` /
 /// `--probe-grok` / `--probe-cursor` / `--probe-copilot` / `--probe-opencode` /
-/// `--probe-antigravity` run the real
+/// `--probe-antigravity` / `--probe-devin` run the real
 /// provider capture once and print parsed windows; `--probe-spend <openai|anthropic|xai> [--key-file <path>]` verifies a key-based
 /// API-spend path; `--dump-phone-sync` decodes the iCloud KVS payload the Mac published for
 /// the iPhone; `--bench-ui` measures the popover and Settings offscreen (`UIBenchHarness`).
@@ -42,6 +42,10 @@ enum Entry {
         }
         if CommandLine.arguments.contains("--probe-antigravity") {
             runAntigravityProbe()
+            return
+        }
+        if CommandLine.arguments.contains("--probe-devin") {
+            runDevinProbe()
             return
         }
         if CommandLine.arguments.contains("--probe-spend") {
@@ -422,6 +426,44 @@ enum Entry {
                 default: detail = ""
                 }
                 print("RESULT: \(failure.outcome)\(detail)")
+            }
+            semaphore.signal()
+        }
+        semaphore.wait()
+    }
+
+    /// `--probe-devin [--devin-home <dir>]`: one read through the official `devin` CLI's
+    /// `auth status` and `/usage` panel. Prints parsed windows or the typed outcome name only:
+    /// never raw output, email, credentials, balance or anything identifying.
+    private static func runDevinProbe() {
+        print("devin CLI: \(DevinCLI.resolveExecutable() == nil ? "missing" : "available")")
+        let semaphore = DispatchSemaphore(value: 0)
+        Task {
+            let home = DevinLaunchArguments.probeHome(arguments: CommandLine.arguments)
+            let capture = await DevinUsageCLIProbe().capture(home: home)
+            switch capture {
+            case .usage(let parsed, let authPlan, _):
+                let snapshot = await DevinProvider(source: CapturedDevinUsageSource(capture: capture), home: home)
+                    .fetchSnapshot()
+                print("RESULT: live Devin snapshot, parsed \(snapshot.windows.count) window(s):")
+                if let plan = authPlan ?? parsed.planLabel {
+                    print("  plan: \(plan)")
+                }
+                let formatter = ISO8601DateFormatter()
+                for window in snapshot.windows {
+                    let reset: String
+                    if case .scheduled(let date) = window.resetSchedule {
+                        reset = "resets \(formatter.string(from: date))"
+                    } else {
+                        reset = "no reset"
+                    }
+                    let remaining = String(format: "%.1f", 100 - window.utilization)
+                    print("  • \(window.kind.shortLabel)  \(remaining)% remaining  \(reset)")
+                }
+            case .noQuotaData(let authPlan, _):
+                print("RESULT: Devin signed in (\(authPlan ?? "unknown plan")), no percentage quota data")
+            case .failed(let failure):
+                print("RESULT: \(failure.outcome)")
             }
             semaphore.signal()
         }
@@ -1116,6 +1158,25 @@ enum AppComposition {
             : AntigravityCLIUsageSource(memory: .preferences(Preferences(defaults: launchDefaults)))
     }
 
+    static let devinUsageSource = makeDevinCLISource()
+
+    /// Launches that must never spawn `devin`: demo runs, render/bench harnesses, XCTest host.
+    static func usesInertDevin(
+        arguments: [String] = CommandLine.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        usesInertPhoneSync(arguments: arguments, environment: environment)
+    }
+
+    static func makeDevinCLISource(
+        arguments: [String] = CommandLine.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> any DevinUsageSource {
+        usesInertDevin(arguments: arguments, environment: environment)
+            ? InertDevinUsageSource()
+            : DevinUsageCLIProbe()
+    }
+
     /// The one UserDefaults domain a launch may read or write. `.standard` in the shipping
     /// app; an isolated suite under `--demo`, because the App shell and the store have to
     /// agree on it. They did not: `HeadroomApp.init` built `Preferences()` on `.standard`
@@ -1183,6 +1244,9 @@ enum AppComposition {
             // KTD10: each extra gets its own four XDG folders, so OpenCode carries the tested
             // envelope like Grok (matches `OpenCodeProvider.accountCapacity`).
             SubscriptionProviderRegistration(id: .opencode, accountCapacity: AccountRegistry.testedEnvelope, factory: makeOpenCodeProvider),
+            // Each extra gets its own four XDG folders (`XDG_DATA_HOME`, etc.), isolating
+            // `credentials.toml` from the default login (matches `DevinProvider.accountCapacity`).
+            SubscriptionProviderRegistration(id: .devin, accountCapacity: AccountRegistry.testedEnvelope, factory: makeDevinProvider),
         ]
     }
 
@@ -1654,6 +1718,18 @@ enum AppComposition {
         )
     }
 
+    @MainActor
+    private static func makeDevinProvider(
+        account: ProviderAccount,
+        credentials _: CredentialStore,
+        builtInClaudeWorkspace _: URL
+    ) -> any UsageProvider {
+        guard let home = ProviderAccountConfiguration.make(for: account).devinHome else {
+            return UnavailableAccountProvider(account: account)
+        }
+        return DevinProvider(source: devinUsageSource, accountID: account.id, home: home)
+    }
+
     private static func apiSpendProviders(credentials: CredentialStore) -> [any APISpendProvider] {
         [
             AnthropicAPISpendProvider(credentials: credentials),
@@ -1918,6 +1994,29 @@ struct InertAntigravityUsageSource: AntigravityUsageSource {
 /// process is started; the row simply stays "will retry".
 struct InertOpenCodeUsageSource: OpenCodeUsageSource {
     func capture(home _: OpenCodeAccountHome) async -> OpenCodeCapture { .failed(.transient(.spawnFailed)) }
+}
+
+/// `--probe-devin [--devin-home <dir>]`: isolated XDG root to read; without it reads built-in.
+enum DevinLaunchArguments {
+    static let homeFlag = "--devin-home"
+
+    static func probeHome(arguments: [String]) -> DevinAccountHome {
+        guard let index = arguments.firstIndex(of: homeFlag), arguments.indices.contains(index + 1) else {
+            return .builtIn
+        }
+        return .isolated(root: URL(fileURLWithPath: arguments[index + 1], isDirectory: true).standardizedFileURL.path)
+    }
+}
+
+/// What an inert launch (`AppComposition.usesInertDevin`) reads instead of `devin`. No
+/// process is started; the row simply stays "will retry".
+struct InertDevinUsageSource: DevinUsageSource {
+    func capture(home _: DevinAccountHome) async -> DevinCaptureResult { .failed(.transient) }
+}
+
+private struct CapturedDevinUsageSource: DevinUsageSource {
+    let capture: DevinCaptureResult
+    func capture(home _: DevinAccountHome) async -> DevinCaptureResult { capture }
 }
 
 private struct CapturedGrokUsageSource: GrokUsageSource {

@@ -1,7 +1,7 @@
 # How Headroom reads your usage
 
 Headroom's rule: you always sign in through each provider's official client, and Headroom reads
-the usage that client reports. For Claude, Cursor, Antigravity, Copilot and OpenCode the client makes the
+the usage that client reports. For Claude, Cursor, Antigravity, Copilot, OpenCode and Devin the client makes the
 request itself; Codex and Grok are read with the sign-in their CLI saved, as described below.
 Headroom never creates its own sign-ins, reads browser cookies or scrapes private dashboards,
 and polling never sends a model prompt or spends your allowance.
@@ -65,6 +65,12 @@ and polling never sends a model prompt or spends your allowance.
   window OpenCode reports as limited reads as fully used. A workspace without a Go plan says so.
   An OpenCode 1.x install shows **About OpenCode 2** instead: moving to 2.x is a one-way upgrade
   of your OpenCode data, so Headroom never runs the read on 1.x and leaves the upgrade to you.
+- **Devin** is off by default; turn it on in Settings → Accounts. It checks sign-in and plan
+  metadata with `devin auth status` and reads the official `devin` CLI's `/usage` panel in a
+  pseudo-terminal (`devin --process-model in-process --respect-workspace-trust false`), showing
+  the Weekly window (and Daily on Free/Pro plans) with reset countdowns. The CLI makes the
+  read-only status request itself without sending a model prompt or spending quota, and Headroom
+  never reads `credentials.toml`.
 - **API spend** is optional and off by default. When enabled in Settings, Headroom stores
   provider admin or reporting keys in the macOS Keychain and reads official cost-report
   endpoints: OpenAI organization costs, Anthropic organization cost reports and xAI team
@@ -77,15 +83,15 @@ and polling never sends a model prompt or spends your allowance.
 
 ## Multiple accounts
 
-Headroom shows any number of Claude, Codex, Grok and OpenCode subscriptions side by side,
+Headroom shows any number of Claude, Codex, Grok, OpenCode, Antigravity and Devin subscriptions side by side,
 tested up to 20 per provider. Each account refreshes on its own schedule, so one slow read
 delays the others by at most one read, and Settings → General shows when a provider's accounts
 run slower than the interval you chose.
 
-The built-in account uses the CLI's normal `~/.claude`, `~/.codex`, `~/.grok` or
-`~/.local/share/opencode` home, so existing installs need no setup. Additional accounts use
+The built-in account uses the CLI's normal `~/.claude`, `~/.codex`, `~/.grok`,
+`~/.local/share/opencode` or `~/.local/share/devin` home, so existing installs need no setup. Additional accounts use
 Headroom-owned, owner-only config homes selected with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-`GROK_HOME` or (for OpenCode) the four `XDG_*_HOME` variables, and sign in through the same
+`GROK_HOME` or (for OpenCode and Devin) the four `XDG_*_HOME` variables, and sign in through the same
 official CLIs in Terminal. Headroom never copies one account's credentials into another home.
 Codex and Grok also offer device-code sign-in for each account; OpenCode signs in with the
 Console device code. OpenCode reports only the active Console workspace, so track a second

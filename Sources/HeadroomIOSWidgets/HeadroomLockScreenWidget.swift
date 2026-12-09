@@ -32,13 +32,13 @@ enum HeadroomLockScreenStyleOption: String, AppEnum {
 }
 
 enum HeadroomLockScreenProviderOption: String, AppEnum {
-    case automatic, claude, codex, grok, cursor, copilot, opencode, antigravity
+    case automatic, claude, codex, grok, cursor, copilot, opencode, antigravity, devin
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Provider"
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
         .automatic: "Automatic", .claude: "Claude", .codex: "Codex",
         .grok: "Grok", .cursor: "Cursor", .copilot: "Copilot", .opencode: "OpenCode",
-        .antigravity: "Antigravity",
+        .antigravity: "Antigravity", .devin: "Devin",
     ]
 
     var providerChoice: LockScreenProviderChoice {
@@ -51,6 +51,7 @@ enum HeadroomLockScreenProviderOption: String, AppEnum {
         case .copilot: .copilot
         case .opencode: .opencode
         case .antigravity: .antigravity
+        case .devin: .devin
         }
     }
 
@@ -64,6 +65,7 @@ enum HeadroomLockScreenProviderOption: String, AppEnum {
         case .copilot: self = .copilot
         case .opencode: self = .opencode
         case .antigravity: self = .antigravity
+        case .devin: self = .devin
         }
     }
 }

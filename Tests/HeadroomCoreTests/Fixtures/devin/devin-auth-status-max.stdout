@@ -1,0 +1,20 @@
+Logged in (via Devin).
+
+Credentials:
+  File:              /Users/example/.local/share/devin/credentials.toml
+  API server:        https://server.codeium.com
+  Devin webapp:      https://app.devin.ai
+  Devin API:         https://api.devin.ai
+
+User:
+  Name:              Example User
+  Email:             personal@example.com
+  User ID:           user-00000000000000000000000000000000
+
+Account:
+  Tier:              Devin Max
+  Plan:              Max
+  Team ID:           devin-team$account-00000000000000000000000000000000
+  Team membership:   Approved
+  Enterprise:        no
+  Telemetry:         enabled

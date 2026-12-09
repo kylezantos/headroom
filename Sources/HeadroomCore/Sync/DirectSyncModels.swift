@@ -293,16 +293,17 @@ public struct DirectSyncPairedProfile: Codable, Equatable, Sendable {
         return reordered
     }
 
-    /// Merges freshly advertised endpoints from the Mac while retaining the explicit pairing URL
-    /// if the Mac temporarily omits it.
-    public mutating func mergeAdvertisedEndpoints(_ advertised: [DirectSyncEndpoint]) {
-        guard !advertised.isEmpty else { return }
+    /// The Mac's latest authenticated list replaces the saved routes, so an address it stopped
+    /// advertising (Wi-Fi sharing off, a new LAN IP) drops off. The route the phone reached the
+    /// Mac through in this same contact is always kept, so a Mac that momentarily advertises
+    /// nothing never strands the phone and the list never ends empty.
+    public mutating func applyAdvertisedEndpoints(
+        _ advertised: [DirectSyncEndpoint],
+        connectedThrough current: DirectSyncEndpoint
+    ) {
         var combined = advertised
-        if let preferred = preferredEndpointURL,
-            let existing = endpoints.first(where: { $0.baseURL == preferred }),
-            !combined.contains(where: { $0.baseURL == preferred })
-        {
-            combined.append(existing)
+        if !combined.contains(where: { $0.baseURL == current.baseURL }) {
+            combined.append(current)
         }
         endpoints = Self.sortedDeduplicated(combined)
     }

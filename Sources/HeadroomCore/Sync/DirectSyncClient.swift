@@ -25,7 +25,7 @@ public enum DirectSyncClientError: Error, Equatable, Sendable {
         case .unauthorized:
             "This iPhone is no longer paired with your Mac. Pair again to resume syncing."
         case .pairingClosed:
-            "Open Pair iPhone in Headroom on your Mac to mint a pairing code."
+            "Open Pair iPhone in Headroom on your Mac to get a pairing code."
         case .pairingExpired:
             "That pairing code expired. Generate a new code on your Mac."
         case .invalidCode:
@@ -143,11 +143,15 @@ public struct DirectSyncSSEParser: Sendable {
 public final class DirectSyncClient: Sendable {
     private let requestSession: URLSession
     private let streamSession: URLSession
+    private let networkConditions: @Sendable () -> DirectSyncNetworkConditions
+    private let verifiedRoutes = VerifiedRouteCache()
 
     public init(
         requestConfiguration: URLSessionConfiguration? = nil,
-        streamConfiguration: URLSessionConfiguration? = nil
+        streamConfiguration: URLSessionConfiguration? = nil,
+        networkConditions: @escaping @Sendable () -> DirectSyncNetworkConditions = { .unrestricted }
     ) {
+        self.networkConditions = networkConditions
         let reqCfg = requestConfiguration ?? {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.timeoutIntervalForRequest = 10
@@ -225,9 +229,10 @@ public final class DirectSyncClient: Sendable {
 
     public func fetchHealth(
         endpoints: [DirectSyncEndpoint],
-        bearerToken: String
+        bearerToken: String,
+        pairedSourceID: String
     ) async throws -> (response: DirectSyncHealthResponse, endpoint: DirectSyncEndpoint) {
-        try await withFailover(endpoints: endpoints) { endpoint in
+        try await withFailover(endpoints: endpoints, pairedSourceID: pairedSourceID) { endpoint in
             let url = try self.endpointURL(baseURL: endpoint.baseURL, path: "/api/v1/health")
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
@@ -237,15 +242,17 @@ public final class DirectSyncClient: Sendable {
             guard let decoded = try? JSONDecoder().decode(DirectSyncHealthResponse.self, from: data) else {
                 throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "Unreadable health response.")
             }
+            guard decoded.sourceID == pairedSourceID else { throw Self.otherMacAnswered }
             return decoded
         }
     }
 
     public func fetchSnapshot(
         endpoints: [DirectSyncEndpoint],
-        bearerToken: String
+        bearerToken: String,
+        pairedSourceID: String
     ) async throws -> (bundle: DirectSyncSnapshotBundle, endpoint: DirectSyncEndpoint) {
-        try await withFailover(endpoints: endpoints) { endpoint in
+        try await withFailover(endpoints: endpoints, pairedSourceID: pairedSourceID) { endpoint in
             let url = try self.endpointURL(baseURL: endpoint.baseURL, path: "/api/v1/snapshot")
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
@@ -255,6 +262,7 @@ public final class DirectSyncClient: Sendable {
             guard let decoded = try? JSONDecoder().decode(DirectSyncSnapshotBundle.self, from: data) else {
                 throw DirectSyncClientError.httpError(statusCode: http.statusCode, message: "Unreadable snapshot payload.")
             }
+            guard decoded.sourceID == pairedSourceID else { throw Self.otherMacAnswered }
             return decoded
         }
     }
@@ -262,9 +270,10 @@ public final class DirectSyncClient: Sendable {
     public func triggerCheckNow(
         endpoints: [DirectSyncEndpoint],
         bearerToken: String,
+        pairedSourceID: String,
         request payload: DirectSyncCheckNowRequest
     ) async throws -> (response: DirectSyncCheckNowResponse, endpoint: DirectSyncEndpoint) {
-        try await withFailover(endpoints: endpoints) { endpoint in
+        try await withFailover(endpoints: endpoints, pairedSourceID: pairedSourceID) { endpoint in
             let url = try self.endpointURL(baseURL: endpoint.baseURL, path: "/api/v1/check-now")
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
@@ -280,8 +289,8 @@ public final class DirectSyncClient: Sendable {
         }
     }
 
-    public func disconnect(endpoints: [DirectSyncEndpoint], bearerToken: String) async {
-        _ = try? await withFailover(endpoints: endpoints) { endpoint in
+    public func disconnect(endpoints: [DirectSyncEndpoint], bearerToken: String, pairedSourceID: String) async {
+        _ = try? await withFailover(endpoints: endpoints, pairedSourceID: pairedSourceID) { endpoint in
             let url = try self.endpointURL(baseURL: endpoint.baseURL, path: "/api/v1/disconnect")
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
@@ -296,11 +305,18 @@ public final class DirectSyncClient: Sendable {
 
     public func streamEvents(
         endpoint: DirectSyncEndpoint,
-        bearerToken: String
+        bearerToken: String,
+        pairedSourceID: String
     ) -> AsyncThrowingStream<DirectSyncSSEMessage, Error> {
         AsyncThrowingStream { continuation in
             let task = Task { [streamSession] in
                 do {
+                    let conditions = self.networkConditions()
+                    guard DirectSyncRoutePolicy.isEligible(endpoint, under: conditions) else {
+                        throw DirectSyncClientError.unreachable("Route not usable on this network.")
+                    }
+                    try await self.verifyIdentity(
+                        of: endpoint, pairedSourceID: pairedSourceID, generation: conditions.generation)
                     let url = try self.endpointURL(baseURL: endpoint.baseURL, path: "/api/v1/events")
                     var request = URLRequest(url: url)
                     request.httpMethod = "GET"
@@ -333,6 +349,9 @@ public final class DirectSyncClient: Sendable {
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
+                } catch DirectSyncClientError.unauthorized {
+                    let confirmed = await self.confirmUnauthorized(on: endpoint, pairedSourceID: pairedSourceID)
+                    continuation.finish(throwing: confirmed)
                 } catch let error as DirectSyncClientError {
                     continuation.finish(throwing: error)
                 } catch {
@@ -390,20 +409,33 @@ public final class DirectSyncClient: Sendable {
 
     private func withFailover<T: Sendable>(
         endpoints: [DirectSyncEndpoint],
+        pairedSourceID: String,
         operation: @Sendable (DirectSyncEndpoint) async throws -> T
     ) async throws -> (T, DirectSyncEndpoint) {
         guard !endpoints.isEmpty else {
             throw DirectSyncClientError.unreachable("No Mac addresses are configured.")
         }
+        let conditions = networkConditions()
+        let eligible = endpoints.filter { DirectSyncRoutePolicy.isEligible($0, under: conditions) }
+        guard !eligible.isEmpty else {
+            throw DirectSyncClientError.unreachable("No Mac route is usable on this network.")
+        }
         var lastError: Error = DirectSyncClientError.unreachable("No Mac route answered.")
-        for endpoint in endpoints {
+        for endpoint in eligible {
             do {
+                try await verifyIdentity(of: endpoint, pairedSourceID: pairedSourceID, generation: conditions.generation)
                 let value = try await operation(endpoint)
                 return (value, endpoint)
             } catch let error as DirectSyncClientError {
+                if error == .unauthorized {
+                    let confirmed = await confirmUnauthorized(on: endpoint, pairedSourceID: pairedSourceID)
+                    if confirmed == .unauthorized { throw confirmed }
+                    lastError = confirmed
+                    continue
+                }
                 // Terminal auth/protocol errors must NOT keep probing fallback routes.
                 switch error {
-                case .unauthorized, .incompatibleProtocol, .funnelForbidden, .snapshotUnavailable,
+                case .incompatibleProtocol, .funnelForbidden, .snapshotUnavailable,
                     .pairingClosed, .pairingExpired, .invalidCode, .rateLimited:
                     throw error
                 default:
@@ -414,6 +446,51 @@ public final class DirectSyncClient: Sendable {
             }
         }
         throw lastError
+    }
+
+    static let otherMacAnswered = DirectSyncClientError.unreachable("A different Mac answered at this address.")
+
+    /// Before the bearer token goes to a plain-HTTP route, the route must answer the
+    /// unauthenticated environment request with the paired Mac's `sourceID`. This stops the
+    /// token going to a stranger who now holds a saved address (a recycled LAN IP, a 100.x
+    /// address reached without Tailscale). It does not make plain-HTTP Wi-Fi private: a listener
+    /// on the home network itself still sees the token, as Settings says.
+    func verifyIdentity(
+        of endpoint: DirectSyncEndpoint,
+        pairedSourceID: String,
+        generation: Int,
+        usesCache: Bool = true
+    ) async throws {
+        guard DirectSyncRoutePolicy.requiresIdentityCheck(endpoint) else { return }
+        if usesCache, verifiedRoutes.contains(endpoint.baseURL, generation: generation) { return }
+        verifiedRoutes.remove(endpoint.baseURL)
+        let url = try endpointURL(baseURL: endpoint.baseURL, path: "/.well-known/headroom/environment")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        let (data, http) = try await perform(request)
+        guard (200..<300).contains(http.statusCode),
+            let descriptor = try? JSONDecoder().decode(DirectSyncEnvironmentDescriptor.self, from: data)
+        else { throw DirectSyncClientError.unreachable("No Headroom Mac at this address.") }
+        guard descriptor.sourceID == pairedSourceID else { throw Self.otherMacAnswered }
+        guard descriptor.protocolVersion == DirectSyncProtocol.protocolVersion else {
+            throw DirectSyncClientError.incompatibleProtocol(descriptor.protocolVersion)
+        }
+        verifiedRoutes.insert(endpoint.baseURL, generation: generation)
+    }
+
+    /// A 401 unpairs the phone only when the paired Mac sent it: an HTTPS route (TLS proves the
+    /// name), or a plain-HTTP route that proves its `sourceID` again right now. Any other 401 is
+    /// a route failure.
+    func confirmUnauthorized(on endpoint: DirectSyncEndpoint, pairedSourceID: String) async -> DirectSyncClientError {
+        guard DirectSyncRoutePolicy.requiresIdentityCheck(endpoint) else { return .unauthorized }
+        do {
+            try await verifyIdentity(
+                of: endpoint, pairedSourceID: pairedSourceID,
+                generation: networkConditions().generation, usesCache: false)
+            return .unauthorized
+        } catch {
+            return .unreachable("Unexpected 401 from an unverified host.")
+        }
     }
 
     private func endpointURL(baseURL: String, path: String) throws -> URL {
@@ -835,5 +912,23 @@ enum TailscaleNWHTTPClient {
             headerFields: headers
         ) else { return nil }
         return (http, contentLength)
+    }
+}
+
+/// Routes whose `sourceID` matched, per network path generation.
+private final class VerifiedRouteCache: @unchecked Sendable { // guarded by `lock`
+    private let lock = NSLock()
+    private var verified: [String: Int] = [:]
+
+    func contains(_ baseURL: String, generation: Int) -> Bool {
+        lock.withLock { verified[baseURL] == generation }
+    }
+
+    func insert(_ baseURL: String, generation: Int) {
+        lock.withLock { verified[baseURL] = generation }
+    }
+
+    func remove(_ baseURL: String) {
+        lock.withLock { _ = verified.removeValue(forKey: baseURL) }
     }
 }

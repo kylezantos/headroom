@@ -25,6 +25,7 @@ struct BrandColorValuesTests {
         #expect(HeadroomBrandColorValues.copilot == HeadroomRGBColor(red: 0.34, green: 0.37, blue: 0.43))
         #expect(HeadroomBrandColorValues.opencode == HeadroomRGBColor(red: 0.35, green: 0.34, blue: 0.34))
         #expect(HeadroomBrandColorValues.antigravity == HeadroomRGBColor(red: 0.36, green: 0.36, blue: 0.38))
+        #expect(HeadroomBrandColorValues.devin == HeadroomRGBColor(red: 0.32, green: 0.38, blue: 0.42))
     }
 
     /// R2C18: every Claude/Codex brand value is a stop on one constant-hue ramp — accent,
@@ -151,6 +152,7 @@ struct BrandColorValuesTests {
         ("GrokBrandIcon", "grok"), ("CursorBrandIcon", "cursor"),
         ("CopilotBrandIcon", "copilot"), ("OpenCodeBrandIcon", "opencode"),
         ("AntigravityBrandIcon", "antigravity"),
+        ("DevinBrandIcon", "devin"),
     ])
     func monochromeImagesetsPairTheirDarkFileUnderTheLuminosityAppearance(_ pair: (String, String)) throws {
         let imageset = brandCatalogDirectory.appendingPathComponent("\(pair.0).imageset")
@@ -1205,6 +1207,10 @@ private let monochromeMarkFiles: [(URL, Bool)] = {
         (appIcons.appendingPathComponent("antigravity-light.svg"), false),
         (catalog.appendingPathComponent("AntigravityBrandIcon.imageset/antigravity-dark.svg"), true),
         (catalog.appendingPathComponent("AntigravityBrandIcon.imageset/antigravity-light.svg"), false),
+        (appIcons.appendingPathComponent("devin-dark.svg"), true),
+        (appIcons.appendingPathComponent("devin-light.svg"), false),
+        (catalog.appendingPathComponent("DevinBrandIcon.imageset/devin-dark.svg"), true),
+        (catalog.appendingPathComponent("DevinBrandIcon.imageset/devin-light.svg"), false),
     ]
 }()
 

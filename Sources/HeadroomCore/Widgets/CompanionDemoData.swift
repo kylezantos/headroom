@@ -306,6 +306,7 @@ public enum CompanionDemoData {
             state.providers.append(try payload("antigravity", g, main: antigravityAccount(clock)))
             state.providers.append(try payload("copilot", g, main: copilotAccount(clock)))
             state.providers.append(try payload("opencode", g, main: opencodeAccount(clock)))
+            state.providers.append(try payload("devin", g, main: devinAccount(clock)))
             return state
         case .bankedResets:
             return MacState(providers: [
@@ -644,6 +645,15 @@ public enum CompanionDemoData {
             // the phone pose shows the balance and the "3d" countdown.
             colabComputeUnits: 87,
             colabNextRefillDay: wire(colabRefillDay(clock)))
+    }
+
+    /// `DemoFixture.devinSnapshot`: Devin Max's weekly window and plan label.
+    static func devinAccount(_ clock: DemoClock) throws -> CompanionAccountSummary {
+        try CompanionAccountSummary(
+            id: "primary", title: "Devin", planName: "Max", capturedAt: clock.captured,
+            windows: [
+                window(.weekly, utilization: 22, resetIn: 5 * day + 4 * hour + 30 * minute, clock),
+            ])
     }
 
     /// The start of the day three calendar days after the demo's anchor.

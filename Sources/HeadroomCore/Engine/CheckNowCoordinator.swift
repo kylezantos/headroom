@@ -234,7 +234,9 @@ public final class CheckNowCoordinator {
     // MARK: Intake (KTD14.2, KTD14.3)
 
     private func intake(keys: [String], fromLaunch: Bool) {
-        guard let host, host.checkNowSyncEnabled else { return }
+        // Request keys live in iCloud KVS: with only Direct Sync on, a stale or late key must
+        // not start a refresh (Direct Sync requests arrive through `receiveDirectRequest`).
+        guard let host, host.checkNowICloudSyncEnabled else { return }
         let now = configuration.now()
         var admitted: [Intake] = []
         for key in keys {
@@ -447,10 +449,13 @@ public final class CheckNowCoordinator {
         guard let receipt, let bytes = try? CompanionSyncCodec.encode(receipt) else { return }
         latestReceipt = receipt
         onReceipt?(receipt)
-        lastReceiptWriteAt = configuration.now()
         // P2-2: when only Direct Sync is enabled and iCloud KVS sync is off, never write receipts
-        // back into iCloud KVS after the sync-off sweep.
-        guard host?.checkNowICloudSyncEnabled == true else { return }
+        // back into iCloud KVS after the sync-off sweep. The Direct Sync delivery above is the
+        // write the spacing counts then; with iCloud on, only a receipt KVS accepted counts.
+        guard host?.checkNowICloudSyncEnabled == true else {
+            lastReceiptWriteAt = configuration.now()
+            return
+        }
         var image: [String: Data] = [:]
         for key in store.keys(withPrefix: CompanionSyncKeys.namespace) {
             if let data = store.data(forKey: key) { image[key] = data }
@@ -464,6 +469,7 @@ public final class CheckNowCoordinator {
         store.synchronize()
         CheckNowLog.logger.info(
             "mac receipt \(receipt.state.rawValue, privacy: .public) for \(receipt.requestIDs.map(CheckNowLog.tag).joined(separator: ","), privacy: .public)")
+        lastReceiptWriteAt = configuration.now()
         lastFailure = nil
     }
 

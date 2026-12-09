@@ -115,6 +115,18 @@ struct NotificationsSettingsPaneTests {
             == "Each reminder fires once per reset. It can arrive up to 12\u{00A0}min late, since Headroom checks every 12\u{00A0}min.")
     }
 
+    /// D3: Applies to names its three kinds with one noun, and the empty-list help says
+    /// "your choices are kept".
+    @Test func appliesToUsesOneNoun() {
+        #expect(NotificationsPanePresentation.weeklyScopeTitle == "Weekly limits")
+        #expect(NotificationsPanePresentation.billingPeriodScopeTitle == "Monthly limits")
+        #expect(NotificationsPanePresentation.fiveHourScopeTitle == "5-hour limits")
+        #expect(NotificationsPanePresentation.appliesToHelp
+            == "5-hour limits reset too often for most people to want a reminder. A reminder skips any limit shorter than its timing.")
+        #expect(NotificationsPanePresentation.rulesHelpEmpty
+            == "With no reminders, nothing is sent. The switch stays on so your choices are kept.")
+    }
+
     // MARK: CA-F1 billing-periods hint
 
     private func windows(_ snapshots: [ProviderID: UsageSnapshot]) -> (ProviderID) -> [UsageWindow] {

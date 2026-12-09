@@ -15,7 +15,13 @@ enum NotificationSwitch: Equatable, Sendable {
 /// What the pane shows for a given permission and preference state (R8, R9, R17, R18, KTD11).
 /// Pure, so the states are testable without mounting the view.
 struct NotificationsPanePresentation: Equatable {
-    static let rulesHelpEmpty = "With no reminders, nothing is sent. The switch stays on so your scope is kept."
+    static let rulesHelpEmpty = "With no reminders, nothing is sent. The switch stays on so your choices are kept."
+    /// D3 (Kyle, 2026-12-08): Applies to names its three kinds with one noun, "limits".
+    static let weeklyScopeTitle = "Weekly limits"
+    static let billingPeriodScopeTitle = "Monthly limits"
+    static let fiveHourScopeTitle = "5-hour limits"
+    static let appliesToHelp =
+        "5-hour limits reset too often for most people to want a reminder. A reminder skips any limit shorter than its timing."
     static let emptyListText = "No reminders. Nothing will be sent until you add one."
     static let installedAppHelp = "Notifications need the installed Headroom app."
     static let permissionNotice =
@@ -66,7 +72,7 @@ struct NotificationsPanePresentation: Equatable {
     }
 }
 
-/// CA-F1 (SET-08): the providers the "Billing periods" box governs, derived with the same
+/// CA-F1 (SET-08): the providers the "Monthly limits" box (D3, was "Billing periods") governs, derived with the same
 /// rule that routes a reminder (`UseItUpEvaluator.scope`), so the hint can never disagree with
 /// what fires. The old literal "Grok, Cursor" missed Copilot, and would have missed the next
 /// provider that bills by period too.
@@ -318,18 +324,18 @@ struct NotificationsSettingsPane: View {
     private var appliesTo: some View {
         VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
             SettingsGroupLabel("Applies to")
-            Toggle("Weekly limits", isOn: scopeBinding(.weekly))
+            Toggle(NotificationsPanePresentation.weeklyScopeTitle, isOn: scopeBinding(.weekly))
             Toggle(isOn: scopeBinding(.billingPeriod)) {
                 HStack(spacing: 5) {
-                    Text("Billing periods")
+                    Text(NotificationsPanePresentation.billingPeriodScopeTitle)
                     if let hint = BillingPeriodScopeHint.text(store: store) {
                         ScopeHint(text: hint)
                     }
                 }
             }
-            Toggle("5-hour windows", isOn: scopeBinding(.fiveHour))
+            Toggle(NotificationsPanePresentation.fiveHourScopeTitle, isOn: scopeBinding(.fiveHour))
             // CA-S9 (COPY-07): "lead time" was an internal term.
-            SettingsHelpText(text: "5-hour windows reset too often for most people to want a reminder. A reminder skips any window shorter than its timing.")
+            SettingsHelpText(text: NotificationsPanePresentation.appliesToHelp)
         }
     }
 
@@ -380,7 +386,7 @@ struct NotificationsSettingsPane: View {
     }
 }
 
-/// R7: the provider hint beside Billing periods (`BillingPeriodScopeHint`). A checkbox greys its own title when
+/// R7: the provider hint beside Monthly limits (`BillingPeriodScopeHint`). A checkbox greys its own title when
 /// disabled but not a custom view in its label, so without this the hint read darker than
 /// the label it qualifies whenever the rules were dimmed.
 private struct ScopeHint: View {

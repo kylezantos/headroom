@@ -96,8 +96,10 @@ struct DirectSyncSettingsSection: View {
             } else {
                 SettingsHelpText(text: "Listening on port \(port) · Ready to pair.")
             }
-        case .failed(let message):
-            SettingsHelpText(text: "Couldn’t start direct sync server: \(message)")
+        case .failed(.portInUse):
+            SettingsHelpText(text: "Couldn’t start direct sync. Another app is using its port.")
+        case .failed(.couldNotStart):
+            SettingsHelpText(text: "Couldn’t start direct sync. Turn it off and on again to retry.")
         }
     }
 

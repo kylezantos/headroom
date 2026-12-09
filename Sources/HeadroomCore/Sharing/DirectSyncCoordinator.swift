@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import Network
 import Observation
 
 /// `@MainActor @Observable` coordinator for Headroom for Mac's Direct Sync (Tailscale & opt-in
@@ -11,11 +12,29 @@ public final class DirectSyncCoordinator {
         case stopped
         case starting
         case running(port: UInt16)
-        case failed(String)
+        case failed(ServerFailure)
 
         public var isRunning: Bool {
             if case .running = self { return true }
             return false
+        }
+    }
+
+    /// Why the listener could not start, as a closed set so Settings prints fixed copy and no
+    /// system error text reaches the UI.
+    public enum ServerFailure: Equatable, Sendable {
+        case portInUse
+        case couldNotStart
+
+        public init(error: any Error) {
+            switch error {
+            case NWError.posix(.EADDRINUSE):
+                self = .portInUse
+            case let posix as POSIXError where posix.code == .EADDRINUSE:
+                self = .portInUse
+            default:
+                self = .couldNotStart
+            }
         }
     }
 
@@ -308,7 +327,7 @@ public final class DirectSyncCoordinator {
             }
         } catch {
             server = nil
-            serverState = .failed(error.localizedDescription)
+            serverState = .failed(ServerFailure(error: error))
         }
     }
 

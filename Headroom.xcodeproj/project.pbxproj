@@ -701,6 +701,7 @@
 		F5F2FC1B6071A2907A386A4D /* CompanionKVSScopeMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DE0FD76474F6609DF9AC64B /* CompanionKVSScopeMarker.swift */; };
 		F62DAF730EDE3B259C130864 /* HeadroomWidgetTightestFirst.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E40442ADD49193D247EF655 /* HeadroomWidgetTightestFirst.swift */; };
 		F68D4763AB3E485873228F25 /* DirectSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3670D39F622DA977DC056C24 /* DirectSyncClient.swift */; };
+		F6E957DEA3F52B1FE74AB275 /* DirectSyncNetworkChangeSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19F74B330805D33627D0C7BD /* DirectSyncNetworkChangeSource.swift */; };
 		F6F8A59D41D28386F357A0E4 /* CheckNowLinePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90D2EF871BE9284778F92FF3 /* CheckNowLinePolicy.swift */; };
 		F7061BCCE05F456B97E64387 /* SharedAppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2879A26CCF826BBDC999C2E8 /* SharedAppState.swift */; };
 		F77225CB525B717288DECA96 /* BankedResetNotificationBaseline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F20CCF51B5304F622A8D2C4 /* BankedResetNotificationBaseline.swift */; };
@@ -844,6 +845,7 @@
 		18D66650911A201573B1A5A8 /* SetupWaitingClockRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupWaitingClockRestoreTests.swift; sourceTree = "<group>"; };
 		194C63E8131AF50BE4E59CB2 /* CompanionFreshnessRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionFreshnessRule.swift; sourceTree = "<group>"; };
 		19C87AA93B0F97F2D0379897 /* AboutLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutLinks.swift; sourceTree = "<group>"; };
+		19F74B330805D33627D0C7BD /* DirectSyncNetworkChangeSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSyncNetworkChangeSource.swift; sourceTree = "<group>"; };
 		19F898187A3C4AE448486317 /* CopilotStatusSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopilotStatusSource.swift; sourceTree = "<group>"; };
 		1A6667933EF10EE0AC374701 /* HeadroomTimelineProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadroomTimelineProvider.swift; sourceTree = "<group>"; };
 		1B453D8B300150545EFB564B /* DirectSyncSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSyncSettingsTests.swift; sourceTree = "<group>"; };
@@ -1918,6 +1920,7 @@
 				2CBE2439C104A295CB057A01 /* DirectSyncAuthStore.swift */,
 				A7EA37182FAB3D3D94221BEC /* DirectSyncCoordinator.swift */,
 				265FCC23D4CA4CC9A1A3E2C5 /* DirectSyncEndpointResolver.swift */,
+				19F74B330805D33627D0C7BD /* DirectSyncNetworkChangeSource.swift */,
 				28B01BC17EB16E66AF0E2018 /* DirectSyncServer.swift */,
 				D76BCA5388A0025E143CCD6D /* TailscaleCLI.swift */,
 			);
@@ -2342,6 +2345,7 @@
 				369DE02862C9C019220F2452 /* DirectSyncCoordinator.swift in Sources */,
 				9FA9B7FF9473F7CC30B822B7 /* DirectSyncEndpointResolver.swift in Sources */,
 				4DB3AF7E4A356E96912BDBCC /* DirectSyncModels.swift in Sources */,
+				F6E957DEA3F52B1FE74AB275 /* DirectSyncNetworkChangeSource.swift in Sources */,
 				5322AAB453C953EA5F6BC8ED /* DirectSyncPairingURL.swift in Sources */,
 				4579A0E18D4FF01258549B62 /* DirectSyncServer.swift in Sources */,
 				EE069FE807B1CED442A15670 /* DirectSyncSnapshotCache.swift in Sources */,

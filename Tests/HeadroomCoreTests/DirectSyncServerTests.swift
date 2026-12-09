@@ -1,10 +1,22 @@
 #if os(macOS)
 import Foundation
+import Network
 import Testing
 @testable import HeadroomCore
 
 @Suite("Direct Sync Mac Server, Tailscale CLI, Endpoint Resolver & Auth Store")
 struct DirectSyncServerTests {
+
+    // MARK: - Start Failure
+
+    @Test("A start failure maps to a typed reason, never the system error text")
+    func startFailureIsTyped() {
+        typealias Failure = DirectSyncCoordinator.ServerFailure
+        #expect(Failure(error: NWError.posix(.EADDRINUSE)) == .portInUse)
+        #expect(Failure(error: POSIXError(.EADDRINUSE)) == .portInUse)
+        #expect(Failure(error: NWError.posix(.EACCES)) == .couldNotStart)
+        #expect(Failure(error: CancellationError()) == .couldNotStart)
+    }
 
     // MARK: - TailscaleCLI Parsing & Redaction
 

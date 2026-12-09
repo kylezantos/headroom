@@ -109,15 +109,15 @@ enum ClaudeSetupSession {
             ? """
             echo "Headroom needs Claude Code to trust this empty folder before it can read /usage."
             echo
-            echo "When Claude asks, choose: Yes, I trust this folder"
+            echo "When Claude Code asks, choose: Yes, I trust this folder"
             echo "After approving, return to Headroom. It checks again on its own."
             """
             : """
             echo "Adding another Claude account to Headroom."
             echo
-            echo "1. Log in when Claude asks. Use the account you want to add."
+            echo "1. Log in when Claude Code asks. Use the account you want to add."
             echo "   (This login is kept separate from your main Claude Code account.)"
-            echo "2. If Claude asks about this folder, choose: Yes, I trust this folder"
+            echo "2. If Claude Code asks about this folder, choose: Yes, I trust this folder"
             echo "3. Return to Headroom. It will pick the account up automatically."
             """
         // R1a: the legacy migrate-installer location joins the fallback PATH so this
@@ -135,7 +135,7 @@ enum ClaudeSetupSession {
         // a bare `claude` here repeats the lookup Headroom already failed.
         guard let executablePath else {
             return introduction + "\n" + """
-            echo "Claude Code CLI was not found. Install Claude Code, then reopen Headroom."
+            echo "Claude Code isn’t installed. Install it, then reopen Headroom."
             echo
             echo "Press any key to close this window."
             read -k 1
@@ -146,7 +146,7 @@ enum ClaudeSetupSession {
         let executable = shellQuoted(executablePath)
         return introduction + "\n" + """
         if [[ ! -x \(executable) ]]; then
-          echo "The Claude CLI moved or is no longer executable. Reopen Headroom and try again."
+          echo "Claude Code moved or can’t be opened. Reopen Headroom and try again."
           echo
           echo "Press any key to close this window."
           read -k 1

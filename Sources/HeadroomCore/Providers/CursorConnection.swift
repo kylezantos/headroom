@@ -46,7 +46,7 @@ public enum CursorCLI {
         } ?? "exec \(invocation)"
         return introduction + "\n" + """
         if [[ ! -x \(executable) ]]; then
-          echo "Cursor Agent moved or is no longer executable. Reopen Headroom and try again."
+          echo "Cursor Agent moved or can’t be opened. Reopen Headroom and try again."
           echo
           echo "Press any key to close this window."
           read -k 1
@@ -120,7 +120,7 @@ public enum CursorCLI {
         echo "Headroom will check your usage again after this window closes."
         echo
         if [[ ! -x \(executable) ]]; then
-          echo "Cursor Agent moved or is no longer executable. Reopen Headroom and try again."
+          echo "Cursor Agent moved or can’t be opened. Reopen Headroom and try again."
           exit 127
         fi
         \(launch)

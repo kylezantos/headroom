@@ -88,7 +88,14 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     While the server runs, the coordinator re-reads the network policy on every network path
     change (`DirectSyncNetworkChangeSource`, debounced, one refresh at a time): Headroom usually
     launches before Tailscale connects, and a Tailscale peer is accepted only on the interfaces
-    last read. Direct Sync is off by default and unverified on real devices (BUGS.md).
+    last read. A snapshot is built only when a phone asks for one or holds the event stream
+    open (`DirectSyncPublishScheduler`: nothing is encoded on a merge with no phone listening,
+    bursts coalesce, check-now finishes go at once). Tailscale Serve is touched only when the
+    port is free or already Headroom's own route, and only Headroom's route is ever removed.
+    On the phone, a plain-HTTP route must return the paired Mac's `sourceID` from
+    `/.well-known/headroom/environment` before it is sent the token, a 401 unpairs only from a
+    route that proved it, and only a Keychain "not found" means unpaired. Direct Sync is off by
+    default and unverified on real devices (BUGS.md).
 - `Sources/HeadroomSharedUI` — the popover's stateless components, compiled into the Mac app,
   the iPhone app and both widget extensions: `MeterGauge`, `UsageBarView`, `IdentityRow`,
   `APISpendRow`, `PlanCapsule`, `StatusSentence`, `SkeletonMeter`, `ProviderStyle`, the

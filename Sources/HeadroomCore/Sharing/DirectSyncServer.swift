@@ -676,7 +676,7 @@ public final class DirectSyncServer: @unchecked Sendable {
             sendJSONErrorLocked(
                 id: id, connection: connection, status: 401,
                 code: "pairing_closed",
-                message: "Open the Pair iPhone sheet on your Mac to mint a pairing code.",
+                message: "Open the Pair iPhone sheet on your Mac to get a pairing code.",
                 extraHeaders: ["Cache-Control": "no-store"])
 
         case .expired:

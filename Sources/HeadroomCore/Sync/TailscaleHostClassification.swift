@@ -127,6 +127,8 @@ public enum TailscaleHostClassification {
     ///   separately reject `Tailscale-Funnel-Request`).
     /// - Tailscale IPv4 (`100.64.0.0/10`) requires either `isTailscaleInterface` or
     ///   `knownTailscaleHostActive` so a carrier CGNAT peer on `en0` is never mistaken for Tailscale.
+    /// - Tailscale IPv6 (`fd7a:115c:a1e0::/48`) arriving on a known interface must arrive on a
+    ///   Tailscale one: on the LAN that source address is spoofable.
     /// - LAN RFC1918 / ULA / link-local peers require `allowLAN == true`.
     public static func isPeerAllowed(
         _ rawAddress: String,
@@ -142,6 +144,9 @@ public enum TailscaleHostClassification {
         case .loopback:
             return true
         case .tailscaleIPv6:
+            if interfaceName != nil {
+                return onTailscaleInterface
+            }
             return true
         case .tailscaleIPv4:
             if interfaceName != nil {

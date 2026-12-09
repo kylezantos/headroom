@@ -290,6 +290,28 @@ public enum CompanionPublishImage {
         return CompanionSyncCodec.digest(bytes)
     }
 
+    /// Direct Sync's change detection over a whole capture, on the same timestamp-blind
+    /// provider fingerprints the iCloud publisher uses (KTD8).
+    struct DirectContentFingerprint: Equatable {
+        let structure: CompanionPublishCapture.Structure
+        let providers: [String: String]
+        let reminderSummary: CompanionReminderSummary?
+        let answeredRequests: [CompanionAnsweredRequest]
+    }
+
+    static func directContentFingerprint(
+        _ capture: CompanionPublishCapture, sourceID: String
+    ) -> DirectContentFingerprint {
+        var providers: [String: String] = [:]
+        for captured in capture.providers {
+            guard let payload = try? captured.payload(sourceID: sourceID, generation: 0) else { continue }
+            providers[captured.providerID] = fingerprint(payload)
+        }
+        return DirectContentFingerprint(
+            structure: capture.structure, providers: providers,
+            reminderSummary: capture.reminderSummary, answeredRequests: capture.answeredRequests)
+    }
+
     /// Every observation the payload carries, keyed by what it observes (KTD8 honest
     /// stamp): account capture times, retained-row overrides and the spend capture time.
     static func observations(_ payload: CompanionProviderPayload) -> [String: Int64] {
@@ -981,6 +1003,10 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
     /// Called synchronously on `@MainActor` with every newly stamped capture so Direct Sync
     /// reuses the exact same `sourceID` and monotonic generation counter (P0-6).
     @ObservationIgnored public var onStampedCapture: (@MainActor (CompanionPublishCapture) -> Void)?
+    /// The check-now finish's stamped capture, which Direct Sync must send at once rather than
+    /// coalesce, so it lands before the receipt that names its generation (KTD14.5). Falls back
+    /// to `onStampedCapture` when unset.
+    @ObservationIgnored public var onForcedStampedCapture: (@MainActor (CompanionPublishCapture) -> Void)?
     @ObservationIgnored private var lastForwardedStatus: CompanionPublishStatus?
     @ObservationIgnored private var captureProvider: (@MainActor @Sendable () -> CompanionPublishCapture?)?
 
@@ -1024,7 +1050,7 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
         lastForwardedStatus = capture.status
         var stamped = stamp(capture)
         stamped.answeredRequests = CompanionAnsweredRequest.terminalHistory(answering(stamped.generation))
-        onStampedCapture?(stamped)
+        (onForcedStampedCapture ?? onStampedCapture)?(stamped)
         return await publisher.publishForced(stamped)
     }
 

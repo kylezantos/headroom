@@ -69,7 +69,8 @@ struct DirectSyncClientTests {
         // 2. Multi-endpoint failover: dead primary falls over cleanly to live secondary
         let (fetched, winner) = try await client.fetchSnapshot(
             endpoints: [deadEndpoint, liveEndpoint],
-            bearerToken: token)
+            bearerToken: token,
+            pairedSourceID: sourceID)
         #expect(winner.baseURL == liveEndpoint.baseURL)
         #expect(fetched.generation == 1)
 
@@ -77,7 +78,7 @@ struct DirectSyncClientTests {
         // Generation 2 is published only once the stream has delivered generation 1. Publishing
         // on a timer raced the connection under a loaded suite: a stream that connected late got
         // generation 2 as its first snapshot and then waited forever for a second.
-        let stream = client.streamEvents(endpoint: liveEndpoint, bearerToken: token)
+        let stream = client.streamEvents(endpoint: liveEndpoint, bearerToken: token, pairedSourceID: sourceID)
         let bundle2 = try makeBundle(sourceID: sourceID, generation: 2, percent: 55, now: now.addingTimeInterval(60))
         var receivedGenerations: [Int64] = []
         for try await message in stream {
@@ -92,6 +93,7 @@ struct DirectSyncClientTests {
         let (checkResp, _) = try await client.triggerCheckNow(
             endpoints: [liveEndpoint],
             bearerToken: token,
+            pairedSourceID: sourceID,
             request: DirectSyncCheckNowRequest(
                 requestID: UUID().uuidString.lowercased(),
                 deviceID: "iphone-e2e",
@@ -103,7 +105,7 @@ struct DirectSyncClientTests {
         _ = authStore.revokeDevice(deviceID: "iphone-e2e")
         server.disconnectDevice(deviceID: "iphone-e2e")
         await #expect(throws: DirectSyncClientError.unauthorized) {
-            _ = try await client.fetchHealth(endpoints: [liveEndpoint], bearerToken: token)
+            _ = try await client.fetchHealth(endpoints: [liveEndpoint], bearerToken: token, pairedSourceID: sourceID)
         }
     }
 

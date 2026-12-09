@@ -51,18 +51,26 @@ final class PhoneDirectSyncManager {
     /// Called whenever a live check-now receipt arrives over HTTP or SSE.
     @ObservationIgnored var onCheckNowReceipt: ((CompanionReceipt) -> Void)?
 
-    @ObservationIgnored private let client = DirectSyncClient()
-    @ObservationIgnored private let keychain = DirectSyncKeychainStore.shared
+    @ObservationIgnored private let client: DirectSyncClient
+    @ObservationIgnored private let tokenStore: any DirectSyncTokenStoring
     @ObservationIgnored private let profileStore = DirectSyncProfileStore.appGroup()
     @ObservationIgnored private let snapshotStore = DirectSyncSnapshotStore.appGroup()
+    @ObservationIgnored private let networkConditions: NetworkConditionsBox
     @ObservationIgnored private let isDemoLaunch: Bool
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var isForeground = false
     @ObservationIgnored private var lastWidgetFingerprint: String?
 
-    init(isDemoLaunch: Bool = CompanionDemoLaunchOptions.current.isDemoLaunch) {
+    init(
+        isDemoLaunch: Bool = CompanionDemoLaunchOptions.current.isDemoLaunch,
+        tokenStore: any DirectSyncTokenStoring = DirectSyncKeychainStore.shared
+    ) {
         self.isDemoLaunch = isDemoLaunch
+        self.tokenStore = tokenStore
+        let conditions = NetworkConditionsBox()
+        self.networkConditions = conditions
+        self.client = DirectSyncClient(networkConditions: { conditions.current })
         guard !isDemoLaunch else {
             // P2-6: never touch Keychain, App Group pairing state, or network under `--demo`.
             if let demoRoute = Self.demoDirectRouteArgument() {
@@ -71,17 +79,24 @@ final class PhoneDirectSyncManager {
             return
         }
         let loaded = profileStore?.load()
-        keychain.wipeIfOrphaned(hasPairedProfile: loaded != nil)
-        if let loaded, keychain.loadToken() != nil {
+        switch DirectSyncPairingRestore.decide(hasProfile: loaded != nil, token: tokenStore.loadToken()) {
+        case .restore:
             self.profile = loaded
-            self.state = loaded.lastRouteKind.map { .live($0) } ?? .offline
-        } else {
-            if loaded != nil {
-                snapshotStore?.clearAll()
-            }
-            self.profile = nil
+            self.state = loaded?.lastRouteKind.map { .live($0) } ?? .offline
+        case .waitForKeychain:
+            self.profile = loaded
+            self.state = .offline
+        case .clearPairing:
+            snapshotStore?.clearAll()
+            self.state = .unpaired
+        case .removeOrphanToken:
+            // P2-4: Keychain items survive an uninstall; a token with no pairing is left over.
+            tokenStore.deleteToken()
+            self.state = .unpaired
+        case .unpaired:
             self.state = .unpaired
         }
+        installPathMonitorIfNeeded()
     }
 
     var isPaired: Bool {
@@ -102,16 +117,21 @@ final class PhoneDirectSyncManager {
     func startObserving() {
         guard !isDemoLaunch else { return }
         isForeground = true
+        // The path generation moves only once the monitor's callback has run, which can lag a
+        // resume on another network with the same subnet.
+        client.forgetVerifiedRoutes()
         installPathMonitorIfNeeded()
-        if isPaired {
-            startStreamLoop()
-        }
+        // A Keychain that was unavailable (before first unlock) is read again on every
+        // activation; nothing starts until it answers.
+        guard isPaired, currentToken() != nil else { return }
+        startStreamLoop()
     }
 
     func stopObserving() {
         isForeground = false
         streamTask?.cancel()
         streamTask = nil
+        client.forgetVerifiedRoutes()
     }
 
     // MARK: - Pairing & Unpairing (R6, R7, P1-10)
@@ -120,6 +140,9 @@ final class PhoneDirectSyncManager {
         guard !isDemoLaunch else {
             throw DirectSyncClientError.unreachable("Pairing is disabled in Demo Mode.")
         }
+        // A stream to the previous Mac must not write its name and routes into the new profile.
+        streamTask?.cancel()
+        streamTask = nil
         let deviceID = resolvedDeviceID()
         let deviceName = UIDevice.current.name
         let deviceModel = UIDevice.current.model
@@ -131,23 +154,21 @@ final class PhoneDirectSyncManager {
             deviceName: deviceName,
             deviceModel: deviceModel)
 
-        guard keychain.saveToken(response.accessToken) else {
-            throw DirectSyncClientError.httpError(statusCode: 0, message: "Couldn’t save pairing key to Keychain.")
+        guard tokenStore.saveToken(response.accessToken) else {
+            throw DirectSyncClientError.pairingKeyNotSaved
         }
 
-        var endpoints = response.advertisedEndpoints
-        if !endpoints.contains(where: { $0.baseURL == pairedEndpoint.baseURL }) {
-            endpoints.append(pairedEndpoint)
-        }
-        let newProfile = DirectSyncPairedProfile(
+        var newProfile = DirectSyncPairedProfile(
             sourceID: response.sourceID,
             deviceID: response.deviceID,
             serverName: response.serverName,
-            endpoints: endpoints,
+            endpoints: [pairedEndpoint],
             preferredEndpointURL: pairedEndpoint.baseURL,
             pairedAt: Date(),
             lastSyncedAt: nil,
-            lastRouteKind: pairedEndpoint.kind)
+            lastRouteKind: pairedEndpoint.kind,
+            pairingEndpoint: pairedEndpoint)
+        newProfile.applyAdvertisedEndpoints(response.advertisedEndpoints, connectedThrough: pairedEndpoint)
 
         profileStore?.save(newProfile)
         profile = newProfile
@@ -165,8 +186,9 @@ final class PhoneDirectSyncManager {
         guard !isDemoLaunch else { return }
         streamTask?.cancel()
         streamTask = nil
-        if let profile, let token = keychain.loadToken() {
-            await client.disconnect(endpoints: profile.orderedCandidateEndpoints, bearerToken: token)
+        if let profile, let token = tokenStore.loadToken().token {
+            await client.disconnect(
+                endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
         }
         wipeLocalPairing(nextState: .unpaired)
     }
@@ -176,70 +198,79 @@ final class PhoneDirectSyncManager {
     /// Verifies reachability and pulls a fresh snapshot (Settings › Check Mac).
     @discardableResult
     func checkMacNow() async -> Bool {
-        guard !isDemoLaunch, let profile, let token = keychain.loadToken() else { return false }
+        guard !isDemoLaunch, profile != nil, let token = currentToken(), let profile else { return false }
         isCheckingMac = true
         defer { isCheckingMac = false }
         do {
             let (health, winner) = try await client.fetchHealth(
-                endpoints: profile.orderedCandidateEndpoints, bearerToken: token)
-            updateProfileAfterContact(
-                endpoint: winner, serverName: health.serverName, advertised: health.advertisedEndpoints)
+                endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
+            guard updateProfileAfterContact(
+                sourceID: health.sourceID, endpoint: winner, serverName: health.serverName,
+                advertised: health.advertisedEndpoints)
+            else { return false }
             state = .live(winner.kind)
             lastErrorMessage = nil
             _ = await fetchSnapshotNow()
             return true
         } catch let error as DirectSyncClientError {
-            handleClientError(error)
+            handleClientError(error, pairedWith: profile.sourceID)
             return false
         } catch {
-            state = .offline
-            lastErrorMessage = DirectSyncClientError.unreachable(error.localizedDescription).userMessage
+            handleClientError(.unreachable(error.localizedDescription), pairedWith: profile.sourceID)
             return false
         }
     }
 
     @discardableResult
     func fetchSnapshotNow() async -> CompanionResolvedSnapshot? {
-        guard !isDemoLaunch, let profile, let token = keychain.loadToken() else { return nil }
+        await fetchSnapshotReachingRoute().snapshot
+    }
+
+    /// Also returns the route that answered, so the live stream opens where the fetch landed.
+    private func fetchSnapshotReachingRoute() async -> (snapshot: CompanionResolvedSnapshot?, route: DirectSyncEndpoint?) {
+        guard !isDemoLaunch, profile != nil, let token = currentToken(), let profile else { return (nil, nil) }
         do {
             let (bundle, winner) = try await client.fetchSnapshot(
-                endpoints: profile.orderedCandidateEndpoints, bearerToken: token)
-            updateProfileAfterContact(
-                endpoint: winner, serverName: bundle.serverName, advertised: bundle.advertisedEndpoints)
+                endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
+            guard updateProfileAfterContact(
+                sourceID: bundle.sourceID, endpoint: winner, serverName: bundle.serverName,
+                advertised: bundle.advertisedEndpoints)
+            else { return (nil, nil) }
             state = .live(winner.kind)
             lastErrorMessage = nil
-            return adoptBundle(bundle)
+            return (adoptBundle(bundle), winner)
         } catch let error as DirectSyncClientError {
-            handleClientError(error)
-            return nil
+            handleClientError(error, pairedWith: profile.sourceID)
+            return (nil, nil)
         } catch {
-            state = .offline
-            lastErrorMessage = DirectSyncClientError.unreachable(error.localizedDescription).userMessage
-            return nil
+            handleClientError(.unreachable(error.localizedDescription), pairedWith: profile.sourceID)
+            return (nil, nil)
         }
     }
 
     /// Triggers an immediate Check Now on the paired Mac via `POST /api/v1/check-now`.
     func triggerDirectCheckNow(requestID: String) async -> DirectSyncCheckNowResponse? {
-        guard !isDemoLaunch, let profile, let token = keychain.loadToken() else { return nil }
+        guard !isDemoLaunch, profile != nil, let token = currentToken(), let profile else { return nil }
         let stamp = CompanionWireDate(date: Date()) ?? CompanionWireDate(epochSeconds: 0)!
         let req = DirectSyncCheckNowRequest(requestID: requestID, deviceID: profile.deviceID, requestedAt: stamp)
         do {
             let (response, winner) = try await client.triggerCheckNow(
-                endpoints: profile.orderedCandidateEndpoints, bearerToken: token, request: req)
-            updateProfileAfterContact(endpoint: winner, serverName: nil, advertised: [])
+                endpoints: profile.orderedCandidateEndpoints, bearerToken: token,
+                pairedSourceID: profile.sourceID, request: req)
+            guard updateProfileAfterContact(
+                sourceID: profile.sourceID, endpoint: winner, serverName: nil, advertised: nil)
+            else { return nil }
             state = .live(winner.kind)
             lastErrorMessage = nil
             if let receipt = response.receipt {
-                snapshotStore?.writeReceipt(receipt)
-                onCheckNowReceipt?(receipt)
+                adoptReceipt(receipt)
             }
             return response
         } catch let error as DirectSyncClientError {
-            handleClientError(error)
+            handleClientError(error, pairedWith: profile.sourceID)
             return nil
         } catch {
-            state = .offline
+            if self.profile?.sourceID == profile.sourceID { state = .offline }
             return nil
         }
     }
@@ -250,55 +281,59 @@ final class PhoneDirectSyncManager {
         streamTask?.cancel()
         streamTask = Task { [weak self] in
             guard let self else { return }
-            var attempt = 0
-            let baseDelays: [Double] = [1, 2, 5, 10, 20, 30]
+            var retry = DirectSyncStreamRetry()
 
-            while !Task.isCancelled, self.isForeground, let currentProfile = self.profile,
-                let token = self.keychain.loadToken()
-            {
-                // Always pull a fresh snapshot first so reconnects never miss updates (P1-8).
-                if let snap = await self.fetchSnapshotNow(), snap.content != nil {
-                    attempt = 0
-                }
-                guard !Task.isCancelled, self.isForeground, let activeProfile = self.profile else { break }
-                let candidates = activeProfile.orderedCandidateEndpoints
-                guard let endpoint = candidates.first else {
+            while !Task.isCancelled, self.isForeground, let loopProfile = self.profile, let token = self.currentToken() {
+                // No saved route works on this path: show offline and let the path monitor
+                // start the loop again when the network changes.
+                guard DirectSyncRoutePolicy.hasUsableRoute(
+                    loopProfile.orderedCandidateEndpoints, under: self.networkConditions.current)
+                else {
                     self.state = .offline
                     break
                 }
+                // Always pull a fresh snapshot first so reconnects never miss updates (P1-8).
+                let reached = await self.fetchSnapshotReachingRoute().route
+                guard !Task.isCancelled, self.isForeground, let activeProfile = self.profile,
+                    activeProfile.sourceID == loopProfile.sourceID
+                else { break }
 
-                do {
-                    let stream = self.client.streamEvents(endpoint: endpoint, bearerToken: token)
-                    for try await message in stream {
-                        if Task.isCancelled { break }
-                        attempt = 0
-                        self.state = .live(endpoint.kind)
-                        self.lastErrorMessage = nil
-                        switch message {
-                        case .snapshot(let bundle):
-                            self.updateProfileAfterContact(
-                                endpoint: endpoint, serverName: bundle.serverName,
-                                advertised: bundle.advertisedEndpoints)
-                            _ = self.adoptBundle(bundle)
-                        case .checkNowReceipt(let receipt):
-                            self.snapshotStore?.writeReceipt(receipt)
-                            self.onCheckNowReceipt?(receipt)
+                if let endpoint = DirectSyncStreamRetry.streamRoute(
+                    afterSnapshotReached: reached,
+                    candidates: activeProfile.orderedCandidateEndpoints,
+                    under: self.networkConditions.current)
+                {
+                    do {
+                        let stream = self.client.streamEvents(
+                            endpoint: endpoint, bearerToken: token, pairedSourceID: activeProfile.sourceID)
+                        for try await message in stream {
+                            if Task.isCancelled { break }
+                            guard self.profile?.sourceID == activeProfile.sourceID else { break }
+                            retry.streamDeliveredMessage()
+                            self.state = .live(endpoint.kind)
+                            self.lastErrorMessage = nil
+                            switch message {
+                            case .snapshot(let bundle):
+                                guard self.updateProfileAfterContact(
+                                    sourceID: bundle.sourceID, endpoint: endpoint, serverName: bundle.serverName,
+                                    advertised: bundle.advertisedEndpoints)
+                                else { continue }
+                                _ = self.adoptBundle(bundle)
+                            case .checkNowReceipt(let receipt):
+                                self.adoptReceipt(receipt)
+                            }
                         }
+                    } catch let error as DirectSyncClientError {
+                        self.handleClientError(error, pairedWith: activeProfile.sourceID)
+                        if error == .unauthorized { break }
+                    } catch {
+                        if Task.isCancelled { break }
                     }
-                } catch let error as DirectSyncClientError {
-                    if error == .unauthorized {
-                        self.handleClientError(error)
-                        break
-                    }
-                    self.handleClientError(error)
-                } catch {
-                    if Task.isCancelled { break }
                 }
 
                 if Task.isCancelled || !self.isForeground || !self.isPaired { break }
-                attempt += 1
-                self.state = attempt >= 3 ? .offline : .reconnecting
-                let base = baseDelays[min(attempt - 1, baseDelays.count - 1)]
+                let base = retry.streamEnded()
+                self.state = retry.showsOffline ? .offline : .reconnecting
                 let jitter = Double.random(in: 0...(base * 0.25))
                 try? await Task.sleep(for: .seconds(base + jitter))
             }
@@ -307,10 +342,12 @@ final class PhoneDirectSyncManager {
 
     // MARK: - Helpers
 
+    /// A bundle or receipt from any Mac other than the paired one is ignored, never an unpair.
     private func adoptBundle(_ bundle: DirectSyncSnapshotBundle) -> CompanionResolvedSnapshot? {
+        guard let profile, profile.accepts(sourceID: bundle.sourceID) else { return nil }
         guard let resolved = snapshotStore?.ingest(bundle) else { return nil }
         onSnapshotIngested?(resolved)
-        if let receipt = bundle.checkNowReceipt {
+        if let receipt = bundle.checkNowReceipt, profile.accepts(sourceID: receipt.sourceID) {
             onCheckNowReceipt?(receipt)
         }
         // P2-3: coalesce WidgetKit reloads on content fingerprint change only.
@@ -322,24 +359,42 @@ final class PhoneDirectSyncManager {
         return resolved
     }
 
+    private func adoptReceipt(_ receipt: CompanionReceipt) {
+        guard let profile, profile.accepts(sourceID: receipt.sourceID) else { return }
+        snapshotStore?.writeReceipt(receipt)
+        onCheckNowReceipt?(receipt)
+    }
+
+    /// `advertised` is nil when the response carries no endpoint list (check-now), so the
+    /// saved routes stay as they are. Runs after an `await`, so it writes only while the saved
+    /// profile is still the Mac that answered (pairing with another Mac can replace it), and
+    /// returns false otherwise.
+    @discardableResult
     private func updateProfileAfterContact(
+        sourceID: String,
         endpoint: DirectSyncEndpoint,
         serverName: String?,
-        advertised: [DirectSyncEndpoint]
-    ) {
-        guard var updated = profile else { return }
+        advertised: [DirectSyncEndpoint]?
+    ) -> Bool {
+        guard var updated = profile, updated.accepts(sourceID: sourceID) else { return false }
         if let serverName, !serverName.isEmpty {
             updated.serverName = serverName
         }
         updated.preferredEndpointURL = endpoint.baseURL
         updated.lastRouteKind = endpoint.kind
         updated.lastSyncedAt = Date()
-        updated.mergeAdvertisedEndpoints(advertised)
+        if let advertised {
+            updated.applyAdvertisedEndpoints(advertised, connectedThrough: endpoint)
+        }
         profile = updated
         profileStore?.save(updated)
+        return true
     }
 
-    private func handleClientError(_ error: DirectSyncClientError) {
+    /// Ignored when the saved profile is no longer the Mac the failed request went to, so a
+    /// 401 from the previous Mac never unpairs the new one.
+    private func handleClientError(_ error: DirectSyncClientError, pairedWith sourceID: String) {
+        guard profile?.sourceID == sourceID else { return }
         switch error {
         case .unauthorized:
             // P1-10: a revoked phone must delete cached data & Keychain item immediately.
@@ -351,8 +406,29 @@ final class PhoneDirectSyncManager {
         }
     }
 
+    /// Reads the token and applies Core's decision: only a token that is truly gone clears the
+    /// pairing; an unavailable Keychain keeps everything and shows offline.
+    private func currentToken() -> String? {
+        let lookup = tokenStore.loadToken()
+        switch DirectSyncPairingRestore.decide(hasProfile: profile != nil, token: lookup) {
+        case .restore:
+            return lookup.token
+        case .waitForKeychain:
+            state = .offline
+            return nil
+        case .clearPairing:
+            wipeLocalPairing(nextState: .unpaired)
+            return nil
+        case .removeOrphanToken:
+            tokenStore.deleteToken()
+            return nil
+        case .unpaired:
+            return nil
+        }
+    }
+
     private func wipeLocalPairing(nextState: SyncState) {
-        keychain.deleteToken()
+        tokenStore.deleteToken()
         snapshotStore?.clearAll()
         profile = nil
         state = nextState
@@ -363,7 +439,9 @@ final class PhoneDirectSyncManager {
     private func installPathMonitorIfNeeded() {
         guard pathMonitor == nil else { return }
         let monitor = NWPathMonitor()
+        let conditions = networkConditions
         monitor.pathUpdateHandler = { [weak self] path in
+            conditions.update(from: path)
             guard path.status == .satisfied else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.isForeground, self.isPaired else { return }
@@ -395,6 +473,39 @@ final class PhoneDirectSyncManager {
         case "tailscale-ip": return .tailscaleIP
         case "lan": return .lanIP
         default: return nil
+        }
+    }
+}
+
+/// The latest network path as Core's `DirectSyncNetworkConditions`, read by the client from any
+/// thread. Until the first path update it stays unrestricted; the identity check still guards
+/// the token on plain-HTTP routes.
+private final class NetworkConditionsBox: @unchecked Sendable { // guarded by `lock`
+    private let lock = NSLock()
+    private var value = DirectSyncNetworkConditions.unrestricted
+
+    var current: DirectSyncNetworkConditions {
+        lock.withLock { value }
+    }
+
+    func update(from path: NWPath) {
+        let interfaces: [(kind: DirectSyncNetworkConditions.InterfaceKind, name: String)] =
+            path.status == .satisfied
+            ? path.availableInterfaces.map { (Self.kind(of: $0.type), $0.name) }
+            : []
+        lock.withLock {
+            value = DirectSyncNetworkConditions.from(interfaces: interfaces, generation: value.generation + 1)
+        }
+    }
+
+    private static func kind(of type: NWInterface.InterfaceType) -> DirectSyncNetworkConditions.InterfaceKind {
+        switch type {
+        case .wifi: .wifi
+        case .wiredEthernet: .wiredEthernet
+        case .cellular: .cellular
+        case .loopback: .loopback
+        case .other: .other
+        @unknown default: .other
         }
     }
 }

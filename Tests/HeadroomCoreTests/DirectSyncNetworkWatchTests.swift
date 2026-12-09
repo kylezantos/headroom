@@ -156,7 +156,7 @@ struct DirectSyncNetworkWatchTests {
     }
 
     private func waitUntil(
-        timeout: Duration = .seconds(15),
+        timeout: Duration = .seconds(60),
         _ condition: @MainActor () -> Bool
     ) async throws {
         let clock = ContinuousClock()

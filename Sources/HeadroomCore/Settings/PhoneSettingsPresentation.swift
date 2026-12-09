@@ -137,9 +137,9 @@ public enum PhoneSettingsCopy {
     public static let directSyncCheckMacButton = "Check Mac"
     public static let directSyncUnpairButton = "Forget this Mac"
     public static let directSyncPrivacyFooter =
-        "Direct sync talks straight to Headroom on your Mac over Tailscale or your local network. Sign-ins, passwords and API keys never leave your Mac."
+        "Direct sync talks straight to Headroom on your Mac over Tailscale or your local network. Local Wi-Fi isn’t encrypted. Sign-ins, passwords and API keys never leave your Mac."
     public static let directSyncPairedFooter =
-        "Usage streams straight from your Mac when reachable, with automatic route failover."
+        "Usage comes straight from your Mac while Headroom is open. Widgets show what the app last saved."
     public static let pairSheetTitle = "Pair with Mac"
     public static let pairScanQRTitle = "Scan QR Code"
     public static let pairScanQRSubtitle = "Open Headroom on your Mac › Settings › Widgets & iPhone › Pair iPhone"

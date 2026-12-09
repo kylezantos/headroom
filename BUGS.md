@@ -6,33 +6,55 @@ official `claude` CLI's `/usage` panel instead.
 
 ## Direct Sync: merged unverified on real devices (2026-12-08)
 
-Direct Sync (#285, off by default) merged on simulator and unit evidence. Open items:
+Direct Sync (#285, off by default) merged on simulator and unit evidence. Two reviews of the
+merged code were then worked through in one follow-up; what is left:
 
 - **No two-device run.** Nobody has paired a real iPhone with a real Mac over Tailscale or
-  Wi-Fi. Do that before the release that ships it, including the login order the network
-  watcher exists for (Headroom launched before Tailscale connects): that fix assumes
-  Tailscale's `utun` interface coming up produces an `NWPathMonitor` update, which is unchecked.
+  Wi-Fi. Do that before the release that ships it. Three things rest on reasoning, not a run:
+  - Headroom launched before Tailscale connects: the Mac's network watcher assumes Tailscale's
+    `utun` interface coming up produces an `NWPathMonitor` update.
+  - The phone tries Tailscale-IP routes on any path with connectivity, because whether iOS
+    lists Tailscale's tunnel among the path's interfaces is unchecked. On a phone without
+    Tailscale running, a 100.x address can go out over cellular to whatever holds it; that host
+    gets the environment request only, since a plain-HTTP route must prove the paired Mac's ID
+    before it is sent the token.
+  - `TailscaleCLI` parses `tailscale serve status --json` from the documented shape (`TCP`,
+    `Web`, `Foreground`), never from a captured run. A misread fails closed: Headroom reports a
+    port conflict and leaves the port alone.
 - **Widgets do not refresh on their own.** The phone talks to the Mac only while the app is on
   screen; the widget extension reads the cache the app last wrote. A phone that uses Direct
-  Sync without iCloud shows widgets as of its last app open. `docs/development.md` should say so.
-- **The listener binds every interface.** With "Allow local network (Wi-Fi)" off, a LAN peer is
-  still accepted at TCP level and dropped after classification. Restrict the listener instead.
-- **Stream retry can run about once a second.** `PhoneDirectSyncManager.startStreamLoop` resets
-  its backoff whenever the snapshot fetch succeeds, so a Mac that answers snapshots but fails
-  the event stream is retried at the 1 s floor. Reasoned from the code, not observed.
-- **Check-now receipt spacing counts a failed iCloud write.** `CheckNowCoordinator.write` now
-  stamps `lastReceiptWriteAt` before the iCloud budget check, so an over-budget receipt still
-  delays the next one. The `receiveDirectRequest` path has no unit test.
-- **Explore Demo yields to live Direct Sync data** on a paired phone (the in-app toggle only;
-  a `--demo` launch never starts Direct Sync). Harmless; decide whether demo should hold.
-- **T3 Code attribution.** Several files say they are ported from T3 Code's MIT sources; the
-  repo carries no copy of that license notice. Add one (MIT asks for it).
+  Sync without iCloud shows widgets as of its last app open. The docs and the phone's Settings
+  footer now say so; background refresh is not built.
+- **The listener binds every interface.** With "Allow local network (Wi-Fi)" off, a LAN peer
+  still completes a TCP handshake. It is cancelled before any byte is read or written
+  (`acceptConnectionLocked`). Restricting the listener was looked at and left: Tailscale's
+  `utunN` name changes and Serve traffic arrives on loopback.
+- **Local Wi-Fi is plain HTTP.** Someone already on the same network who captures traffic can
+  read the usage summary and the access token. The Mac's switch, the phone's footer and the
+  privacy policy say so. The token reads usage and asks for a refresh; it reaches no sign-in.
+- **A Tailscale IPv6 peer with no known inbound interface is still accepted**
+  (`TailscaleHostClassification.isPeerAllowed`, pinned by `DirectSyncContractTests`). One on a
+  known non-Tailscale interface is refused.
+- **A snapshot built on demand takes a new generation**, so Direct Sync's generation can run
+  ahead of iCloud's for the same content. Both come from one counter and only rise.
+- **`PhoneDirectSyncManager` has no unit test of its own** (there is no iOS unit-test target).
+  Its decisions are pure Core types with tests (`DirectSyncStreamRetry`, `DirectSyncRoutePolicy`,
+  `DirectSyncPairingRestore`); the wiring is covered only by the simulator UI tests.
 - **The privacy policy paragraph is unpublished.** `docs/release/privacy-policy.md` has it;
   `headroom-site` does not yet.
-- **App-test flake seen once in CI (2026-12-08).**
+- **The Direct Sync Mac suites are slow in a full parallel run.** `DirectSyncMacPublishTests`
+  takes 13 to 17 s inside `swift test` and 0.2 s alone: its main-actor waits are starved by the
+  rest of the suite, and with a 10 s limit it timed out once (15 tests in one run). The limit is
+  now 60 s, so it waits rather than fails. The starvation itself is not investigated.
+- **Another fake-CLI flake seen once (2026-12-08).**
+  `AntigravityUsageSourceTests.aSignInPromptEndsTheReadAndStopsRoutinePolls` failed once in a
+  full parallel run on the Direct Sync fixes branch, which does not touch Antigravity.
+- **App-test flake seen twice in CI (2026-12-08).**
   `PopoverColumnsSizingTests.aSignedOutAccountKeepsItsStandardSectionInCompact` failed
-  `hosted.size.height > compactHeight + 20` on #285's first CI run, then passed on rerun and
-  three times locally. Nothing in #285 touches the popover; cause not investigated.
+  `hosted.size.height > compactHeight + 20` on the first CI run of #285 and of #291, and passed
+  on each rerun. It passes locally (six runs of the suite alone, and every full app-test run).
+  Both PRs are Direct Sync and neither touches the popover; no CI run before them shows it.
+  Whether Direct Sync's app tests disturb it, or it is timing on the CI runner, is not known.
 
 ## Colab line follow-ups (2026-12-07)
 

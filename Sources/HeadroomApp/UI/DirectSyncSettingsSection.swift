@@ -30,7 +30,7 @@ struct DirectSyncSettingsSection: View {
             VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
                 SettingsSwitchRow(title: "Share over Tailscale", isOn: $coordinator.isEnabled)
                 SettingsHelpText(
-                    text: "Streams usage directly to Headroom on your iPhone over Tailscale without iCloud. No credentials ever leave your Mac.")
+                    text: "Experimental. Streams usage directly to Headroom on your iPhone over Tailscale without iCloud. No credentials ever leave your Mac.")
             }
 
             if coordinator.isEnabled {
@@ -54,7 +54,7 @@ struct DirectSyncSettingsSection: View {
                         endpointsBlock(coordinator)
                     }
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: SettingsMetrics.withinGroup) {
                         Button("Pair iPhone") {
                             showPairingSheet = true
                         }
@@ -104,18 +104,16 @@ struct DirectSyncSettingsSection: View {
     }
 
     private func endpointsBlock(_ coordinator: DirectSyncCoordinator) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Advertised routes")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
+            SettingsGroupLabel("Advertised routes")
             ForEach(coordinator.advertisedEndpoints) { endpoint in
-                HStack(spacing: 8) {
+                HStack(spacing: SettingsMetrics.withinGroup) {
                     Text(endpoint.kind.detailedLabel)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(SettingsType.help)
                         .foregroundStyle(.secondary)
                         .frame(width: 96, alignment: .leading)
                     Text(endpoint.baseURL)
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(SettingsType.help.monospaced())
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -125,24 +123,24 @@ struct DirectSyncSettingsSection: View {
                         NSPasteboard.general.setString(endpoint.baseURL, forType: .string)
                         copiedEndpointID = endpoint.id
                     }
-                    .controlSize(.mini)
+                    // CA-S10: small, the switches' height, so the trailing column shares one size.
+                    .controlSize(.small)
                 }
             }
         }
     }
 
     private func pairedDevicesBlock(_ coordinator: DirectSyncCoordinator) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Paired devices")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: SettingsMetrics.labelToStackedControl) {
+            SettingsGroupLabel("Paired devices")
             ForEach(coordinator.pairedDevices) { device in
-                HStack(spacing: 8) {
+                HStack(spacing: SettingsMetrics.withinGroup) {
+                    // The account rows' two-line grammar: 13pt name, help-style second line.
                     VStack(alignment: .leading, spacing: 1) {
                         Text(device.deviceName)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 13))
                         Text(deviceSubtitle(device))
-                            .font(.system(size: 11))
+                            .font(SettingsType.help)
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)

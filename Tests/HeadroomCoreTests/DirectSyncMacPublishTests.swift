@@ -16,6 +16,9 @@ struct DirectSyncMacPublishTests {
         var liveStream = false
         var captureOffset: Int64 = 0
         var captureRemaining: Double = 63
+        /// False models a capture the coordinator could not hand to the server.
+        var deliveryWorks = true
+        private(set) var failedDeliveries = 0
         private(set) var builds = 0
         private(set) var stamps = 0
         private(set) var delivered: [CompanionPublishCapture] = []
@@ -36,7 +39,14 @@ struct DirectSyncMacPublishTests {
                     self.nextGeneration += 1
                     return self.nextGeneration
                 },
-                deliver: { [unowned self] in self.delivered.append($0) })
+                deliver: { [unowned self] in
+                    guard self.deliveryWorks else {
+                        self.failedDeliveries += 1
+                        return false
+                    }
+                    self.delivered.append($0)
+                    return true
+                })
         }
 
         func capture(generation: Int64 = 0) -> CompanionPublishCapture {
@@ -165,6 +175,67 @@ struct DirectSyncMacPublishTests {
         #expect(rig.delivered.isEmpty)
         #expect(rig.builds == 0)
         #expect(rig.scheduler.isOutOfDate)
+    }
+
+    // MARK: - Delivery failures and heartbeat tolerance
+
+    @Test func aCaptureThatWasNotDeliveredLeavesTheSnapshotOutOfDateForTheNextRead() {
+        let rig = Rig()
+        rig.deliveryWorks = false
+        rig.scheduler.prepareForClient()
+        #expect(rig.failedDeliveries == 1)
+        #expect(rig.scheduler.isOutOfDate)
+
+        // The next phone read builds and sends it again.
+        rig.deliveryWorks = true
+        rig.scheduler.prepareForClient()
+        #expect(rig.delivered.count == 1)
+        #expect(!rig.scheduler.isOutOfDate)
+    }
+
+    @Test func anUndeliveredMergeIsRetriedEvenWhenTheContentMatchesTheLastSent() async {
+        let rig = Rig()
+        rig.liveStream = true
+        rig.scheduler.submit(.fresh)
+        await waitUntil { !rig.scheduler.hasPendingPublish }
+        #expect(rig.delivered.count == 1)
+
+        rig.deliveryWorks = false
+        rig.captureRemaining = 20
+        rig.scheduler.submit(.fresh)
+        await waitUntil { !rig.scheduler.hasPendingPublish }
+        #expect(rig.failedDeliveries == 1)
+
+        // Same content as the failed one, inside the interval: still sent, as nothing reached
+        // the server.
+        rig.deliveryWorks = true
+        rig.captureOffset = 10
+        rig.scheduler.submit(.fresh)
+        await waitUntil { !rig.scheduler.hasPendingPublish }
+        #expect(rig.delivered.count == 2)
+    }
+
+    @Test func aForcedPublishThatWasNotDeliveredReportsIt() {
+        let rig = Rig()
+        rig.deliveryWorks = false
+        #expect(rig.scheduler.publishForced(rig.capture(generation: 9)) == false)
+        #expect(rig.scheduler.isOutOfDate)
+        rig.deliveryWorks = true
+        #expect(rig.scheduler.publishForced(rig.capture(generation: 10)) == true)
+    }
+
+    @Test func unchangedContentIsSentOncePollJitterBringsItNearTheInterval() async {
+        let rig = Rig()
+        rig.liveStream = true
+        rig.scheduler.submit(.fresh)
+        await waitUntil { !rig.scheduler.hasPendingPublish }
+        #expect(rig.delivered.count == 1)
+
+        // A poll landing a few seconds short of the 120 s interval still sends.
+        rig.captureOffset = 110
+        rig.scheduler.submit(.fresh)
+        await waitUntil { !rig.scheduler.hasPendingPublish }
+        #expect(rig.delivered.count == 2)
     }
 }
 #endif

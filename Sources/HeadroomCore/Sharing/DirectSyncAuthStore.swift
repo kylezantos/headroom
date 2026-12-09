@@ -34,9 +34,10 @@ public enum DirectSyncExchangeResult: Equatable, Sendable {
 /// Manages single-use pairing grants, brute-force rate limiting, and SHA-256-hashed revocable
 /// device bearer sessions persisted with `0600` permissions (R4, KTD5, P1-1).
 ///
-/// Failed pairing attempts count against the current grant only: minting, clearing or expiring
-/// a grant starts a clean count, so a stranger can never lock pairing past the code they were
-/// guessing, and a lockout never touches paired devices' bearer requests.
+/// Failed pairing attempts are counted per grant: minting, clearing or expiring a grant starts
+/// a clean count, and a lockout never touches paired devices' bearer requests. Anyone the
+/// listener admits can still spend a grant's five attempts, which makes the user get a new
+/// code.
 public final class DirectSyncAuthStore: @unchecked Sendable {
     public static let maxFailedAttempts = 5
     public static let lockoutDurationSeconds: TimeInterval = 60

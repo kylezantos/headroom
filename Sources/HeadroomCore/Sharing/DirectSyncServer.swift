@@ -49,6 +49,9 @@ public final class DirectSyncServer: @unchecked Sendable {
     /// Runs before a snapshot read or a new event stream, so the owner can publish a current
     /// snapshot it skipped building while no stream was open.
     public typealias SnapshotNeededHandler = @Sendable () async -> Void
+    /// The listener failed after it was ready (for example across sleep and wake) and has
+    /// stopped; the owner decides whether to start another.
+    public typealias ListenerFailedHandler = @Sendable () -> Void
 
     private struct SSESubscriber {
         let id: UUID
@@ -63,6 +66,7 @@ public final class DirectSyncServer: @unchecked Sendable {
     private let onCheckNow: CheckNowHandler
     private let onDevicesChanged: DevicesChangedHandler?
     private let onSnapshotNeeded: SnapshotNeededHandler?
+    private let onListenerFailed: ListenerFailedHandler?
 
     private var listener: NWListener?
     private var listeningPort: UInt16?
@@ -84,7 +88,8 @@ public final class DirectSyncServer: @unchecked Sendable {
         policy: Policy = Policy(),
         onCheckNow: @escaping CheckNowHandler = { _ in DirectSyncCheckNowResponse(accepted: false, receipt: nil) },
         onDevicesChanged: DevicesChangedHandler? = nil,
-        onSnapshotNeeded: SnapshotNeededHandler? = nil
+        onSnapshotNeeded: SnapshotNeededHandler? = nil,
+        onListenerFailed: ListenerFailedHandler? = nil
     ) {
         self.sourceID = sourceID
         self.authStore = authStore
@@ -92,6 +97,7 @@ public final class DirectSyncServer: @unchecked Sendable {
         self.onCheckNow = onCheckNow
         self.onDevicesChanged = onDevicesChanged
         self.onSnapshotNeeded = onSnapshotNeeded
+        self.onListenerFailed = onListenerFailed
     }
 
     /// True while a paired phone holds the event stream open or is opening one.
@@ -141,8 +147,12 @@ public final class DirectSyncServer: @unchecked Sendable {
                             self.startKeepaliveTimerLocked()
                             finishStart(.success(boundPort))
                         case .failed(let error):
-                            self.stopLocked()
+                            let wasReady = self.listeningPort != nil
+                            // Resumed before `stopLocked()`, which would answer a waiting
+                            // start with a cancellation and hide a busy port.
                             finishStart(.failure(error))
+                            self.stopLocked()
+                            if wasReady { self.onListenerFailed?() }
                         case .cancelled:
                             finishStart(.failure(CancellationError()))
                         default:
@@ -164,6 +174,15 @@ public final class DirectSyncServer: @unchecked Sendable {
 
     public func stop() {
         queue.sync { stopLocked() }
+    }
+
+    /// Takes the same path as a listener that fails after it was ready.
+    func simulateListenerFailureForTesting() {
+        queue.async { [weak self] in
+            guard let self, self.listeningPort != nil else { return }
+            self.stopLocked()
+            self.onListenerFailed?()
+        }
     }
 
     public var boundPort: UInt16? {
@@ -188,17 +207,8 @@ public final class DirectSyncServer: @unchecked Sendable {
     public func publishSnapshot(_ bundle: DirectSyncSnapshotBundle) {
         queue.async { [weak self] in
             guard let self else { return }
-            let stamped = DirectSyncSnapshotBundle(
-                protocolVersion: bundle.protocolVersion,
-                sourceID: bundle.sourceID,
-                serverName: self.policy.serverName,
-                generation: bundle.generation,
-                generatedAt: bundle.generatedAt,
-                manifestData: bundle.manifestData,
-                providerPayloads: bundle.providerPayloads,
-                checkNowReceipt: bundle.checkNowReceipt,
-                advertisedEndpoints: self.policy.advertisedEndpoints)
-            self.latestSnapshot = stamped
+            self.latestSnapshot = bundle
+            let stamped = self.stampedLocked(bundle)
             self.broadcastSSELocked(
                 event: "snapshot",
                 id: String(stamped.generation),
@@ -220,7 +230,7 @@ public final class DirectSyncServer: @unchecked Sendable {
                     manifestData: current.manifestData,
                     providerPayloads: current.providerPayloads,
                     checkNowReceipt: receipt,
-                    advertisedEndpoints: self.policy.advertisedEndpoints)
+                    advertisedEndpoints: current.advertisedEndpoints)
             }
             self.broadcastSSELocked(event: "check-now", id: nil, payload: receipt)
         }
@@ -615,17 +625,22 @@ public final class DirectSyncServer: @unchecked Sendable {
                 message: "Waiting for the first usage reading from Headroom.")
             return
         }
-        let fresh = DirectSyncSnapshotBundle(
-            protocolVersion: snapshot.protocolVersion,
-            sourceID: snapshot.sourceID,
+        sendJSONLocked(id: id, connection: connection, status: 200, body: stampedLocked(snapshot))
+    }
+
+    /// Every snapshot that leaves the server carries the name and route list of the policy in
+    /// force when it is sent, never the ones from when it was published.
+    private func stampedLocked(_ bundle: DirectSyncSnapshotBundle) -> DirectSyncSnapshotBundle {
+        DirectSyncSnapshotBundle(
+            protocolVersion: bundle.protocolVersion,
+            sourceID: bundle.sourceID,
             serverName: policy.serverName,
-            generation: snapshot.generation,
-            generatedAt: snapshot.generatedAt,
-            manifestData: snapshot.manifestData,
-            providerPayloads: snapshot.providerPayloads,
-            checkNowReceipt: snapshot.checkNowReceipt,
+            generation: bundle.generation,
+            generatedAt: bundle.generatedAt,
+            manifestData: bundle.manifestData,
+            providerPayloads: bundle.providerPayloads,
+            checkNowReceipt: bundle.checkNowReceipt,
             advertisedEndpoints: policy.advertisedEndpoints)
-        sendJSONLocked(id: id, connection: connection, status: 200, body: fresh)
     }
 
     private func handlePairExchangeLocked(
@@ -746,7 +761,9 @@ public final class DirectSyncServer: @unchecked Sendable {
         ].joined(separator: "\r\n")
 
         var initialPayload = Data(headers.utf8)
-        if let snapshot = latestSnapshot, let frame = makeSSEFrame(event: "snapshot", id: String(snapshot.generation), payload: snapshot) {
+        if let snapshot = latestSnapshot,
+            let frame = makeSSEFrame(event: "snapshot", id: String(snapshot.generation), payload: stampedLocked(snapshot))
+        {
             initialPayload.append(frame)
         } else {
             initialPayload.append(Data(": connected\n\n".utf8))

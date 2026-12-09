@@ -230,5 +230,284 @@ struct DirectSyncMacCoordinatorTests {
         #expect(coordinator.lastPublishedGeneration == bundle.generation)
         await coordinator.shutdown()
     }
+
+    // MARK: - Recovery without a switch flip
+
+    /// A `tailscale` that is down until `bringUp()`, whose next status read can be held (then
+    /// answers a timeout), and whose `serve` enable can be held.
+    final class ScriptedTailscale: @unchecked Sendable {
+        private let lock = NSLock()
+        private var up: Bool
+        private var holdNextStatus = false
+        private var statusWaiters: [CheckedContinuation<Void, Never>] = []
+        private var holdEnable = false
+        private var enableWaiters: [CheckedContinuation<Void, Never>] = []
+        private var enables = 0
+        private var disables = 0
+
+        init(up: Bool) { self.up = up }
+
+        var enableCount: Int { lock.withLock { enables } }
+        var disableCount: Int { lock.withLock { disables } }
+        var heldStatusCount: Int { lock.withLock { statusWaiters.count } }
+        var heldEnableCount: Int { lock.withLock { enableWaiters.count } }
+
+        func bringUp() { lock.withLock { up = true } }
+        func holdTheNextStatusRead() { lock.withLock { holdNextStatus = true } }
+        func holdEnables() { lock.withLock { holdEnable = true } }
+
+        func releaseStatus() {
+            let waiters = lock.withLock { defer { statusWaiters = [] }; return statusWaiters }
+            for waiter in waiters { waiter.resume() }
+        }
+
+        func releaseEnables() {
+            let waiters = lock.withLock {
+                holdEnable = false
+                defer { enableWaiters = [] }
+                return enableWaiters
+            }
+            for waiter in waiters { waiter.resume() }
+        }
+
+        private func wait(_ append: @escaping (CheckedContinuation<Void, Never>) -> Void) async {
+            await withCheckedContinuation { continuation in
+                lock.withLock { append(continuation) }
+            }
+        }
+
+        var client: TailscaleClient {
+            TailscaleClient(
+                readStatus: { [self] in
+                    let held = lock.withLock {
+                        defer { holdNextStatus = false }
+                        return holdNextStatus
+                    }
+                    if held {
+                        await wait { self.statusWaiters.append($0) }
+                        return .failure(.timedOut)
+                    }
+                    guard lock.withLock({ up }) else { return .failure(.notRunning) }
+                    return .success(TailscaleStatus(
+                        running: true, backendState: "Running", dnsName: "studio.tail1234.ts.net",
+                        tailnetIPv4Addresses: ["100.100.1.2"], tailnetIPv6Addresses: []))
+                },
+                readServeStatus: { _ in .success(TailscaleServePortStatus(hasFunnelEnabled: false, existingProxyTarget: nil)) },
+                enableServe: { [self] _, _ in
+                    let held = lock.withLock {
+                        enables += 1
+                        return holdEnable
+                    }
+                    if held { await wait { self.enableWaiters.append($0) } }
+                    return lock.withLock { up } ? .success(()) : .failure(.notRunning)
+                },
+                disableServe: { [self] _, _ in
+                    lock.withLock { disables += 1 }
+                    return .success(())
+                })
+        }
+    }
+
+    @MainActor
+    final class ManualNetwork: DirectSyncNetworkChangeSource {
+        private var onChange: (@Sendable () -> Void)?
+        func start(onChange: @escaping @Sendable () -> Void) { self.onChange = onChange }
+        func stop() { onChange = nil }
+        func fire() { onChange?() }
+    }
+
+    private func makeRecoveryCoordinator(
+        tailscale: ScriptedTailscale, network: ManualNetwork, listenPort: UInt16 = 0
+    ) -> (DirectSyncCoordinator, UserDefaults, String) {
+        let suite = "test.directSync.recovery.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let coordinator = DirectSyncCoordinator(
+            preferences: Preferences(defaults: defaults),
+            lineage: CompanionLineage(defaults: defaults),
+            authStore: DirectSyncAuthStore(),
+            serverName: "Test Mac",
+            networkChanges: network,
+            networkChangeDebounce: .zero,
+            tailscale: tailscale.client,
+            listenPort: listenPort,
+            publishDelay: .milliseconds(20))
+        return (coordinator, defaults, suite)
+    }
+
+    @Test func serveThatFailedAtLoginIsRetriedOnANetworkChange() async {
+        let tailscale = ScriptedTailscale(up: false)
+        let network = ManualNetwork()
+        let (coordinator, defaults, suite) = makeRecoveryCoordinator(tailscale: tailscale, network: network)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        coordinator.tailscaleServeEnabled = true
+        coordinator.isEnabled = true
+        await waitUntil { coordinator.serverState.isRunning && !coordinator.isApplying }
+        #expect(coordinator.tailscaleDiagnostic == .notRunning)
+        #expect(!coordinator.advertisedEndpoints.contains { $0.kind == .tailscaleHTTPS })
+
+        tailscale.bringUp()
+        network.fire()
+        await waitUntil { coordinator.advertisedEndpoints.contains { $0.kind == .tailscaleHTTPS } }
+        #expect(tailscale.enableCount == 2)
+        #expect(coordinator.tailscaleDiagnostic == nil)
+        await coordinator.shutdown()
+        #expect(tailscale.disableCount == 1)
+    }
+
+    @Test func aSuccessfulStatusReadClearsAStaleTailscaleIsNotRunning() async {
+        let tailscale = ScriptedTailscale(up: false)
+        let network = ManualNetwork()
+        let (coordinator, defaults, suite) = makeRecoveryCoordinator(tailscale: tailscale, network: network)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        coordinator.tailscaleServeEnabled = true
+        coordinator.isEnabled = true
+        await waitUntil { coordinator.serverState.isRunning && !coordinator.isApplying }
+        #expect(coordinator.tailscaleDiagnostic == .notRunning)
+
+        // Settings' refresh: Tailscale answers now, so "isn't running" must go.
+        tailscale.bringUp()
+        await coordinator.refreshNetworkPolicy()
+        #expect(coordinator.tailscaleDiagnostic == nil)
+        #expect(coordinator.tailscaleStatus?.running == true)
+        await coordinator.shutdown()
+    }
+
+    @Test func aSlowRefreshNeverOverwritesOneStartedAfterIt() async {
+        let tailscale = ScriptedTailscale(up: true)
+        let network = ManualNetwork()
+        let (coordinator, defaults, suite) = makeRecoveryCoordinator(tailscale: tailscale, network: network)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        coordinator.isEnabled = true
+        await waitUntil { coordinator.serverState.isRunning && !coordinator.isApplying }
+        #expect(coordinator.advertisedEndpoints.contains { $0.kind == .tailscaleIP })
+
+        tailscale.holdTheNextStatusRead()
+        let slow = Task { await coordinator.refreshNetworkPolicy() }
+        await waitUntil { tailscale.heldStatusCount == 1 }
+        await coordinator.refreshNetworkPolicy()
+        tailscale.releaseStatus()
+        await slow.value
+
+        #expect(coordinator.tailscaleStatus?.running == true)
+        #expect(coordinator.tailscaleDiagnostic == nil)
+        #expect(coordinator.advertisedEndpoints.contains { $0.kind == .tailscaleIP })
+        await coordinator.shutdown()
+    }
+
+    @Test func aListenerThatFailsAfterItWasReadyIsStartedAgain() async {
+        let tailscale = ScriptedTailscale(up: true)
+        let network = ManualNetwork()
+        let (coordinator, defaults, suite) = makeRecoveryCoordinator(tailscale: tailscale, network: network)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        coordinator.isEnabled = true
+        await waitUntil { coordinator.serverState.isRunning && !coordinator.isApplying }
+        let first = coordinator.serverForTesting
+        first?.simulateListenerFailureForTesting()
+
+        await waitUntil {
+            coordinator.serverState.isRunning && !coordinator.isApplying
+                && coordinator.serverForTesting != nil && coordinator.serverForTesting !== first
+        }
+        #expect(first?.boundPort == nil)
+        #expect(!coordinator.advertisedEndpoints.isEmpty)
+        await coordinator.shutdown()
+    }
+
+    @Test func aStartThatFailedOnABusyPortIsRetriedOnlyOnANetworkChange() async throws {
+        let blocker = try PortBlocker()
+        let tailscale = ScriptedTailscale(up: true)
+        let network = ManualNetwork()
+        let (coordinator, defaults, suite) = makeRecoveryCoordinator(
+            tailscale: tailscale, network: network, listenPort: blocker.port)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        coordinator.isEnabled = true
+        await waitUntil { !coordinator.isApplying }
+        #expect(coordinator.serverState == .failed(.portInUse))
+
+        // No timer retries it.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(coordinator.serverState == .failed(.portInUse))
+
+        blocker.close()
+        network.fire()
+        await waitUntil { coordinator.serverState.isRunning }
+        await coordinator.shutdown()
+    }
+
+    @Test func shutdownDuringServeEnableRemovesTheRouteAndNothingStartsAfter() async {
+        let tailscale = ScriptedTailscale(up: true)
+        let network = ManualNetwork()
+        let (coordinator, defaults, suite) = makeRecoveryCoordinator(tailscale: tailscale, network: network)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        tailscale.holdEnables()
+        coordinator.tailscaleServeEnabled = true
+        coordinator.isEnabled = true
+        await waitUntil { tailscale.heldEnableCount == 1 }
+
+        let shutdown = Task { await coordinator.shutdown() }
+        try? await Task.sleep(for: .milliseconds(30))
+        tailscale.releaseEnables()
+        await shutdown.value
+
+        #expect(tailscale.enableCount == 1)
+        #expect(tailscale.disableCount == 1)
+        #expect(coordinator.serverState == .stopped)
+        #expect(coordinator.serverForTesting == nil)
+
+        coordinator.isEnabled = false
+        coordinator.isEnabled = true
+        network.fire()
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(coordinator.serverState == .stopped)
+        #expect(coordinator.serverForTesting == nil)
+        #expect(tailscale.enableCount == 1)
+    }
+}
+
+/// Holds a loopback TCP port with a plain BSD socket (no address reuse), so a listener asked
+/// for the same port fails to start.
+private final class PortBlocker {
+    private var fd: Int32
+    let port: UInt16
+
+    init() throws {
+        let socketFD = socket(AF_INET, SOCK_STREAM, 0)
+        guard socketFD >= 0 else { throw POSIXError(.EBADF) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = INADDR_ANY
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, listen(socketFD, 1) == 0 else {
+            Darwin.close(socketFD)
+            throw POSIXError(.EADDRINUSE)
+        }
+        var out = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &out) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
+        }
+        fd = socketFD
+        port = UInt16(bigEndian: out.sin_port)
+    }
+
+    func close() {
+        guard fd >= 0 else { return }
+        Darwin.close(fd)
+        fd = -1
+    }
+
+    deinit { close() }
 }
 #endif

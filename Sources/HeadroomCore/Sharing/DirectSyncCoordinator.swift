@@ -103,6 +103,14 @@ public final class DirectSyncCoordinator {
     private var networkRefreshTask: Task<Void, Never>?
     private var applyPending = false
     private var applyTask: Task<Void, Never>?
+    /// Applies, network-change recoveries and shutdown each wait for the one before.
+    private var serialTail: Task<Void, Never>?
+    /// Set by `shutdown()`; after it no apply or recovery does anything.
+    private var isShuttingDown = false
+    /// Only the most recently started policy refresh may write its result.
+    private var refreshSequence = 0
+    /// Names the running listener, so a failure reported by an older one is ignored.
+    private var serverToken: UUID?
     @ObservationIgnored private var publisher: DirectSyncPublishScheduler!
 
     /// `networkPolicyRefresh` replaces `refreshNetworkPolicy()` on network changes only, so
@@ -144,7 +152,7 @@ public final class DirectSyncCoordinator {
             hasLiveStream: { [weak self] in self?.server?.hasLiveEventStream ?? false },
             buildCapture: { [weak self] in self?.captureProvider?() },
             stamp: { [weak self] in self?.lineage.nextGeneration() ?? 0 },
-            deliver: { [weak self] capture in self?.deliver(capture) })
+            deliver: { [weak self] capture in self?.deliver(capture) ?? false })
     }
 
     /// The Mac's user-facing computer name from System Settings › Sharing. Never
@@ -171,12 +179,21 @@ public final class DirectSyncCoordinator {
         await applyTask?.value
     }
 
-    /// Clean shutdown on app termination (stops listener and turns off any Serve route we created).
+    /// Clean shutdown on app termination (stops listener and turns off any Serve route we
+    /// created). It waits for an apply already running, so a Serve route that apply adds is
+    /// still removed, and nothing starts after it.
     public func shutdown() async {
+        isShuttingDown = true
+        stopWatchingNetwork()
+        await serialized { [weak self] in await self?.tearDown() }
+    }
+
+    private func tearDown() async {
         stopWatchingNetwork()
         clearActiveGrant()
         server?.stop()
         server = nil
+        serverToken = nil
         serverState = .stopped
         publisher.reset()
         if let managed = managedServe {
@@ -244,7 +261,7 @@ public final class DirectSyncCoordinator {
     /// The iCloud facade's check-now finish: sent at once, ahead of its receipt (KTD14.5).
     public func publishForcedStampedCapture(_ capture: CompanionPublishCapture) {
         guard isEnabled, server != nil else { return }
-        publisher.publishForced(capture)
+        _ = publisher.publishForced(capture)
     }
 
     /// Forced check-now publish when iCloud KVS is off (P0-5, P0-6). Stamps the next generation
@@ -257,7 +274,8 @@ public final class DirectSyncCoordinator {
         var stamped = capture
         stamped.generation = lineage.nextGeneration()
         stamped.answeredRequests = CompanionAnsweredRequest.terminalHistory(answering(stamped.generation))
-        publisher.publishForced(stamped)
+        // A receipt must never name a generation the phone cannot fetch.
+        guard publisher.publishForced(stamped) else { return nil }
         return stamped.generation
     }
 
@@ -278,7 +296,7 @@ public final class DirectSyncCoordinator {
     /// A switch change is still being applied (tests settle on it).
     var isApplying: Bool { applyTask != nil }
 
-    private func deliver(_ capture: CompanionPublishCapture) {
+    private func deliver(_ capture: CompanionPublishCapture) -> Bool {
         guard let server,
             let bundle = try? CompanionPublishImage.losslessDirectBundle(
                 capture: capture,
@@ -286,15 +304,18 @@ public final class DirectSyncCoordinator {
                 serverName: serverName,
                 macAppVersion: macAppVersion,
                 advertisedEndpoints: advertisedEndpoints)
-        else { return }
+        else { return false }
         server.publishSnapshot(bundle)
         lastPublishedAt = capture.generatedAt.date
         lastPublishedGeneration = capture.generation
+        return true
     }
 
     // MARK: - Network & Lifecycle
 
     public func refreshNetworkPolicy() async {
+        refreshSequence += 1
+        let sequence = refreshSequence
         let serverAtStart = server
         let localPort = resolvedLocalPort()
         let servePort = preferences.directSyncTailscaleServePort
@@ -304,6 +325,9 @@ public final class DirectSyncCoordinator {
         switch statusResult {
         case .success(let status):
             currentStatus = status
+            if status.running, let stale = serveDiagnostic, Self.tailscaleUpClears.contains(stale) {
+                serveDiagnostic = nil
+            }
         case .failure(let diag):
             currentStatus = nil
             diagnostic = diag
@@ -319,8 +343,9 @@ public final class DirectSyncCoordinator {
             }
         }
         // A pass that outlived its server (turned off, or restarted) must not overwrite the
-        // newer state with routes for a listener that is gone.
-        guard server === serverAtStart else { return }
+        // newer state with routes for a listener that is gone, and a slow pass (a `tailscale`
+        // timeout) must not overwrite one started after it.
+        guard server === serverAtStart, sequence == refreshSequence else { return }
         tailscaleStatus = currentStatus
         tailscaleDiagnostic = diagnostic ?? (tailscaleServeEnabled ? serveDiagnostic : nil)
 
@@ -354,27 +379,63 @@ public final class DirectSyncCoordinator {
     }
 
     private func drainApplies() async {
-        while applyPending {
+        while applyPending, !isShuttingDown {
             applyPending = false
-            await applyDesiredState()
+            await serialized { [weak self] in await self?.applyDesiredState() }
         }
         applyTask = nil
     }
 
+    private func serialized(_ work: @escaping @MainActor () async -> Void) async {
+        let previous = serialTail
+        let task = Task { @MainActor in
+            await previous?.value
+            await work()
+        }
+        serialTail = task
+        await task.value
+    }
+
     private func applyDesiredState() async {
+        guard !isShuttingDown else { return }
         guard isEnabled else {
             if server != nil || managedServe != nil || isWatchingNetwork {
-                await shutdown()
+                await tearDown()
             }
             advertisedEndpoints = []
             return
         }
+        // Watched even when the listener fails to start: a network change is the retry.
+        startWatchingNetwork()
         if server == nil {
             guard await startServer() else { return }
         }
+        guard !isShuttingDown else { return }
         await reconcileServe()
+        guard !isShuttingDown else { return }
         await refreshNetworkPolicy()
     }
+
+    /// Status failures that a successful, running `tailscale status` read shows are over.
+    private static let tailscaleUpClears: Set<TailscaleStderrDiagnostic> = [
+        .notRunning, .notInstalled, .notLoggedIn, .timedOut,
+    ]
+
+    /// A listener that was serving failed (sleep and wake can do this): drop it and apply
+    /// again. If that start fails too, only a network change retries it, so a port that
+    /// stays busy does not loop.
+    private func listenerFailed(token: UUID) {
+        guard !isShuttingDown, token == serverToken else { return }
+        server = nil
+        serverToken = nil
+        serverState = .failed(.couldNotStart)
+        advertisedEndpoints = []
+        publisher.reset()
+        requestApply()
+    }
+
+    /// The running listener, for tests that simulate its failure.
+    var serverForTesting: DirectSyncServer? { server }
 
     private func startServer() async -> Bool {
         if !serverNameResolved {
@@ -384,6 +445,7 @@ public final class DirectSyncCoordinator {
         }
         serverState = .starting
         let port = listenPortOverride ?? preferences.directSyncPort
+        let token = UUID()
         let newServer = DirectSyncServer(
             sourceID: lineage.sourceID,
             authStore: authStore,
@@ -413,18 +475,22 @@ public final class DirectSyncCoordinator {
             },
             onSnapshotNeeded: { [weak self] in
                 await MainActor.run { self?.prepareSnapshotForClient() }
+            },
+            onListenerFailed: { [weak self] in
+                Task { @MainActor [weak self] in self?.listenerFailed(token: token) }
             })
         server = newServer
+        serverToken = token
         publisher.reset()
         do {
             let bound = try await newServer.start(port: port)
             guard server === newServer else { return false }
             serverState = .running(port: bound)
-            startWatchingNetwork()
             return true
         } catch {
             guard server === newServer else { return false }
             server = nil
+            serverToken = nil
             serverState = .failed(ServerFailure(error: error))
             return false
         }
@@ -493,13 +559,29 @@ public final class DirectSyncCoordinator {
             }
             guard !Task.isCancelled, isWatchingNetwork else { return }
             networkChangePending = false
-            if let networkPolicyRefreshOverride {
-                await networkPolicyRefreshOverride()
-            } else {
-                await refreshNetworkPolicy()
-            }
+            await serialized { [weak self] in await self?.applyNetworkChange() }
         }
         if !Task.isCancelled { networkRefreshTask = nil }
+    }
+
+    /// A network change can be the first moment Tailscale or the port is usable, so it also
+    /// retries what an earlier apply could not do: start the listener, add the Serve route.
+    private func applyNetworkChange() async {
+        guard !isShuttingDown, isWatchingNetwork else { return }
+        if isEnabled {
+            if server == nil {
+                guard await startServer() else { return }
+            }
+            if tailscaleServeEnabled, managedServe == nil {
+                await reconcileServe()
+            }
+        }
+        guard !isShuttingDown else { return }
+        if let networkPolicyRefreshOverride {
+            await networkPolicyRefreshOverride()
+        } else {
+            await refreshNetworkPolicy()
+        }
     }
 
     private func resolvedLocalPort() -> UInt16 {

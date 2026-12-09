@@ -302,6 +302,53 @@ struct DirectSyncServerTests {
         #expect((afterDiscResp as? HTTPURLResponse)?.statusCode == 401)
     }
 
+    @Test("Every snapshot frame carries the route list in force when it is sent, not when it was published")
+    func sseFramesCarryTheCurrentPolicysRoutes() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let sourceID = UUID().uuidString.lowercased()
+        let authStore = DirectSyncAuthStore()
+        // Started with no routes, as the coordinator does before its first network read.
+        let server = DirectSyncServer(
+            sourceID: sourceID, authStore: authStore, policy: DirectSyncServer.Policy(serverName: "Studio Mac"))
+        let port = try await server.start(port: 0)
+        defer { server.stop() }
+        let grant = authStore.mintPairingGrant()
+        guard case .success(let token, _) = authStore.exchange(
+            code: grant.code, peerKey: "127.0.0.1", deviceID: "iphone-1", deviceName: "iPhone", deviceModel: "iPhone")
+        else {
+            Issue.record("Expected pairing to succeed")
+            return
+        }
+
+        server.publishSnapshot(try makeBundle(sourceID: sourceID, generation: 1, now: now))
+        let first = [DirectSyncEndpoint(kind: .tailscaleIP, baseURL: "http://100.72.14.9:48712")]
+        server.updatePolicy(DirectSyncServer.Policy(advertisedEndpoints: first, serverName: "Studio Mac"))
+
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/events")!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+
+        var parser = DirectSyncSSEParser()
+        var bundles: [DirectSyncSnapshotBundle] = []
+        let second = [DirectSyncEndpoint(kind: .lanIP, baseURL: "http://192.168.1.5:48712")]
+        for try await byte in bytes {
+            guard let event = parser.feed(byte: byte), event.event == "snapshot" else { continue }
+            bundles.append(try JSONDecoder().decode(DirectSyncSnapshotBundle.self, from: Data(event.data.utf8)))
+            if bundles.count == 1 {
+                server.updatePolicy(DirectSyncServer.Policy(advertisedEndpoints: second, serverName: "Studio Mac"))
+                server.publishSnapshot(try makeBundle(sourceID: sourceID, generation: 2, now: now))
+            } else {
+                break
+            }
+        }
+        #expect(bundles.map(\.generation) == [1, 2])
+        #expect(bundles.first?.advertisedEndpoints == first)
+        #expect(bundles.last?.advertisedEndpoints == second)
+    }
+
     private func makeBundle(sourceID: String, generation: Int64, now: Date) throws -> DirectSyncSnapshotBundle {
         let stamp = try #require(CompanionWireDate(date: now))
         let deadline = try #require(CompanionWireDate(date: now.addingTimeInterval(3600)))

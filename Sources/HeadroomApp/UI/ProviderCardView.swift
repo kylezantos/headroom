@@ -43,6 +43,12 @@ struct ProviderAccountEntry: Identifiable {
         ColabBalanceRecipe(snapshot: snapshot, billingDay: colabBillingDay, dimmed: dimmed, now: now)
     }
     var isRemembered: Bool { kind == .remembered }
+    /// D4: the account's rows in the order the Standard stack lists them
+    /// (`AntigravityRowOrder`). Compact reads `snapshot.windows`, whose order picks each
+    /// pool's tightest row, so the two never share a list.
+    var standardWindows: [UsageWindow] {
+        AntigravityRowOrder.listed(snapshot.windows, providerID: snapshot.providerID)
+    }
 }
 
 /// R6/R10: a value projection keeps ProviderCardView independent of the store. The
@@ -1302,7 +1308,8 @@ struct ProviderCardView: View {
 
     private func bars(for snapshot: UsageSnapshot, dimmed: Bool) -> some View {
         UsageBarsStack(
-            windows: snapshot.windows,
+            // D4: Antigravity lists 5-hour, weekly, 5-hour, weekly (`AntigravityRowOrder`).
+            windows: AntigravityRowOrder.listed(snapshot.windows, providerID: snapshot.providerID),
             percentageMode: percentageMode,
             now: now,
             dimmed: dimmed,

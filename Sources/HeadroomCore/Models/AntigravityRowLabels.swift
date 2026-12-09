@@ -41,6 +41,41 @@ enum AntigravityRowLabels {
     }
 }
 
+/// D4 (Kyle, 2026-12-08): the order a surface that lists every Antigravity row draws them in,
+/// "5 hour, then weekly, then 5 hour, then weekly so it is easier to scan": the Gemini pool
+/// first, then the Claude and GPT pool ("Other"), each pool's 5-hour row before its weekly row.
+/// The provider's stored order (each pool's tighter row first) is left alone, because the
+/// surfaces that show one row per pool or one row overall (Compact, the menu bar, widgets, the
+/// Lock Screen, Siri) read the tightest row off it. Only the full lists call this: the Mac's
+/// Standard card and the phone's provider card. Rows are matched by stored label and only on
+/// Antigravity, like `AntigravityRowVisibility`; any other row keeps its slot.
+public enum AntigravityRowOrder {
+    public static func listed<Row>(
+        _ rows: [Row], providerID: ProviderID, storedLabel: (Row) -> String?
+    ) -> [Row] {
+        guard providerID == .antigravity else { return rows }
+        let ranks = rows.map { row in storedLabel(row).flatMap(AntigravityRowLabels.parse).map(rank) }
+        let slots = ranks.indices.filter { ranks[$0] != nil }
+        let sorted = slots.sorted { (ranks[$0]!, $0) < (ranks[$1]!, $1) }
+        var ordered = rows
+        for (slot, source) in zip(slots, sorted) { ordered[slot] = rows[source] }
+        return ordered
+    }
+
+    public static func listed(_ windows: [UsageWindow], providerID: ProviderID) -> [UsageWindow] {
+        listed(windows, providerID: providerID) { window in
+            if case .other(let label) = window.kind { return label }
+            return nil
+        }
+    }
+
+    private static func rank(_ row: (pool: AntigravityRowLabels.Pool, window: AntigravityRowLabels.Window)) -> Int {
+        let pool = row.pool == .gemini ? 0 : 1
+        let window = row.window == .fiveHour ? 0 : 1
+        return pool * 2 + window
+    }
+}
+
 /// KTD1: Antigravity's two row switches as one value, "Show 5-hour windows"
 /// (`UsageStore.showsAntigravityFiveHourWindows`) and "Show Claude & GPT weekly row"
 /// (`UsageStore.showsAntigravityOtherWeeklyRow`). Every surface that filters Antigravity's rows

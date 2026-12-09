@@ -89,7 +89,8 @@ public struct AntigravityProvider: UsageProvider {
 
     /// Pools in the order the source first reports them, and within each pool the row with
     /// less left first, so a surface that shows one row per pool shows its tighter one. A tie
-    /// keeps the source's order. A bucket the source omits has no row.
+    /// keeps the source's order. A bucket the source omits has no row. Surfaces that list every
+    /// row reorder them for reading with `AntigravityRowOrder` (D4), leaving this order alone.
     static func windows(for buckets: [AntigravityBucket]) -> [UsageWindow] {
         var pools: [AntigravityPool] = []
         for bucket in buckets where !pools.contains(bucket.pool) { pools.append(bucket.pool) }

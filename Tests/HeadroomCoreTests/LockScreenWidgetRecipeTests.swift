@@ -288,7 +288,9 @@ struct LockScreenWidgetRecipeTests {
             #expect(window.window?.freshness.isStale == true)
             #expect(window.caption.hasPrefix("⚠ "))
             #expect(!window.usesKnockout)
-            #expect(window.accessibilityText.contains("last known"))
+            // Audit C2: the meters' "last read" words, never "last known".
+            #expect(window.accessibilityText.contains("last read"))
+            #expect(!window.accessibilityText.contains("last known"))
         }
     }
 
@@ -389,7 +391,9 @@ struct LockScreenWidgetRecipeTests {
         #expect(r.accessibilityElements[1].hasPrefix("Cursor, Other Models, 8 percent left"))
         let unavailable = F.provider("claude", "Claude", [F.window(.weekly, label: "Weekly", percent: 9, freshness: .unavailable(since: F.now))])
         let spoken = recipe(.liquidLevel, .circle, [unavailable]).accessibilityText
-        #expect(spoken.contains("unavailable"))
+        // Audit C2 (CA-P4): never observed, so "no reading yet", never "unavailable".
+        #expect(spoken.contains("no reading yet"))
+        #expect(!spoken.contains("unavailable"))
         #expect(!spoken.contains("9 percent"))
         #expect(!spoken.contains("0 percent"))
         #expect(recipe(.liquidLevel, .rectangle, [F.grok(), F.cursor()]).accessibilityElements.count == 2)

@@ -810,7 +810,7 @@ struct AccountsSettingsTile: View {
             "Last reading: " + snapshot.windows.prefix(2).map { window in
                 store.usagePercentageMode.displayedPercentage(for: window).map {
                     "\(window.kind.spokenName) \($0) percent \(store.usagePercentageMode.term)"
-                } ?? "\(window.kind.spokenName) not available"
+                } ?? "\(window.kind.spokenName) \((Countdown.unavailableLabel(for: window) ?? Countdown.noCurrentReading).lowercased())"
             }.joined(separator: ", ")
         )
     }

@@ -85,6 +85,10 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
   - `Sharing/` — Mac-only (`#if os(macOS)`) Direct Sync backend modeled on T3 Code's MIT
     sharing stack: `TailscaleCLI`, `DirectSyncEndpointResolver`, `DirectSyncAuthStore`,
     `DirectSyncServer` (private-network `NWListener` HTTP/1.1 + SSE), and `DirectSyncCoordinator`.
+    While the server runs, the coordinator re-reads the network policy on every network path
+    change (`DirectSyncNetworkChangeSource`, debounced, one refresh at a time): Headroom usually
+    launches before Tailscale connects, and a Tailscale peer is accepted only on the interfaces
+    last read. Direct Sync is off by default and unverified on real devices (BUGS.md).
 - `Sources/HeadroomSharedUI` — the popover's stateless components, compiled into the Mac app,
   the iPhone app and both widget extensions: `MeterGauge`, `UsageBarView`, `IdentityRow`,
   `APISpendRow`, `PlanCapsule`, `StatusSentence`, `SkeletonMeter`, `ProviderStyle`, the

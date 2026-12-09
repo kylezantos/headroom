@@ -112,7 +112,7 @@ struct DirectSyncMacCoordinatorTests {
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !condition() {
             guard ContinuousClock.now < deadline else {
                 Issue.record("Timed out waiting for condition")
@@ -436,7 +436,7 @@ struct DirectSyncMacCoordinatorTests {
         blocker.close()
         // Each change is one retry. Under a parallel test run another listener can briefly
         // take the freed port, so keep changing the network until a retry lands.
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !coordinator.serverState.isRunning, ContinuousClock.now < deadline {
             network.fire()
             try await Task.sleep(for: .milliseconds(50))

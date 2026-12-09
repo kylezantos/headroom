@@ -59,7 +59,7 @@ struct DirectSyncMacPublishTests {
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !condition() {
             guard ContinuousClock.now < deadline else {
                 Issue.record("Timed out waiting for condition")

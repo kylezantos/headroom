@@ -42,6 +42,13 @@ merged code were then worked through in one follow-up; what is left:
   `DirectSyncPairingRestore`); the wiring is covered only by the simulator UI tests.
 - **The privacy policy paragraph is unpublished.** `docs/release/privacy-policy.md` has it;
   `headroom-site` does not yet.
+- **The Direct Sync Mac suites are slow in a full parallel run.** `DirectSyncMacPublishTests`
+  takes 13 to 17 s inside `swift test` and 0.2 s alone: its main-actor waits are starved by the
+  rest of the suite, and with a 10 s limit it timed out once (15 tests in one run). The limit is
+  now 60 s, so it waits rather than fails. The starvation itself is not investigated.
+- **Another fake-CLI flake seen once (2026-12-08).**
+  `AntigravityUsageSourceTests.aSignInPromptEndsTheReadAndStopsRoutinePolls` failed once in a
+  full parallel run on the Direct Sync fixes branch, which does not touch Antigravity.
 - **App-test flake seen once in CI (2026-12-08).**
   `PopoverColumnsSizingTests.aSignedOutAccountKeepsItsStandardSectionInCompact` failed
   `hosted.size.height > compactHeight + 20` on #285's first CI run, then passed on rerun and

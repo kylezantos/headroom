@@ -8,9 +8,62 @@ struct SyncSection: View {
     /// U9 hands this over once a check-now request finishes; until then the row is absent.
     let lastCheckNow: PhoneCheckNowRoundTrip?
     let now: Date
+    var directSync: PhoneDirectSyncManager? = nil
+    var onPairWithMac: (() -> Void)? = nil
 
     var body: some View {
         let status = PhoneSyncStatus(snapshot: snapshot, now: now)
+        if let directSync {
+            Section {
+                LabeledContent("Status", value: directSync.state.settingsLabel)
+                    .accessibilityIdentifier("headroom.settings.directSync.status")
+                if let macName = directSync.pairedMacName {
+                    LabeledContent("Mac", value: macName)
+                        .accessibilityIdentifier("headroom.settings.directSync.mac")
+                }
+                if let route = directSync.activeRouteLabel {
+                    LabeledContent("Route", value: route)
+                        .accessibilityIdentifier("headroom.settings.directSync.route")
+                }
+                if let error = directSync.lastErrorMessage, directSync.state != .unpaired {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("headroom.settings.directSync.error")
+                }
+                if directSync.isPaired {
+                    Button(directSync.isCheckingMac ? CompanionStatusCopy.checking : PhoneSettingsCopy.directSyncCheckMacButton) {
+                        Task { _ = await directSync.checkMacNow() }
+                    }
+                    .disabled(directSync.isCheckingMac)
+                    .accessibilityIdentifier("headroom.settings.directSync.checkMac")
+
+                    if let onPairWithMac {
+                        Button(PhoneSettingsCopy.directSyncSwitchButton) {
+                            onPairWithMac()
+                        }
+                        .accessibilityIdentifier("headroom.settings.directSync.switchMac")
+                    }
+
+                    Button(PhoneSettingsCopy.directSyncUnpairButton, role: .destructive) {
+                        Task { await directSync.unpair() }
+                    }
+                    .accessibilityIdentifier("headroom.settings.directSync.unpair")
+                } else if let onPairWithMac {
+                    Button(PhoneSettingsCopy.directSyncPairButton) {
+                        onPairWithMac()
+                    }
+                    .accessibilityIdentifier("headroom.settings.directSync.pair")
+                }
+            } header: {
+                Text(PhoneSettingsCopy.directSyncSectionTitle)
+            } footer: {
+                Text(directSync.isPaired
+                    ? PhoneSettingsCopy.directSyncPairedFooter
+                    : PhoneSettingsCopy.directSyncPrivacyFooter)
+            }
+        }
+
         Section {
             LabeledContent("Status", value: status.state)
                 .accessibilityIdentifier("headroom.settings.sync.status")

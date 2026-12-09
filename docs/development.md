@@ -81,8 +81,24 @@ development fallback. On OS 26, draw widget backgrounds in the content layer, no
 
 ## iPhone and iPad companion
 
-The phone app and widgets read only the snapshot the Mac publishes to iCloud Key-Value Store.
-**Explore Demo** in the phone app shows bundled sample data with no Mac, login or network.
+The phone app and widgets can read usage from your Mac through either **Direct sync (Tailscale)**
+or Apple iCloud Key-Value Store. **Explore Demo** in the phone app shows bundled sample data with
+no Mac, login or network.
+
+### Direct sync (Tailscale & opt-in local network)
+
+Direct sync lets Headroom for Mac stream lossless v4 usage snapshots, real-time SSE updates, and
+instant Check Now refreshes straight to Headroom for iOS without requiring iCloud entitlements or
+matching Apple IDs:
+
+1. In Headroom for Mac, open **Settings › Widgets & iPhone › Direct sync (Tailscale)** and turn
+   on **Share over Tailscale** (optionally enable **Use Tailscale Serve HTTPS** for `*.ts.net`
+   TLS, or **Allow local network (Wi-Fi)** on trusted home networks). Note: macOS may prompt once
+   for incoming network / Local Network permission on the first run.
+2. Click **Pair iPhone** to mint a single-use 5-minute pairing code and QR code.
+3. On iPhone/iPad, tap **Pair with Mac** (on the status screen or in **Settings › Direct sync**)
+   and scan the QR code or paste the pairing link. Paired snapshots are written into a dedicated
+   scoped App Group cache so iOS Home Screen and Lock Screen widgets update over Tailscale too.
 
 Local simulator smoke test:
 

@@ -20,6 +20,8 @@ struct SettingsSheetView: View {
     var snapshot: CompanionResolvedSnapshot? = nil
     /// U9: the last finished check-now round trip. Nil hides the row; it is never faked.
     var lastCheckNow: PhoneCheckNowRoundTrip? = nil
+    var directSync: PhoneDirectSyncManager? = nil
+    var onPairWithMac: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var loadedSnapshot: CompanionResolvedSnapshot?
@@ -38,7 +40,10 @@ struct SettingsSheetView: View {
                     WidgetsGallerySection(manifestRows: manifestRows)
                     SyncSection(
                         snapshot: shown, isDemoMode: isDemoMode, lastCheckNow: lastCheckNow,
-                        now: context.date)
+                        now: context.date, directSync: directSync, onPairWithMac: {
+                            dismiss()
+                            onPairWithMac?()
+                        })
                     AboutSection(
                         syncStatus: isDemoMode
                             ? "Demo data"

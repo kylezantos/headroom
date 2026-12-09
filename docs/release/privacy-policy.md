@@ -2,6 +2,7 @@
 
 Source for `headroom.zantos.co/privacy` (`app/headroom/privacy/page.tsx` in `headroom-site`).
 The 1.5 sync disclosure was published through headroom-site PR #10; the Copilot and feedback disclosures through headroom-site PR #19.
+The Direct sync disclosure is not published yet; publish it to headroom-site before the release that ships Direct sync.
 
 **Effective December 1, 2026**
 
@@ -65,6 +66,16 @@ how they read and sync usage data, and what this website measures.
   check-now requests, a random ID for your Mac and for each iPhone or iPad, and one more random ID that lets the app check its saved data belongs to the iCloud
   account signed in now. Provider sign-in credentials and API keys are never part of this
   summary. iCloud key-value data is not end-to-end encrypted.
+- **Direct sync is optional, off by default, and never uses our servers.** If you turn on
+  "Share over Tailscale" in Headroom for Mac's Settings and pair an iPhone or iPad with its one-time code, Headroom for
+  Mac serves the same summary straight to that device, for every account, with your Mac's
+  name and Headroom version. Your Mac keeps each paired device's name, model, pairing time,
+  last contact and a hash of its access token; the device keeps the token in its Keychain and
+  the last summary for its widgets. Over Tailscale the connection is encrypted by Tailscale.
+  If you also turn on "Allow local network (Wi-Fi)", the summary and the token travel
+  unencrypted over that Wi-Fi network, so leave it off on public or shared networks. Provider
+  sign-in credentials and API keys are never served. Removing a paired device on your Mac, or
+  choosing "Forget this Mac" on the device, ends its access.
 - **Update checks.** The Mac app checks `headroom.zantos.co` for new versions using
   the standard Sparkle framework. This is an ordinary HTTPS request for a version
   file; no personal information or system profile is sent.

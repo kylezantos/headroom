@@ -282,6 +282,9 @@ public final class UsageStore {
     /// KTD8 (iPhone parity plan): the coalesced v3 + v4 publisher. The store hands it a
     /// fresh capture on every change that reaches the phone; it decides when to write.
     let phoneSyncExporter: (any CompanionPhoneSyncing)?
+    #if os(macOS)
+    @ObservationIgnored public var directSyncCoordinator: DirectSyncCoordinator?
+    #endif
     /// Test seam for the per-account setup-session overlay (KTD10). Nil reads the
     /// attached coordinator.
     @ObservationIgnored var companionSessionLookup: (@MainActor (AccountKey) -> CompanionSessionInput?)?
@@ -1054,6 +1057,7 @@ public final class UsageStore {
 
     public var widgetsEnabled: Bool { preferences.widgetsEnabled }
     public var syncToIPhoneEnabled: Bool { preferences.syncToIPhoneEnabled }
+    public var directSyncEnabled: Bool { preferences.directSyncEnabled }
 
     public func setWidgetsEnabled(_ enabled: Bool) {
         preferences.widgetsEnabled = enabled
@@ -1533,13 +1537,26 @@ public final class UsageStore {
     /// KTD8 (iPhone parity plan): marks the phone path dirty with a fresh capture. The
     /// publisher coalesces, so calling this on every merge never means a write per merge.
     func exportPhoneSyncSnapshot() {
-        guard let phoneSyncExporter else { return }
-        phoneSyncExporter.submit(companionCapture())
+        if let phoneSyncExporter {
+            phoneSyncExporter.submit(companionCapture())
+        }
+        #if os(macOS)
+        // When iCloud sync is on, `CompanionPhoneSync.onStampedCapture` already forwards the
+        // exact stamped capture to `directSyncCoordinator` (P0-6). When iCloud sync is off,
+        // Direct Sync stamps from the same shared `CompanionLineage` directly.
+        if !syncToIPhoneEnabled, directSyncEnabled, let directSyncCoordinator {
+            directSyncCoordinator.publishUnstampedCapture(companionCapture(enabled: true))
+        }
+        #endif
     }
 
-    /// KTD8: pending phone writes flush on system sleep and app quit.
+    /// KTD8: pending phone writes flush on system sleep and app quit; Direct Sync tears down
+    /// its listener and any managed Tailscale Serve route cleanly on quit (P1-5).
     public func flushPhoneSync() async {
         await phoneSyncExporter?.flushNow()
+        #if os(macOS)
+        await directSyncCoordinator?.shutdown()
+        #endif
     }
 
     /// Mac widgets mirror each provider's *primary* account — a glanceable tile can't rank

@@ -70,6 +70,14 @@ public enum CompanionStatusScreen: String, CaseIterable, Equatable, Sendable {
     /// Every screen offers Explore Demo (U10 table).
     public var offersExploreDemo: Bool { true }
 
+    /// P1-15: offer Direct Sync pairing on screens where iCloud hasn't delivered data.
+    public var offersPairWithMac: Bool {
+        switch self {
+        case .waiting, .paused, .iCloudUnavailable: true
+        case .unreadable, .updatePhone, .updateMac: false
+        }
+    }
+
     /// Only Refresh runs a check, so only these screens ever show the checking row; nothing
     /// moves on a screen that is not working.
     public var canCheck: Bool { primaryAction == .refresh }
@@ -126,6 +134,8 @@ public enum CompanionStatusCopy {
     public static let openAppStore = "Open App Store"
     public static let exploreDemo = "Explore Demo"
     public static let exploreDemoHint = "Shows sample usage. Nothing is read from your Mac or iCloud."
+    public static let pairWithMac = "Pair with Mac"
+    public static let pairWithMacHint = "Sync directly with your Mac over Tailscale or your local network."
 
     /// Title Case as Apple's style applies it: every word capitalized except articles, short
     /// conjunctions and short prepositions after the first ("Waiting for Your Mac",
@@ -146,6 +156,7 @@ public enum CompanionStatusCopy {
             iCloudUnavailableTitle, iCloudUnavailableMessage, unreadableTitle, unreadableMessage,
             updatePhoneTitle, updatePhoneMessage, updateMacTitle, updateMacMessage,
             refresh, checking, openSettings, openAppStore, exploreDemo, exploreDemoHint,
+            pairWithMac, pairWithMacHint,
             AboutLinks.getHeadroomForMac.title,
         ]
     }

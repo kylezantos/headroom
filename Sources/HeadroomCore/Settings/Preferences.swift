@@ -38,6 +38,11 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         static let antigravityStoppedClient = "antigravityStoppedClient"
         static let antigravitySignedOut = "antigravitySignedOut"
         static let syncToIPhoneEnabled = "syncToIPhoneEnabled"
+        static let directSyncEnabled = "directSyncEnabled"
+        static let directSyncAllowLAN = "directSyncAllowLAN"
+        static let directSyncPort = "directSyncPort"
+        static let directSyncTailscaleServeEnabled = "directSyncTailscaleServeEnabled"
+        static let directSyncTailscaleServePort = "directSyncTailscaleServePort"
         static let apiSpendPeriod = "apiSpendPeriod"
         static let settingsPane = "settingsPane"
         static let useItUpRemindersEnabled = "useItUpRemindersEnabled"
@@ -493,6 +498,47 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
             defaults.set(date.timeIntervalSince1970, forKey: Key.renewal(id))
         } else {
             defaults.removeObject(forKey: Key.renewal(id))
+        }
+    }
+
+    // MARK: - Direct Sync (Tailscale & opt-in LAN)
+
+    public var directSyncEnabled: Bool {
+        get { defaults.bool(forKey: Key.directSyncEnabled) }
+        nonmutating set { defaults.set(newValue, forKey: Key.directSyncEnabled) }
+    }
+
+    /// Plain-HTTP local network access is a separate opt-in, off by default (P1-1).
+    public var directSyncAllowLAN: Bool {
+        get { defaults.bool(forKey: Key.directSyncAllowLAN) }
+        nonmutating set { defaults.set(newValue, forKey: Key.directSyncAllowLAN) }
+    }
+
+    /// Fixed persisted local port so Tailscale Serve never points at a shifting ephemeral port (P1-5).
+    public var directSyncPort: UInt16 {
+        get {
+            let stored = defaults.integer(forKey: Key.directSyncPort)
+            if stored >= 1024 && stored <= Int(UInt16.max) { return UInt16(stored) }
+            return DirectSyncProtocol.defaultPort
+        }
+        nonmutating set {
+            defaults.set(Int(newValue), forKey: Key.directSyncPort)
+        }
+    }
+
+    public var directSyncTailscaleServeEnabled: Bool {
+        get { defaults.bool(forKey: Key.directSyncTailscaleServeEnabled) }
+        nonmutating set { defaults.set(newValue, forKey: Key.directSyncTailscaleServeEnabled) }
+    }
+
+    public var directSyncTailscaleServePort: UInt16 {
+        get {
+            let stored = defaults.integer(forKey: Key.directSyncTailscaleServePort)
+            if stored >= 1 && stored <= Int(UInt16.max) { return UInt16(stored) }
+            return DirectSyncProtocol.defaultTailscaleServePort
+        }
+        nonmutating set {
+            defaults.set(Int(newValue), forKey: Key.directSyncTailscaleServePort)
         }
     }
 }

@@ -37,6 +37,7 @@ final class PhoneCheckNow {
     @ObservationIgnored private var replayGeneration = 0
     @ObservationIgnored private var demoState: CheckNowRequestState?
     @ObservationIgnored private var demoAdopt: ((CompanionResolvedSnapshot) -> Void)?
+    @ObservationIgnored private var directState: CheckNowRequestState?
 
     /// What the inline header status shows right now.
     func slot(at now: Date) -> CheckNowSlot {
@@ -68,9 +69,69 @@ final class PhoneCheckNow {
     /// and deadline). A launch adopts a stored request only while it is still open.
     func update(snapshot: CompanionResolvedSnapshot) {
         lastSnapshot = snapshot
+        if var state = directState {
+            let now = Date()
+            state = CheckNowMachine.receive(snapshot, into: state, now: now)
+            directState = state
+            apply(CheckNowStatus.make(state: state, snapshot: snapshot, now: now), recordsRoundTrip: true)
+            return
+        }
         guard demoState == nil, let client = resolvedClient(), let next = client.update(snapshot: snapshot) else { return }
         if status == nil, !CheckNowLinePolicy.resumesAtLaunch(next) { return }
         apply(next, recordsRoundTrip: true)
+    }
+
+    /// Direct Sync (Tailscale / LAN) pull: sends `POST /api/v1/check-now` straight to the Mac
+    /// and feeds receipts through the exact same `CheckNowMachine` (R8, P0-5, P2-3).
+    func pullDirect(
+        snapshot: CompanionResolvedSnapshot,
+        directSync: PhoneDirectSyncManager
+    ) async -> Bool {
+        // P2-3: if a direct check is already in flight, don't fall through to iCloud.
+        if let existing = directState,
+            CheckNowStatus.make(state: existing, snapshot: snapshot, now: Date()).isInFlight
+        {
+            return true
+        }
+        let requestID = UUID().uuidString.lowercased()
+        let now = Date()
+        guard case .requested(let state, _) = CheckNowMachine.begin(
+            snapshot: snapshot, current: directState, requestID: requestID, now: now)
+        else { return false }
+        lastSnapshot = snapshot
+        directState = state
+        apply(CheckNowStatus.make(state: state, snapshot: snapshot, now: now), recordsRoundTrip: true)
+        guard let response = await directSync.triggerDirectCheckNow(requestID: requestID), response.accepted else {
+            // P2-3: failed direct check clears in-flight state rather than getting stuck.
+            directState = nil
+            status = nil
+            return false
+        }
+        if let receipt = response.receipt {
+            receiveDirectReceipt(receipt, snapshot: lastSnapshot)
+        }
+        return true
+    }
+
+    func receiveDirectReceipt(_ receipt: CompanionReceipt, snapshot: CompanionResolvedSnapshot?) {
+        guard var state = directState else { return }
+        let now = Date()
+        state = CheckNowMachine.receive(receipt, into: state, now: now)
+        if let snapshot {
+            lastSnapshot = snapshot
+            state = CheckNowMachine.receive(snapshot, into: state, now: now)
+        }
+        directState = state
+        apply(CheckNowStatus.make(state: state, snapshot: lastSnapshot, now: now), recordsRoundTrip: true)
+    }
+
+    func clearDirectState() {
+        directState = nil
+        if demoState == nil {
+            status = nil
+            completedAt = nil
+            inFlightEndedAt = nil
+        }
     }
 
     // MARK: Demo pulls (AE8)
@@ -115,6 +176,7 @@ final class PhoneCheckNow {
     /// Demo switched on or off, or to another variant: nothing carries across.
     func reset() {
         cancelReplay()
+        directState = nil
         wake?.cancel()
         status = nil
         completedAt = nil
@@ -160,7 +222,13 @@ final class PhoneCheckNow {
     }
 
     private func deadlinePassed() {
-        if demoState == nil, let snapshot = lastSnapshot, let client = resolvedClient(),
+        if let state = directState {
+            let next = CheckNowStatus.make(state: state, snapshot: lastSnapshot, now: Date())
+            apply(next, recordsRoundTrip: true)
+            if !next.isInFlight {
+                directState = nil
+            }
+        } else if demoState == nil, let snapshot = lastSnapshot, let client = resolvedClient(),
            let next = client.update(snapshot: snapshot), next.requestID == status?.requestID {
             apply(next, recordsRoundTrip: true)
         } else if let state = demoState {
@@ -214,8 +282,8 @@ struct CheckNowStatusLine: View {
         // clipping it; the dimmed sentence no longer lives here.
         .lineLimit(slot == .freshness ? 2 : 1)
         .multilineTextAlignment(.trailing)
-        // Approved F: reserve space for the large title and the 44pt Settings control.
-        .frame(maxWidth: 190, alignment: .trailing)
+        // Approved F / P1-13: reserve space for the large title, Refresh button, and 44pt Settings control.
+        .frame(maxWidth: 155, alignment: .trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityValue(slot == .freshness ? (isDimmed ? "dimmed" : "freshness") : "check-now")

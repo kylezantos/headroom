@@ -12,6 +12,9 @@ struct MirrorView: View {
     let canExitDemo: Bool
     let demoWidgetUnavailable: Bool
     let checkNow: PhoneCheckNow
+    /// Optional short Direct Sync route label (`Tailscale`, `Local network`, `Offline`) folded
+    /// into `CheckNowStatusLine`'s resting text (P1-13, P1-14: neutral ink, no green dot).
+    var directRouteSuffix: String? = nil
     let onExitDemo: () -> Void
     /// U9: pull to refresh, header Refresh button, and ⌘R.
     var onCheckNow: () async -> Void
@@ -151,9 +154,16 @@ struct MirrorView: View {
     }
 
     /// U9/U21: one slot. The check-now line while a request shows; otherwise the freshness
-    /// line — or, in Explore Demo, the sample-data note that stands in for it.
+    /// line — with optional Direct Sync route label (`Tailscale`, `Local network`, P1-13/P1-14)
+    /// — or, in Explore Demo, the sample-data note that stands in for it.
     private func statusLine(freshness: CompanionScreenFreshness) -> some View {
-        let resting = isDemoMode && showsDemoBanner ? "Sample data · No account connected" : freshness.headerText
+        let baseResting = isDemoMode && showsDemoBanner ? "Sample data · No account connected" : freshness.headerText
+        let resting: String = {
+            guard let directRouteSuffix, !directRouteSuffix.isEmpty, !(isDemoMode && showsDemoBanner) else {
+                return baseResting
+            }
+            return baseResting.isEmpty ? directRouteSuffix : "\(baseResting)\n\(directRouteSuffix)"
+        }()
         return CheckNowStatusLine(
             slot: checkNow.slot(at: Date()),
             restingText: resting,

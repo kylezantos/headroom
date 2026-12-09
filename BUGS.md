@@ -4,6 +4,36 @@ Non-blocking items. The earlier OAuth/Keychain-token approach and its U9 spike a
 Anthropic prohibits and blocks third-party subscription-OAuth use, so Claude now reads the
 official `claude` CLI's `/usage` panel instead.
 
+## Direct Sync: merged unverified on real devices (2026-12-08)
+
+Direct Sync (#285, off by default) merged on simulator and unit evidence. Open items:
+
+- **No two-device run.** Nobody has paired a real iPhone with a real Mac over Tailscale or
+  Wi-Fi. Do that before the release that ships it, including the login order the network
+  watcher exists for (Headroom launched before Tailscale connects): that fix assumes
+  Tailscale's `utun` interface coming up produces an `NWPathMonitor` update, which is unchecked.
+- **Widgets do not refresh on their own.** The phone talks to the Mac only while the app is on
+  screen; the widget extension reads the cache the app last wrote. A phone that uses Direct
+  Sync without iCloud shows widgets as of its last app open. `docs/development.md` should say so.
+- **The listener binds every interface.** With "Allow local network (Wi-Fi)" off, a LAN peer is
+  still accepted at TCP level and dropped after classification. Restrict the listener instead.
+- **Stream retry can run about once a second.** `PhoneDirectSyncManager.startStreamLoop` resets
+  its backoff whenever the snapshot fetch succeeds, so a Mac that answers snapshots but fails
+  the event stream is retried at the 1 s floor. Reasoned from the code, not observed.
+- **Check-now receipt spacing counts a failed iCloud write.** `CheckNowCoordinator.write` now
+  stamps `lastReceiptWriteAt` before the iCloud budget check, so an over-budget receipt still
+  delays the next one. The `receiveDirectRequest` path has no unit test.
+- **Explore Demo yields to live Direct Sync data** on a paired phone (the in-app toggle only;
+  a `--demo` launch never starts Direct Sync). Harmless; decide whether demo should hold.
+- **T3 Code attribution.** Several files say they are ported from T3 Code's MIT sources; the
+  repo carries no copy of that license notice. Add one (MIT asks for it).
+- **The privacy policy paragraph is unpublished.** `docs/release/privacy-policy.md` has it;
+  `headroom-site` does not yet.
+- **App-test flake seen once in CI (2026-12-08).**
+  `PopoverColumnsSizingTests.aSignedOutAccountKeepsItsStandardSectionInCompact` failed
+  `hosted.size.height > compactHeight + 20` on #285's first CI run, then passed on rerun and
+  three times locally. Nothing in #285 touches the popover; cause not investigated.
+
 ## Colab line follow-ups (2026-12-07)
 
 - **Sync ladder level 1 drops every Antigravity meter on extra accounts.** Level 1 removes

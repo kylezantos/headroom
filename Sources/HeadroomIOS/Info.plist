@@ -33,6 +33,15 @@
 	<string>$(HEADROOM_APP_GROUP_IDENTIFIER)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Headroom uses the camera to scan your Mac’s pairing QR code for Direct Sync.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Headroom uses your local network to sync usage directly with your Mac when Tailscale isn’t active.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

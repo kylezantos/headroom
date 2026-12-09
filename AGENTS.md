@@ -77,8 +77,18 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
   - `Sync/` — the phone contract both platforms compile: v4 models and codec
     (`CompanionSyncModels`, `CompanionSyncCodec`), `CompanionSnapshotResolver`,
     `CompanionSnapshotLoader` with its scoped App Group cache, `CompanionPhoneSnapshotSource`,
-    the phone half of check-now (`CheckNowProtocol`) and demo replay. The Mac-only halves
-    (`CompanionPublisher`, `CheckNowCoordinator`, `CompanionAttentionMapping`) live in `Engine/`.
+    the phone half of check-now (`CheckNowProtocol`), demo replay, the phone's menu bar strip
+    (`PhoneMenuBarStripModel`), and the shared Direct Sync contract (`DirectSyncModels`,
+    `DirectSyncPairingURL`, `TailscaleHostClassification`, `DirectSyncSnapshotCache`, plus
+    `DirectSyncClient` excluded from `HeadroomIOSWidgets`). The Mac-only halves (`CompanionPublisher`, `CheckNowCoordinator`,
+    `CompanionAttentionMapping`) live in `Engine/`.
+  - `Sharing/` — Mac-only (`#if os(macOS)`) Direct Sync backend modeled on T3 Code's MIT
+    sharing stack: `TailscaleCLI`, `DirectSyncEndpointResolver`, `DirectSyncAuthStore`,
+    `DirectSyncServer` (private-network `NWListener` HTTP/1.1 + SSE), and `DirectSyncCoordinator`.
+    While the server runs, the coordinator re-reads the network policy on every network path
+    change (`DirectSyncNetworkChangeSource`, debounced, one refresh at a time): Headroom usually
+    launches before Tailscale connects, and a Tailscale peer is accepted only on the interfaces
+    last read. Direct Sync is off by default and unverified on real devices (BUGS.md).
 - `Sources/HeadroomSharedUI` — the popover's stateless components, compiled into the Mac app,
   the iPhone app and both widget extensions: `MeterGauge`, `UsageBarView`, `IdentityRow`,
   `APISpendRow`, `PlanCapsule`, `StatusSentence`, `SkeletonMeter`, `ProviderStyle`, the
@@ -482,9 +492,10 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   scope, over Reduce Motion or accessibility polish. Reviews should report such gaps at low
   priority rather than as blockers.
 - **Both iOS targets include Core by whole folder**: `Models/`, `Notifications/`,
-  `Settings/` (except `LaunchAtLogin.swift`), `Sync/`, and `Widgets/` (except
+  `Settings/` (except `LaunchAtLogin.swift`), `Sync/` (`DirectSyncClient.swift` excluded from
+  `HeadroomIOSWidgets` so the widget extension performs zero networking), and `Widgets/` (except
   `WidgetSnapshotProjector.swift`). Files in those folders reference only types in the
-  same five folders; Mac-only logic belongs in `Engine/`, `Providers/`, `Credentials/`
+  same five folders; Mac-only logic belongs in `Engine/`, `Sharing/`, `Providers/`, `Credentials/`
   or the Mac app. Do not replace this with a hand-picked file list (KTD4, iOS parity plan).
 - **Swift 6 strict concurrency is on.** `CredentialStore` is an `actor`; `UsageStore` is
   `@MainActor`; models and providers are `Sendable`. Keep it compiling clean under complete

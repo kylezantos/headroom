@@ -8,6 +8,7 @@ import UIKit
 struct StatusScreen: View {
     let screen: CompanionStatusScreen
     var onExploreDemo: (() -> Void)?
+    var onPairWithMac: (() -> Void)? = nil
     var onRefresh: () async -> Void
     var onSettings: () -> Void = {}
 
@@ -68,6 +69,18 @@ struct StatusScreen: View {
             }
             VStack(spacing: 12) {
                 primaryButton
+                if let onPairWithMac, screen.offersPairWithMac {
+                    Button {
+                        onPairWithMac()
+                    } label: {
+                        Text(CompanionStatusCopy.pairWithMac)
+                            .frame(minWidth: Self.actionMinWidth)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .accessibilityHint(CompanionStatusCopy.pairWithMacHint)
+                    .accessibilityIdentifier("headroom.status.pairMac")
+                }
                 if let onExploreDemo, screen.offersExploreDemo {
                     Button {
                         onExploreDemo()

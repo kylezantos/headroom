@@ -60,6 +60,7 @@ targets:
         INFOPLIST_KEY_HeadroomAppGroupIdentifier: "$(HEADROOM_APP_GROUP_IDENTIFIER)"
         INFOPLIST_KEY_LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
         INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Headroom shares usage readings directly with your paired iPhone over your local network when you opt in.
         INFOPLIST_KEY_NSHumanReadableCopyright: Personal use
         INFOPLIST_KEY_SUAllowsAutomaticUpdates: YES
         INFOPLIST_KEY_SUAutomaticallyUpdate: NO
@@ -152,6 +153,8 @@ targets:
         excludes:
           - LaunchAtLogin.swift
       - path: Sources/HeadroomCore/Sync
+        excludes:
+          - DirectSyncClient.swift
       - path: Sources/HeadroomCore/Widgets
         excludes:
           - WidgetSnapshotProjector.swift

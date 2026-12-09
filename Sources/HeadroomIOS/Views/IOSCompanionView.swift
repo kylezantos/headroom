@@ -41,6 +41,9 @@ struct IOSCompanionView: View {
     @State private var isDemoMode = false
     @State private var diagnostics: IOSSyncDiagnostics?
     @State private var showSettings = false
+    @State private var showPairSheet = false
+    @State private var pendingPairingURL: String?
+    @State private var directSync = PhoneDirectSyncManager()
     @State private var sessionDemoEnabled = false
     @State private var demoWidgetUnavailable = false
     @State private var didApplyLaunchSetup = false
@@ -71,24 +74,64 @@ struct IOSCompanionView: View {
                         appearance: $appearance,
                         forcesLargeDetent: opensSettingsForCapture,
                         snapshot: snapshot,
-                        lastCheckNow: checkNow.lastRoundTrip
+                        lastCheckNow: checkNow.lastRoundTrip,
+                        directSync: directSync,
+                        onPairWithMac: {
+                            pendingPairingURL = nil
+                            showPairSheet = true
+                        }
+                    )
+                }
+                .sheet(isPresented: $showPairSheet) {
+                    PairMacSheetView(
+                        directSync: directSync,
+                        initialPairingURL: pendingPairingURL,
+                        onPaired: {
+                            Task { await refresh() }
+                        }
                     )
                 }
         }
         .onAppear {
+            directSync.onSnapshotIngested = { resolved in
+                loads.supersede()
+                snapshot = resolved
+                isDemoMode = false
+                checkNow.update(snapshot: resolved)
+            }
+            directSync.onCheckNowReceipt = { receipt in
+                checkNow.receiveDirectReceipt(receipt, snapshot: snapshot)
+            }
+            directSync.startObserving()
             Task {
                 await refresh()
                 // Capture harness only: present Settings once content has settled so the
                 // sheet can be screenshotted headlessly.
                 if opensSettingsForCapture { showSettings = true }
+                if opensPairSheetForCapture { showPairSheet = true }
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { await refresh() }
+            if phase == .active {
+                directSync.startObserving()
+                Task { await refresh() }
+            } else {
+                directSync.stopObserving()
+            }
         }
-        .onOpenURL { _ in
-            Task { await refresh() }
+        .onOpenURL { url in
+            if let pairingURL = DirectSyncPairingURL.extractDeepLinkPairingURL(from: url.absoluteString) {
+                pendingPairingURL = pairingURL
+                showPairSheet = true
+            } else {
+                Task { await refresh() }
+            }
+        }
+        .onChange(of: directSync.isPaired) { _, isPaired in
+            if !isPaired {
+                checkNow.clearDirectState()
+                Task { await refresh() }
+            }
         }
         // The store does not promise a thread for this notification, and the closure is
         // main-actor isolated: hop first, as the Mac's observer does with `queue: .main`.
@@ -114,6 +157,7 @@ struct IOSCompanionView: View {
                 canExitDemo: canExitDemo,
                 demoWidgetUnavailable: demoWidgetUnavailable,
                 checkNow: checkNow,
+                directRouteSuffix: directSync.state.routeSuffix,
                 onExitDemo: exitDemo,
                 onCheckNow: pullToCheckNow,
                 onSettings: { showSettings = true }
@@ -123,7 +167,13 @@ struct IOSCompanionView: View {
             // unreadable, update needed), copy and actions included.
             if let screen = statusScreen(for: state) {
                 StatusScreen(
-                    screen: screen, onExploreDemo: enterDemo, onRefresh: refresh,
+                    screen: screen,
+                    onExploreDemo: enterDemo,
+                    onPairWithMac: {
+                        pendingPairingURL = nil
+                        showPairSheet = true
+                    },
+                    onRefresh: refresh,
                     onSettings: { showSettings = true })
                     .navigationTitle("Headroom")
             }
@@ -165,6 +215,10 @@ struct IOSCompanionView: View {
         #endif
     }
 
+    private var opensPairSheetForCapture: Bool {
+        CommandLine.arguments.contains("--demo-pair-sheet")
+    }
+
     private func refresh() async {
         let floor = Task {
             try? await Task.sleep(for: .milliseconds(550))
@@ -195,6 +249,10 @@ struct IOSCompanionView: View {
     /// Mac, a paused or waiting state, or a phone without its App Group re-reads (AE1).
     private func pullToCheckNow() async {
         guard let current = snapshot else { return await refresh() }
+        if !isDemoMode && directSync.isPaired {
+            let started = await checkNow.pullDirect(snapshot: current, directSync: directSync)
+            if started { return }
+        }
         let started = isDemoMode
             ? checkNow.pullDemo(
                 snapshot: current, store: demoModeStore,

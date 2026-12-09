@@ -23,8 +23,11 @@ public struct CheckNowRunProgress: Equatable, Sendable {
 /// controllable double.
 @MainActor
 public protocol CheckNowHost: AnyObject {
-    /// "Sync usage to iPhone": requests are ignored while it is off (R19, KTD14.2).
+    /// "Sync usage to iPhone" or Direct Sync: requests are ignored while both are off (R19, KTD14.2).
     var checkNowSyncEnabled: Bool { get }
+    /// True only when Apple iCloud KVS phone sync is enabled (P2-2: skips iCloud KVS scans/writes
+    /// when Direct Sync is the sole active channel).
+    var checkNowICloudSyncEnabled: Bool { get }
     /// Non-nil while a full refresh of any origin runs (KTD14.4).
     var checkNowFullRefreshStartedAt: Date? { get }
     /// The cooldown runs from here (KTD14.4).
@@ -41,6 +44,10 @@ public protocol CheckNowHost: AnyObject {
     func checkNowPublish(answering: (Int64) -> [CompanionAnsweredRequest]) async -> Int64?
     /// The answered history every later manifest echoes (Decision 2).
     func checkNowSetAnsweredHistory(_ answers: [CompanionAnsweredRequest])
+}
+
+public extension CheckNowHost {
+    var checkNowICloudSyncEnabled: Bool { checkNowSyncEnabled }
 }
 
 // MARK: - Ledger (Mac preferences)
@@ -139,6 +146,11 @@ public final class CheckNowCoordinator {
 
     /// Static categories only (`overBudget`), for `--dump-phone-sync`-style diagnostics.
     public private(set) var lastFailure: String?
+    /// Transport-neutral hook called whenever a receipt is emitted (used by Direct Sync SSE
+    /// so paired phones see live progress with zero iCloud latency — P0-5).
+    public var onReceipt: (@MainActor (CompanionReceipt) -> Void)?
+    /// The most recently emitted receipt (returned directly on `POST /api/v1/check-now`).
+    public private(set) var latestReceipt: CompanionReceipt?
 
     public init(
         store: any iCloudKeyValueSyncing, host: any CheckNowHost, ledger: CheckNowLedger,
@@ -157,7 +169,7 @@ public final class CheckNowCoordinator {
     public func start() {
         guard !started else { return }
         started = true
-        guard host?.checkNowSyncEnabled == true else {
+        guard host?.checkNowICloudSyncEnabled == true else {
             queued = []
             return
         }
@@ -186,6 +198,33 @@ public final class CheckNowCoordinator {
         // while this Mac was away: the same age backstop as the launch scan (AE2).
         let fromLaunch = change.reason == .initialSyncChange || change.reason == .accountChange
         intake(keys: keys, fromLaunch: fromLaunch)
+    }
+
+    /// Transport-neutral entry point for `POST /api/v1/check-now` over Direct Sync (P0-5).
+    /// Shares the exact same `CheckNowLedger` dedupe, cooldown, and full-refresh orchestration
+    /// as iCloud requests.
+    public func receiveDirectRequest(_ direct: DirectSyncCheckNowRequest) -> DirectSyncCheckNowResponse {
+        guard let host, host.checkNowSyncEnabled else {
+            return DirectSyncCheckNowResponse(accepted: false, receipt: nil)
+        }
+        guard let request = try? CompanionRequest(
+            requestID: direct.requestID,
+            requestedAt: direct.requestedAt,
+            sourceID: configuration.sourceID)
+        else {
+            return DirectSyncCheckNowResponse(accepted: false, receipt: latestReceipt)
+        }
+        let id = request.requestID
+        let device = direct.deviceID
+        if ledger.lastHandled(device: device) == id
+            || history.contains(where: { $0.requestID == id })
+            || run?.members[id] != nil
+            || deferred.contains(where: { $0.request.requestID == id })
+        {
+            return DirectSyncCheckNowResponse(accepted: true, receipt: latestReceipt)
+        }
+        admit([Intake(device: device, request: request)])
+        return DirectSyncCheckNowResponse(accepted: true, receipt: latestReceipt)
     }
 
     /// Whether a run or an answer is still in flight (tests settle on it without waiting
@@ -406,6 +445,12 @@ public final class CheckNowCoordinator {
     /// an over-budget receipt is not written rather than displacing account content.
     private func write(_ receipt: CompanionReceipt?) {
         guard let receipt, let bytes = try? CompanionSyncCodec.encode(receipt) else { return }
+        latestReceipt = receipt
+        onReceipt?(receipt)
+        lastReceiptWriteAt = configuration.now()
+        // P2-2: when only Direct Sync is enabled and iCloud KVS sync is off, never write receipts
+        // back into iCloud KVS after the sync-off sweep.
+        guard host?.checkNowICloudSyncEnabled == true else { return }
         var image: [String: Data] = [:]
         for key in store.keys(withPrefix: CompanionSyncKeys.namespace) {
             if let data = store.data(forKey: key) { image[key] = data }
@@ -419,7 +464,6 @@ public final class CheckNowCoordinator {
         store.synchronize()
         CheckNowLog.logger.info(
             "mac receipt \(receipt.state.rawValue, privacy: .public) for \(receipt.requestIDs.map(CheckNowLog.tag).joined(separator: ","), privacy: .public)")
-        lastReceiptWriteAt = configuration.now()
         lastFailure = nil
     }
 
@@ -435,7 +479,8 @@ public final class CheckNowCoordinator {
 // MARK: - UsageStore as the host
 
 extension UsageStore: CheckNowHost {
-    public var checkNowSyncEnabled: Bool { syncToIPhoneEnabled }
+    public var checkNowSyncEnabled: Bool { syncToIPhoneEnabled || directSyncEnabled }
+    public var checkNowICloudSyncEnabled: Bool { syncToIPhoneEnabled }
     public var checkNowFullRefreshStartedAt: Date? { fullRefreshStartedAt }
     public var checkNowLastFullRefreshCompletedAt: Date? { lastFullRefreshCompletedAt }
 
@@ -458,8 +503,15 @@ extension UsageStore: CheckNowHost {
     }
 
     public func checkNowPublish(answering: (Int64) -> [CompanionAnsweredRequest]) async -> Int64? {
-        guard let phoneSyncExporter else { return nil }
-        return await phoneSyncExporter.submitForced(companionCapture(), answering: answering)
+        if syncToIPhoneEnabled, let phoneSyncExporter {
+            return await phoneSyncExporter.submitForced(companionCapture(), answering: answering)
+        }
+        #if os(macOS)
+        if directSyncEnabled, let directSyncCoordinator {
+            return directSyncCoordinator.publishForced(companionCapture(enabled: true), answering: answering)
+        }
+        #endif
+        return nil
     }
 
     public func checkNowSetAnsweredHistory(_ answers: [CompanionAnsweredRequest]) {

@@ -194,6 +194,59 @@ public enum CompanionPublishImage {
         return (fit.manifest, fit.providerValues, try v3Bytes(capture: capture, sourceID: sourceID), fit.ladderLevel)
     }
 
+    /// Lossless ladder-level-0 bundle for Direct Sync over Tailscale / LAN (P0-6).
+    /// Skips iCloud KVS's 64 KB `CompanionPayloadBudget.fit` cap while keeping the exact same
+    /// `sourceID`, `generation`, `CompanionActiveManifest`, and SHA-256 digests over the exact
+    /// provider JSON bytes sent on the wire.
+    public static func losslessDirectBundle(
+        capture: CompanionPublishCapture,
+        sourceID: String,
+        serverName: String,
+        macAppVersion: String? = nil,
+        checkNowReceipt: CompanionReceipt? = nil,
+        advertisedEndpoints: [DirectSyncEndpoint] = []
+    ) throws -> DirectSyncSnapshotBundle {
+        guard capture.status == .enabled else {
+            let tombstone = try CompanionManifest.disabledTombstone(sourceID: sourceID)
+            let manifestBytes = try CompanionSyncCodec.encode(tombstone)
+            return DirectSyncSnapshotBundle(
+                sourceID: sourceID,
+                serverName: serverName,
+                generation: capture.generation,
+                generatedAt: capture.generatedAt,
+                manifestData: manifestBytes,
+                providerPayloads: [:],
+                checkNowReceipt: checkNowReceipt,
+                advertisedEndpoints: advertisedEndpoints)
+        }
+
+        var providerBytesByID: [String: Data] = [:]
+        var entries: [String: CompanionManifestProviderEntry] = [:]
+        for captured in capture.providers {
+            guard let payload = try? captured.payload(sourceID: sourceID, generation: capture.generation) else {
+                continue
+            }
+            let bytes = try CompanionSyncCodec.encode(payload)
+            providerBytesByID[captured.providerID] = bytes
+            entries[captured.providerID] = try entry(
+                for: bytes, generation: capture.generation, interval: captured.effectiveIntervalSeconds)
+        }
+
+        let active = try manifest(
+            capture: capture, sourceID: sourceID, macAppVersion: macAppVersion,
+            entries: entries, ladderLevel: 0)
+        let manifestBytes = try CompanionSyncCodec.encode(CompanionManifest.active(active))
+        return DirectSyncSnapshotBundle(
+            sourceID: sourceID,
+            serverName: serverName,
+            generation: capture.generation,
+            generatedAt: capture.generatedAt,
+            manifestData: manifestBytes,
+            providerPayloads: providerBytesByID,
+            checkNowReceipt: checkNowReceipt,
+            advertisedEndpoints: advertisedEndpoints)
+    }
+
     /// Change detection that ignores timestamps (KTD8): capture and observation times
     /// become a fixed sentinel and the generation is zeroed, so only content differs.
     /// Separate from the integrity digest, which covers the exact stored bytes.
@@ -924,7 +977,10 @@ public struct CompanionSyncStatus: Equatable, Sendable {
 public final class CompanionPhoneSync: CompanionPhoneSyncing {
     public private(set) var status: CompanionSyncStatus
     public let publisher: CompanionPublisher
-    private let lineage: CompanionLineage
+    public let lineage: CompanionLineage
+    /// Called synchronously on `@MainActor` with every newly stamped capture so Direct Sync
+    /// reuses the exact same `sourceID` and monotonic generation counter (P0-6).
+    @ObservationIgnored public var onStampedCapture: (@MainActor (CompanionPublishCapture) -> Void)?
     @ObservationIgnored private var lastForwardedStatus: CompanionPublishStatus?
     @ObservationIgnored private var captureProvider: (@MainActor @Sendable () -> CompanionPublishCapture?)?
 
@@ -956,6 +1012,7 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
         if capture.status == .disabled, lastForwardedStatus == .disabled { return }
         lastForwardedStatus = capture.status
         let stamped = stamp(capture)
+        onStampedCapture?(stamped)
         Task { [publisher] in await publisher.receive(stamped) }
     }
 
@@ -967,6 +1024,7 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
         lastForwardedStatus = capture.status
         var stamped = stamp(capture)
         stamped.answeredRequests = CompanionAnsweredRequest.terminalHistory(answering(stamped.generation))
+        onStampedCapture?(stamped)
         return await publisher.publishForced(stamped)
     }
 

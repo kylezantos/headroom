@@ -302,13 +302,13 @@ struct CodexAccessRecoveryCard: View {
             HStack(spacing: 6) {
                 ProviderLogoView(providerID: .codex, size: 20)
                 // CA-P8 (POP-08): primary ink, like every setup card title.
-                Text(kind == .permission ? "Allow Codex Access" : "Resolve Codex Storage")
+                Text(kind == .permission ? "Allow Headroom to Read Codex Sign-In" : "Sign In to Codex Again")
                     .font(.system(size: 15, weight: .semibold))
                     .kerning(SetupCardMetrics.titleKerning)
             }
             Text(kind == .permission
                  ? "Headroom found the Codex sign-in file but macOS did not allow it to be read. Signing in again cannot repair this permission."
-                 : "Codex did not leave a readable file for this account. Reopen its official login with Headroom’s account-specific file-storage setting.")
+                 : "Codex saved this account’s sign-in where Headroom can’t read it. Sign in again and Headroom will have Codex save it in the right place.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
@@ -317,11 +317,14 @@ struct CodexAccessRecoveryCard: View {
             // P4C/B3: the full-width primary keeps its own line, as in `CodexConnectCard`;
             // "Check Now" drops to the card's leading action row.
             VStack(alignment: .leading, spacing: 0) {
-                Button(kind == .permission ? "Open Privacy & Security" : "Resolve Storage", action: onPrimaryAction)
+                // A1: the permission button opens Apple's help page, not System Settings, so it
+                // carries the recovery table's own label.
+                Button(kind == .permission ? "Privacy & Security Help" : ProviderSignInCopy.buttonAgain,
+                       action: onPrimaryAction)
                     .buttonStyle(CodexPrimaryButtonStyle())
                     .accessibilityLabel(kind == .permission
-                                        ? "Open Privacy and Security for Codex file access"
-                                        : "Resolve Codex storage for this account")
+                                        ? "Privacy and Security help for Codex file access"
+                                        : "Sign in to Codex again for this account")
                 // B3X: aligned with the card's prose, which starts at its own edge.
                 CardActionRow(labelInset: 0) {
                     Button("Check Now", action: onCheckNow)

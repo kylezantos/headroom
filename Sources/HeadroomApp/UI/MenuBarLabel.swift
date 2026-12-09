@@ -531,8 +531,10 @@ enum MenuBarLabelRenderer {
     }
 
     private static func accessibilityLabel(for meters: [MenuBarMeter]) -> String {
+        // A3: `needsAttention` is any permanent failure (a missing or outdated CLI, a folder
+        // approval), not only a sign-in, so the label says attention.
         if meters.count == 1, let summary = meters.first?.summary, summary.needsAttention, summary.isNeutral {
-            return "AI usage — a provider needs sign-in"
+            return "AI usage. A provider needs attention"
         }
         let parts = meters.compactMap { meter -> String? in
             guard meter.summary.detail != nil else { return nil }
@@ -543,11 +545,11 @@ enum MenuBarLabelRenderer {
 
     private static func tooltip(for summary: MenuBarSummary) -> String {
         guard let detail = summary.detail else {
-            return summary.needsAttention ? "AI usage — a provider needs sign-in" : "AI usage"
+            return summary.needsAttention ? "AI usage. A provider needs attention" : "AI usage"
         }
         let term = (summary.percentageMode ?? .remaining).term
         let base = summary.isNeutral ? detail : "\(detail), \(summary.text) \(term)"
-        return summary.needsAttention ? "\(base), needs sign-in" : base
+        return summary.needsAttention ? "\(base), needs attention" : base
     }
 
     /// Percentage ink (L1A): the menu bar's own label color, except where the numeral is

@@ -35,8 +35,13 @@ public enum ProviderSignInCopy {
     }
 
     /// The account-state sentence shared by the popover card and the Settings account row.
+    /// Claude's name is a product, not a "CLI", so it drops "the official" ("Sign in with
+    /// the official Claude Code" read like a missing noun).
     public static func status(for providerID: ProviderID, again: Bool = false) -> String {
-        "\(again ? "Sign in again" : "Sign in") with the official \(cliName(for: providerID))"
+        let verb = again ? "Sign in again" : "Sign in"
+        return providerID == .claude
+            ? "\(verb) with \(cliName(for: providerID))"
+            : "\(verb) with the official \(cliName(for: providerID))"
     }
 
     /// CA-P5: the one-line recovery row's form of `status`, without "the official", which
@@ -299,7 +304,7 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         // the two diagnostic siblings above keep their cause and take only the new tail.
         case .codexRejectedAuth: ProviderSignInCopy.status(for: .codex, again: true)
         case .codexSessionUnverified: "Couldn’t verify the Codex session"
-        case .codexStorageMismatch: "Codex saved this login where Headroom can’t\u{00A0}read\u{00A0}it"
+        case .codexStorageMismatch: "Codex saved this sign-in where Headroom can’t\u{00A0}read\u{00A0}it"
         case .codexCallbackIncomplete: "Codex sign-in did not finish"
         case .grokCLIMissing: ProviderSignInCopy.cliMissing(for: .grok)
         case .grokAuthAbsent: ProviderSignInCopy.status(for: .grok)
@@ -356,8 +361,10 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         case .opencodeSignedOut: ProviderSignInCopy.shortStatus(for: .opencode)
         // CA-P5: an unreadable or exposed sign-in file has the rejected sign-in's fix, and its
         // cause ("…is unreadable · Sign In Again") wrapped at the 384pt column. The cause
-        // stays in the tooltip (`rowHelp`).
-        case .codexRejectedAuth, .codexMalformedAuth, .codexUnsafePermissions:
+        // stays in the tooltip (`rowHelp`). Copy audit A2: a sign-in saved where Headroom
+        // can't read it has the same fix ("Codex sign-in is elsewhere · Sign In Again" is
+        // 234pt against the row's 194pt).
+        case .codexRejectedAuth, .codexMalformedAuth, .codexUnsafePermissions, .codexStorageMismatch:
             ProviderSignInCopy.shortStatus(for: .codex, again: true)
         case .grokRejectedAuth, .grokMalformedAuth, .grokUnsafePermissions:
             ProviderSignInCopy.shortStatus(for: .grok, again: true)
@@ -375,13 +382,13 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
         case .claudeTransientCapture: "Couldn’t read Claude"
         case .codexCLIMissing: ProviderSignInCopy.cliMissingShort(for: .codex)
         case .codexPermissionDenied: "Codex sign-in blocked"
-        case .codexCredentialIO: "Can’t read Codex sign-in"
-        case .codexSessionUnverified: "Can’t verify Codex"
-        case .codexStorageMismatch: "Codex login is elsewhere"
+        // Transient, so "Couldn’t" (the rule at `.opencodeFormatChanged` below).
+        case .codexCredentialIO: "Couldn’t read Codex sign-in"
+        case .codexSessionUnverified: "Couldn’t verify Codex"
         case .codexCallbackIncomplete: "Reopen Codex sign-in"
         case .grokCLIMissing: ProviderSignInCopy.cliMissingShort(for: .grok)
         case .grokPermissionDenied: "Grok sign-in blocked"
-        case .grokCredentialIO: "Can’t read Grok sign-in"
+        case .grokCredentialIO: "Couldn’t read Grok sign-in"
         case .grokTransientCapture: "Couldn’t read Grok"
         case .cursorCLIMissing: ProviderSignInCopy.cliMissingShort(for: .cursor)
         case .cursorMCPApprovalRequired: "Review Cursor Agent’s tools"
@@ -507,7 +514,7 @@ public enum ProviderSetupOutcome: Sendable, Equatable, Hashable {
             .init(status: message, primaryLabel: "Check Now", primaryAction: .checkNow,
                   secondaryLabel: ProviderSignInCopy.buttonAgain, secondaryAction: .reconnectCodex)
         case .codexStorageMismatch:
-            .init(status: message, primaryLabel: "Resolve Storage", primaryAction: .resolveCodexStorage,
+            .init(status: message, primaryLabel: ProviderSignInCopy.buttonAgain, primaryAction: .resolveCodexStorage,
                   secondaryLabel: "Check Now", secondaryAction: .checkNow)
         case .codexCallbackIncomplete:
             .init(status: message, primaryLabel: "Reopen Codex Login", primaryAction: .reconnectCodex,
@@ -710,15 +717,16 @@ public struct ProviderRecoveryPresentation: Sendable, Equatable {
         case .installClaudeCLI, .installCodexCLI, .installGrokCLI, .installCursorAgent,
              .installCopilotCLI, .installOpenCodeCLI, .installAntigravityCLI:
             "Install"
-        case .showPrivacyGuidance: "Get Help"
         // CA-P5: the act the Terminal launch is for; "Approve Headroom’s folder · Open
         // Terminal" wrapped, and the row's Terminal glyph already says where it opens.
         case .openClaudeWorkspace, .openCursorWorkspace: "Approve"
         // CA-P5: opens the pre-filled support email; "Contact Support" pushed the row onto two
         // lines.
         case .contactSupport: "Report"
+        // CA-P5: "Privacy & Security Help" is 231pt beside its sentence against the row's
+        // 194pt (copy audit A1); the tooltip carries the full label.
+        case .showPrivacyGuidance: "Get Help"
         case .answerClaudeQuestion: "Answer"
-        case .resolveCodexStorage: "Resolve"
         case .reviewCursorTools: "Review"
         case .updateOpenCode: "Learn More"
         case .reconnectCodex where primaryLabel != ProviderSignInCopy.buttonAgain: "Reopen"
@@ -744,9 +752,16 @@ public struct ProviderRecoveryPresentation: Sendable, Equatable {
     }
 
     /// CA-P5: the one-line row's tooltip, the full sentence and the full label it shortens:
-    /// "Headroom can’t find Claude Code on this Mac. Install Claude Code."
+    /// "Headroom can’t find Claude Code on this Mac. Install Claude Code." The label follows
+    /// only when the row appends one, and never for Check Now: "Sign in with the official
+    /// Codex CLI. Sign In." repeated its own act, and "… tries again on its next check.
+    /// Check Now." read as an order against the sentence before it. A full sentence that
+    /// already names the label ("… Contact support") takes nothing either.
     public var rowHelp: String {
         let sentence = status.hasSuffix(".") ? status : status + "."
+        guard appendsShortAction, primaryAction != .checkNow,
+              status.range(of: primaryLabel, options: [.caseInsensitive, .diacriticInsensitive]) == nil
+        else { return sentence }
         return "\(sentence) \(primaryLabel)."
     }
 

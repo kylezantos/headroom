@@ -266,7 +266,9 @@ import Testing
     /// "needs sign-in" for the same click depending on which surface rendered it, so people
     /// had to work out whether the buttons did different things.
     @Test func signingInIsNamedOneWayInEverySentenceAndButton() {
-        #expect(ProviderSetupOutcome.claudeLoginRequired.message == "Sign in with the official Claude Code")
+        // A5: Claude Code is a product name, so Claude's sentence drops "the official".
+        #expect(ProviderSetupOutcome.claudeLoginRequired.message == "Sign in with Claude Code")
+        #expect(ProviderSignInCopy.status(for: .claude, again: true) == "Sign in again with Claude Code")
         #expect(ProviderSetupOutcome.codexAuthAbsent.message == "Sign in with the official Codex CLI")
         #expect(ProviderSetupOutcome.grokAuthAbsent.message == "Sign in with the official Grok Build CLI")
         #expect(ProviderSetupOutcome.cursorAuthAbsent.message == "Sign in with the official Cursor Agent CLI")
@@ -645,7 +647,7 @@ import Testing
         #expect(claude.rowHelp == "Headroom can’t find Claude Code on this Mac. Install Claude Code.")
 
         let unreadable = ProviderSetupOutcome.codexCredentialIO.recoveryPresentation
-        #expect(unreadable.shortStatus == "Can’t read Codex sign-in")
+        #expect(unreadable.shortStatus == "Couldn’t read Codex sign-in")
         #expect(unreadable.primaryShortLabel == "Check Now")
         #expect(unreadable.appendsShortAction)
 
@@ -659,6 +661,42 @@ import Testing
             == "Headroom paused Antigravity reads after an agy change. Contact Support.")
         #expect(ProviderSetupOutcome.antigravityFormatChanged.recoveryPresentation.rowHelp
             == "Headroom can’t read Antigravity usage after an agy change. Contact Support.")
+    }
+
+    /// Copy audit A4: the tooltip names the row's action only when the row appends one, and
+    /// never Check Now, so it no longer reads "… Codex CLI. Sign In." or "… on its next
+    /// check. Check Now.", nor OpenCode's "Contact support. Contact Support."
+    @Test func theRowTooltipNamesItsActionOnlyWhenTheRowAppendsIt() {
+        #expect(ProviderSetupOutcome.codexAuthAbsent.recoveryPresentation.rowHelp
+            == "Sign in with the official Codex CLI.")
+        #expect(ProviderSetupOutcome.codexUnsafePermissions.recoveryPresentation.rowHelp
+            == "Codex sign-in isn’t stored privately. Sign in again to fix it.")
+        #expect(ProviderSetupOutcome.claudeTransientCapture.recoveryPresentation.rowHelp
+            == "Couldn’t read Claude usage. Headroom tries again on its next check.")
+        #expect(ProviderSetupOutcome.opencodeFormatChanged.recoveryPresentation.rowHelp
+            == "Headroom can’t read OpenCode usage after an OpenCode change. Contact support.")
+        for outcome in allSetupOutcomes {
+            let presentation = outcome.recoveryPresentation
+            let named = presentation.rowHelp.hasSuffix(" \(presentation.primaryLabel).")
+            #expect(named == (presentation.appendsShortAction && presentation.primaryAction != .checkNow
+                              && !presentation.status.localizedCaseInsensitiveContains(presentation.primaryLabel)),
+                    "\(outcome): \(presentation.rowHelp)")
+        }
+    }
+
+    /// Copy audit A2/A6: storage mismatch is named as the sign-in it is, and transient
+    /// one-line rows say "Couldn’t", keeping "Can’t" for failures that stay broken.
+    @Test func storageMismatchAndTransientRowsUseTheApprovedWords() {
+        let storage = ProviderSetupOutcome.codexStorageMismatch.recoveryPresentation
+        #expect(storage.status == "Codex saved this sign-in where Headroom can’t\u{00A0}read\u{00A0}it")
+        // The one-line row takes the re-sign-in family's form; the cause stays in the tooltip.
+        #expect(storage.shortStatus == "Sign in again with Codex CLI")
+        #expect(storage.rowHelp == "Codex saved this sign-in where Headroom can’t\u{00A0}read\u{00A0}it.")
+        #expect(storage.primaryLabel == "Sign In Again")
+        #expect(storage.primaryAction == .resolveCodexStorage)
+        #expect(ProviderSetupOutcome.codexCredentialIO.recoveryPresentation.shortStatus == "Couldn’t read Codex sign-in")
+        #expect(ProviderSetupOutcome.codexSessionUnverified.recoveryPresentation.shortStatus == "Couldn’t verify Codex")
+        #expect(ProviderSetupOutcome.grokCredentialIO.recoveryPresentation.shortStatus == "Couldn’t read Grok sign-in")
     }
 
     /// CA-P5: the capability card builds its presentation outside the outcome table and
@@ -711,7 +749,7 @@ import Testing
         let transient: [(ProviderSetupOutcome, String)] = [
             (.claudeTransientCapture, "Couldn’t read Claude"), (.grokTransientCapture, "Couldn’t read Grok"),
             (.cursorTransientCapture, "Couldn’t read Cursor"), (.copilotLogsUnreadable, "Couldn’t read Copilot logs"),
-            (.opencodeTransientCapture, "Couldn’t read OpenCode"), (.codexSessionUnverified, "Can’t verify Codex"),
+            (.opencodeTransientCapture, "Couldn’t read OpenCode"), (.codexSessionUnverified, "Couldn’t verify Codex"),
             (.antigravityTransientCapture, "Couldn’t read Antigravity"),
         ]
         for (outcome, short) in transient {
@@ -722,7 +760,8 @@ import Testing
         #expect(ProviderSetupOutcome.cursorTrustRequired.recoveryPresentation.primaryShortLabel == "Approve")
         #expect(ProviderSetupOutcome.opencodeFormatChanged.recoveryPresentation.primaryShortLabel == "Report")
         #expect(ProviderSetupOutcome.claudeStartupQuestion.recoveryPresentation.primaryShortLabel == "Answer")
-        #expect(ProviderSetupOutcome.codexStorageMismatch.recoveryPresentation.primaryShortLabel == "Resolve")
+        #expect(ProviderSetupOutcome.codexStorageMismatch.recoveryPresentation.primaryShortLabel == "Sign In Again")
+        #expect(!ProviderSetupOutcome.codexStorageMismatch.recoveryPresentation.appendsShortAction)
         #expect(ProviderSetupOutcome.codexCallbackIncomplete.recoveryPresentation.primaryShortLabel == "Reopen")
         #expect(ProviderSetupOutcome.grokPermissionDenied.recoveryPresentation.primaryShortLabel == "Get Help")
         #expect(ProviderSetupOutcome.opencodeUpdateRequired.recoveryPresentation.primaryShortLabel == "Learn More")

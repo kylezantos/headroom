@@ -17,18 +17,22 @@ struct PopoverHeaderStatusTests {
             == "Sign in to Codex again")
         #expect(PopoverHeaderStatusText.codex(action: .showPrivacyGuidance, isWaiting: false)
             == "Codex needs file access")
+        // Copy audit A2: storage mismatch is fixed by signing in again, so it says so.
         #expect(PopoverHeaderStatusText.codex(action: .resolveStorage, isWaiting: false)
-            == "Codex sign-in needs relocating")
+            == "Sign in to Codex again")
     }
 
-    /// The four lines are distinct — the whole point of PA10 is that the slot stops
-    /// collapsing four states into one sentence.
+    /// PA10: the slot stops collapsing different states into one sentence. Copy audit A2
+    /// (approved 2026-12-08) gives storage mismatch re-sign-in's line on purpose, because
+    /// its button runs the same sign-in; the other three stay distinct.
     @Test func noTwoCodexActionsShareALine() {
         let actions: [CodexConnectionAction] = [
-            .connect, .reconnect, .showPrivacyGuidance, .resolveStorage,
+            .connect, .reconnect, .showPrivacyGuidance,
         ]
         let lines = Set(actions.map { PopoverHeaderStatusText.codex(action: $0, isWaiting: false) })
         #expect(lines.count == actions.count)
+        #expect(PopoverHeaderStatusText.codex(action: .resolveStorage, isWaiting: false)
+            == PopoverHeaderStatusText.codex(action: .reconnect, isWaiting: false))
     }
 
     /// An open handoff outranks the action: whatever sent the user to Terminal, the header's

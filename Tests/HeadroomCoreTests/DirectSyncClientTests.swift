@@ -74,29 +74,17 @@ struct DirectSyncClientTests {
         #expect(fetched.generation == 1)
 
         // 3. Live SSE stream receives initial snapshot AND pushed generation 2
+        // Generation 2 is published only once the stream has delivered generation 1. Publishing
+        // on a timer raced the connection under a loaded suite: a stream that connected late got
+        // generation 2 as its first snapshot and then waited forever for a second.
         let stream = client.streamEvents(endpoint: liveEndpoint, bearerToken: token)
-        let receivedGenerations = try await withThrowingTaskGroup(of: [Int64].self) { group in
-            group.addTask {
-                var gens: [Int64] = []
-                for try await message in stream {
-                    if case .snapshot(let snap) = message {
-                        gens.append(snap.generation)
-                        if gens.count >= 2 { break }
-                    }
-                }
-                return gens
-            }
-            group.addTask {
-                try await Task.sleep(for: .milliseconds(150))
-                let bundle2 = try makeBundle(sourceID: sourceID, generation: 2, percent: 55, now: now.addingTimeInterval(60))
-                server.publishSnapshot(bundle2)
-                return []
-            }
-            var result: [Int64] = []
-            for try await partial in group {
-                if !partial.isEmpty { result = partial }
-            }
-            return result
+        let bundle2 = try makeBundle(sourceID: sourceID, generation: 2, percent: 55, now: now.addingTimeInterval(60))
+        var receivedGenerations: [Int64] = []
+        for try await message in stream {
+            guard case .snapshot(let snap) = message else { continue }
+            receivedGenerations.append(snap.generation)
+            if receivedGenerations.count >= 2 { break }
+            server.publishSnapshot(bundle2)
         }
         #expect(receivedGenerations == [1, 2])
 

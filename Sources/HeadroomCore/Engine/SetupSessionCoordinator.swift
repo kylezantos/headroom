@@ -250,6 +250,10 @@ public final class SetupSessionCoordinator {
     @ObservationIgnored public var onStatesChange: (@MainActor (Set<ProviderID>) -> Void)?
     private var generations: [AccountKey: Int] = [:]
     @ObservationIgnored private var preparationTasks: [AccountKey: Task<Void, Never>] = [:]
+    /// B8 (audit finding 4): cancelling a preparation does not stop the staging it awaits,
+    /// which can still create the account's folder. Each cancelled one is kept, by the
+    /// generation it ran under, until it ends, so a removal can wait it out before deleting.
+    @ObservationIgnored private var abandonedPreparations: [AccountKey: [Int: Task<Void, Never>]] = [:]
     @ObservationIgnored private var retryTasks: [AccountKey: any SetupRetryCancellation] = [:]
     @ObservationIgnored private var waitingTimeoutTasks: [AccountKey: any SetupRetryCancellation] = [:]
     @ObservationIgnored private var waitingPolicies: [AccountKey: SetupWaitingPolicy] = [:]
@@ -482,6 +486,10 @@ public final class SetupSessionCoordinator {
                 if self.generations[key] == generation {
                     self.preparationTasks[key] = nil
                 }
+                self.abandonedPreparations[key]?.removeValue(forKey: generation)
+                if self.abandonedPreparations[key]?.isEmpty == true {
+                    self.abandonedPreparations.removeValue(forKey: key)
+                }
             }
             let result = await self.prepare(account, mode, intent.purpose)
             guard self.isCurrent(key, generation: generation), self.accountExists(key) else {
@@ -693,6 +701,33 @@ public final class SetupSessionCoordinator {
             requestRefresh(key)
         default:
             break
+        }
+    }
+
+    /// B8: a removal asked for while the account's Terminal sign-in is still open. The CLI
+    /// in that window can still write into the account's folder, so the removal is refused
+    /// and the session takes the state a second start gets while the window is open: both
+    /// surfaces then show the one refusal sentence, and closing the window verifies as
+    /// usual. False, with nothing changed, when no handoff is open.
+    @discardableResult
+    public func refuseRemovalWhileHandoffOpen(_ key: AccountKey) -> Bool {
+        guard activeHandoffs.contains(key) else { return false }
+        retryTasks.removeValue(forKey: key)?.cancel()
+        states[key] = .blockedByOpenHandoff
+        return true
+    }
+
+    /// B8 (audit finding 4): returns once every preparation cancelled for `key` has ended,
+    /// so a removal never deletes a folder that staging is about to create again.
+    public func waitForAbandonedPreparations(for key: AccountKey) async {
+        while let tasks = abandonedPreparations[key], !tasks.isEmpty {
+            for (generation, task) in tasks {
+                await task.value
+                abandonedPreparations[key]?.removeValue(forKey: generation)
+            }
+            if abandonedPreparations[key]?.isEmpty == true {
+                abandonedPreparations.removeValue(forKey: key)
+            }
         }
     }
 
@@ -922,8 +957,12 @@ public final class SetupSessionCoordinator {
         finalState: SetupSessionState?,
         releaseLoginSlot: Bool
     ) {
+        let previousGeneration = generations[key] ?? 0
         generations[key, default: 0] += 1
-        preparationTasks.removeValue(forKey: key)?.cancel()
+        if let preparation = preparationTasks.removeValue(forKey: key) {
+            preparation.cancel()
+            abandonedPreparations[key, default: [:]][previousGeneration] = preparation
+        }
         retryTasks.removeValue(forKey: key)?.cancel()
         waitingTimeoutTasks.removeValue(forKey: key)?.cancel()
         verificationStopLossTasks.removeValue(forKey: key)?.cancel()

@@ -1885,8 +1885,8 @@ private final class GrokDeviceCodeSetupHarness {
             hasActiveSetupSession: true
         )
         #expect(active != nil)
-        #expect(active?.state(for: .checkNow) == .refused("Close setup, then try again"))
-        #expect(active?.state(for: .openClaudeSetup) == .refused("Close setup, then try again"))
+        #expect(active?.state(for: .checkNow) == .refused("Finish or stop the sign-in in Terminal first"))
+        #expect(active?.state(for: .openClaudeSetup) == .refused("Finish or stop the sign-in in Terminal first"))
         #expect(capabilityRecoveryPresentation(
             state: .available,
             hasActiveSetupSession: false
@@ -1900,7 +1900,7 @@ private final class GrokDeviceCodeSetupHarness {
         )
 
         #expect(active?.state(for: .installClaudeCLI) == .enabled)
-        #expect(active?.state(for: .checkNow) == .refused("Close setup, then try again"))
+        #expect(active?.state(for: .checkNow) == .refused("Finish or stop the sign-in in Terminal first"))
     }
 }
 
@@ -1926,7 +1926,7 @@ private final class GrokDeviceCodeSetupHarness {
             removalState: nil
         )
 
-        #expect(setupHandoffRefusalMessage(for: setupState) == "Close setup, then try again")
+        #expect(setupHandoffRefusalMessage(for: setupState) == "Finish or stop the sign-in in Terminal first")
         #expect(recoveryActions == nil)
         #expect(!status.needsRecovery)
         #expect(setupHandoffRefusalMessage(for: .verifying) == nil)
@@ -3020,6 +3020,67 @@ extension AccountsSettingsInteractionTests {
         #expect(result == .removed)
         #expect(cancelled == [account.key])
         #expect(!fixture.store.accounts(for: .claude).contains(account))
+        #expect(storage.removedKeys == [account.key])
+    }
+
+    /// B8: while the extra's Terminal sign-in is open, Remove Account in the Stop Waiting
+    /// dialog neither abandons the wait nor deletes anything; the row says what to do, and
+    /// once the window closes the same action removes the account.
+    @Test func stopWaitingAndRemoveRefusesWhileTheTerminalSignInIsOpen() async throws {
+        let storage = InteractionStorage()
+        let fixture = makeFixture(storage: storage, recordsReadings: true)
+        defer { fixture.cleanup() }
+        let coordinator = SetupSessionCoordinator(
+            scheduler: TaskSetupRetryScheduler(),
+            prepare: { account, mode in .success(PreparedSetupHandoff(accountKey: account.key, mode: mode)) },
+            open: { _ in .success(()) },
+            accountExists: { _ in true },
+            requestRefresh: { _ in },
+            handoffBoundary: { [weak store = fixture.store] key in store?.invalidateUsageForHandoffBoundary(key) }
+        )
+        fixture.store.attachSetupCoordinator(coordinator)
+        defer { fixture.store.attachSetupCoordinator(nil) }
+        let account = try #require(AccountsSettingsInteractions.addAccount(
+            for: .codex, to: fixture.store, openSetup: { coordinator.begin(for: $0) }
+        ))
+        await settleTasks()
+        #expect(coordinator.hasActiveHandoff(for: account.key))
+        #expect(fixture.store.stopWaitingRemovesAccount(account))
+
+        var cancelled: [AccountKey] = []
+        let hasActiveHandoff: @MainActor (ProviderAccount) -> Bool = { coordinator.hasActiveHandoff(for: $0.key) }
+        let refused = await AccountsSettingsInteractions.stopWaitingAndRemove(
+            account, from: fixture.store,
+            forceCancel: { cancelled.append($0.key) },
+            hasActiveHandoff: hasActiveHandoff
+        )
+        #expect(refused == .setupActive)
+        #expect(cancelled.isEmpty)
+        #expect(storage.removedKeys.isEmpty)
+        #expect(fixture.store.accounts(for: .codex).contains(account))
+        #expect(coordinator.state(for: account.key) == .blockedByOpenHandoff)
+        #expect(setupHandoffRefusalMessage(for: coordinator.state(for: account.key))
+            == "Finish or stop the sign-in in Terminal first")
+        let slots = AccountsSettingsInteractions.rowSlots(.init(
+            status: .needsSignIn,
+            removalState: fixture.store.accountRemovalStates[account.key],
+            offersStopWaiting: true,
+            providerDisplayName: "Codex",
+            staleLabel: ""
+        ))
+        #expect(slots.secondLine?.text == "Finish or stop the sign-in in Terminal first")
+        #expect(slots.trailing == .stopWaiting)
+
+        // The user closes Terminal: the wait ends, the refusal clears, and Remove works.
+        coordinator.handoffDidEnd(account.key, completion: .failed)
+        #expect(fixture.store.accountRemovalStates[account.key] == nil)
+        let removed = await AccountsSettingsInteractions.stopWaitingAndRemove(
+            account, from: fixture.store,
+            forceCancel: { cancelled.append($0.key) },
+            hasActiveHandoff: hasActiveHandoff
+        )
+        #expect(removed == .removed)
+        #expect(cancelled == [account.key])
         #expect(storage.removedKeys == [account.key])
     }
 

@@ -17,7 +17,7 @@ struct CapabilityRecoveryPresentation: Equatable {
         guard hasActiveSetupSession else { return .enabled }
         switch action {
         case .checkNow, .openClaudeSetup:
-            return .refused("Close setup, then try again")
+            return .refused(AccountsSettingsInteractions.openHandoffRefusal)
         default:
             return .enabled
         }
@@ -443,7 +443,7 @@ enum AccountsSettingsInteractions {
     private nonisolated static func rowSecondLine(_ input: RowSlotInput, trailing: RowTrailing) -> RowSecondLine? {
         guard !input.isRemembered else { return nil }
         switch input.removalState {
-        case .setupActive: return RowSecondLine(text: "Close setup, then try again", tone: .warning)
+        case .setupActive: return RowSecondLine(text: openHandoffRefusal, tone: .warning)
         case .failed: return RowSecondLine(text: "Removal failed", tone: .warning)
         case .removing: return nil
         case nil: break
@@ -469,7 +469,7 @@ enum AccountsSettingsInteractions {
                 lineLimit: 2
             )
         case .setupActive:
-            return RowSecondLine(text: "Close setup, then try again", tone: .warning)
+            return RowSecondLine(text: openHandoffRefusal, tone: .warning)
         case .needsSignIn:
             guard input.capabilityRow == .standard else { return nil }
             // CA-S3 (UX-04) overturns craft round 2's R2C6, which printed the popover's
@@ -559,15 +559,29 @@ enum AccountsSettingsInteractions {
 
     // MARK: CA-P14: stopping an Add Account removes the row it made
 
+    /// B4/B8: what a row, the popover and capability recovery say while a Terminal sign-in
+    /// is open and refuses the act (was "Close setup, then try again": there is no window
+    /// called setup).
+    nonisolated static let openHandoffRefusal = "Finish or stop the sign-in in Terminal first"
+
     /// CA-P14: Stop Waiting's "Remove Account", on both surfaces (the rule that offers it is
-    /// `UsageStore.stopWaitingRemovesAccount`). The handoff is abandoned first, so the store's
-    /// open-handoff guard does not refuse the removal it was asked for.
+    /// `UsageStore.stopWaitingRemovesAccount`).
+    ///
+    /// B8: only a wait with no Terminal sign-in open (still preparing, or its window already
+    /// closed) is abandoned before the removal. While the window is open the official CLI can
+    /// still sign in to the account's folder, and Headroom cannot close it, so the store
+    /// refuses and the row says to finish or stop the sign-in in Terminal first. That holds
+    /// for every provider: each handoff's wrapper records its PID, so Headroom learns when
+    /// the window's process ends whether the session checks on a ladder or on exit.
     static func stopWaitingAndRemove(
         _ account: ProviderAccount,
         from store: UsageStore,
-        forceCancel: @MainActor (ProviderAccount) -> Void = SetupSessions.forceCancel(for:)
+        forceCancel: @MainActor (ProviderAccount) -> Void = SetupSessions.forceCancel(for:),
+        hasActiveHandoff: @MainActor (ProviderAccount) -> Bool = SetupSessions.hasActiveHandoff(for:)
     ) async -> AccountRemovalResult {
-        stopWaiting(for: account, in: store, forceCancel: forceCancel)
+        if !hasActiveHandoff(account) {
+            stopWaiting(for: account, in: store, forceCancel: forceCancel)
+        }
         return await store.removeAccount(account.key)
     }
 

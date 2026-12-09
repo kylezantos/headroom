@@ -249,6 +249,11 @@ extension UsageStore {
         // KTD8 (OpenCode plan): the check after the exit must start a fresh read, not join
         // one that began before it and whose result the generation bump already rejects.
         providers.first { $0.accountKey == key }?.invalidateInFlightUsage()
+        // B8: the Terminal sign-in that refused a removal has ended, so its refusal no
+        // longer describes anything and the account can be removed again.
+        if accountRemovalStates[key] == .setupActive {
+            accountRemovalStates.removeValue(forKey: key)
+        }
     }
 
     public func canAddAccount(for providerID: ProviderID) -> Bool {
@@ -362,6 +367,12 @@ extension UsageStore {
               let account = accounts(for: key.providerID).first(where: { $0.key == key }),
               !account.isBuiltIn
         else { return .notAllowed }
+        // B8: while the coordinator holds this account's Terminal sign-in open, the CLI in
+        // that window can still write into the folder, so it is never deleted under it.
+        if setupCoordinator?.refuseRemovalWhileHandoffOpen(key) == true {
+            accountRemovalStates[key] = .setupActive
+            return .setupActive
+        }
         if let blocked = await setupHandoffBlock(for: account) { return blocked }
         removingAccounts.insert(key)
         accountRemovalStates[key] = .removing
@@ -369,6 +380,9 @@ extension UsageStore {
         // shows, with its own reading, before the row goes; no frame shows neither.
         refreshDisplayMerge(for: key.providerID, exports: true)
         setupCoordinator?.markRemoving(key)
+        // B8 (audit finding 4): a sign-in still preparing when the removal began can create
+        // the folder again, so the delete waits for it to end.
+        await setupCoordinator?.waitForAbandonedPreparations(for: key)
         let removal = await accountStorage.removeDirectories(for: account)
         guard case .success = removal else {
             removingAccounts.remove(key)

@@ -434,8 +434,14 @@ struct DirectSyncMacCoordinatorTests {
         #expect(coordinator.serverState == .failed(.portInUse))
 
         blocker.close()
-        network.fire()
-        await waitUntil { coordinator.serverState.isRunning }
+        // Each change is one retry. Under a parallel test run another listener can briefly
+        // take the freed port, so keep changing the network until a retry lands.
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !coordinator.serverState.isRunning, ContinuousClock.now < deadline {
+            network.fire()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(coordinator.serverState.isRunning)
         await coordinator.shutdown()
     }
 

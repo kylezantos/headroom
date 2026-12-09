@@ -28,6 +28,9 @@ struct SettingsView: View {
     var preferences = AppComposition.launchPreferences
     var credentialStore = CredentialStore()
     var launchControl: LaunchAtLoginControlling = LaunchAtLogin()
+    /// B4 render seam: the render harness poses a launch-at-login state (a failure only
+    /// appears after a toggle) instead of reading the control on open. nil in production.
+    var launchAtLoginPose: LaunchAtLoginSwitchState? = nil
     /// Injection seam (unused in production wiring); the default reads each account's
     /// `.claude.json`.
     var duplicateDetector = ClaudeDuplicateLoginDetector()
@@ -62,6 +65,7 @@ struct SettingsView: View {
     @State private var showsAntigravityColabCredits = false
     @State private var syncToIPhoneEnabled = false
     @State private var launchAtLogin = false
+    @State private var launchAtLoginNotice: LaunchAtLoginSwitchState.Notice?
     @State private var apiSpendPeriod: APISpendPeriod = .currentMonth
     @State private var apiKeyDrafts: [APIKeyProvider: String] = [:]
     @State private var savedKeyProviders: Set<APIKeyProvider> = []
@@ -271,6 +275,7 @@ struct SettingsView: View {
             GeneralSettingsPane(
                 intervalMinutes: $intervalMinutes,
                 launchAtLogin: $launchAtLogin,
+                launchAtLoginNotice: launchAtLoginNotice,
                 softwareUpdates: softwareUpdates,
                 cadenceSentence: cadenceSentence,
                 onIntervalChange: { newValue in
@@ -278,7 +283,12 @@ struct SettingsView: View {
                     store.reschedulePolling()
                 },
                 onLaunchAtLoginChange: { newValue in
-                    try? launchControl.setEnabled(newValue)
+                    // B4: end on what the registry holds. The write-back re-fires this
+                    // handler with the snapped value; `apply` treats that echo as a no-op.
+                    var state = LaunchAtLoginSwitchState(isOn: launchAtLogin, notice: launchAtLoginNotice)
+                    state.apply(requested: newValue, control: launchControl, bundleURL: Bundle.main.bundleURL)
+                    launchAtLoginNotice = state.notice
+                    if launchAtLogin != state.isOn { launchAtLogin = state.isOn }
                 },
                 onSendFeedback: { await FeedbackMail.send(store: store, isInert: AppComposition.usesInertFeedback()) }
             )
@@ -475,7 +485,9 @@ struct SettingsView: View {
         showsAntigravityColabCredits = store.showsAntigravityColabCredits
         syncToIPhoneEnabled = store.syncToIPhoneEnabled
         apiSpendPeriod = store.apiSpendPeriod
-        launchAtLogin = launchControl.isEnabled
+        let launchState = launchAtLoginPose ?? LaunchAtLoginSwitchState(status: launchControl.status)
+        launchAtLogin = launchState.isOn
+        launchAtLoginNotice = launchState.notice
     }
 
     /// Presence only (never the key material): selects the configured summary or the

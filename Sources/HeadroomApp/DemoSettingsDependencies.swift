@@ -8,8 +8,20 @@ struct DemoCodexAuthReader: CodexAuthReading {
 final class DemoLaunchAtLogin: LaunchAtLoginControlling, @unchecked Sendable {
     private let lock = NSLock()
     private var enabled = false
-    var isEnabled: Bool { lock.withLock { enabled } }
+    var status: LaunchAtLoginStatus { lock.withLock { enabled ? .enabled : .notRegistered } }
     func setEnabled(_ enabled: Bool) throws { lock.withLock { self.enabled = enabled } }
+}
+
+/// B4 render poses: a fixed registry status and a registration that can fail, so
+/// `--render-popover --general-only` can show the needs-approval and failed lines. Never
+/// registers anything.
+struct RenderLaunchAtLogin: LaunchAtLoginControlling {
+    struct RegistrationFailed: Error {}
+    let status: LaunchAtLoginStatus
+    var failsToRegister = false
+    func setEnabled(_ enabled: Bool) throws {
+        if failsToRegister { throw RegistrationFailed() }
+    }
 }
 
 extension AppComposition {

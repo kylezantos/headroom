@@ -13,13 +13,14 @@ struct MirrorView: View {
     let demoWidgetUnavailable: Bool
     let checkNow: PhoneCheckNow
     let onExitDemo: () -> Void
-    /// U9: pull to refresh and ⌘R. Writes the request (or starts the demo replay) and returns
-    /// at once; an older Mac re-reads instead.
+    /// U9: pull to refresh, header Refresh button, and ⌘R.
     var onCheckNow: () async -> Void
     var onSettings: () -> Void
 
+    @AppStorage("headroom.ios.showMenuBarStrip") private var showsMenuBarStrip = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// KTD3: the phone's one Dynamic Type unit over the popover ramp. Every shared row, gap
     /// and reservation on this screen multiplies by it.
@@ -49,51 +50,76 @@ struct MirrorView: View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
             let context = context(display: display, now: timeline.date)
             let freshness = self.freshness(display: display, now: timeline.date)
-            ScrollView {
-                VStack(spacing: Self.tileGap) {
-                    if let sentence = freshness.sentence {
-                        // CA-I2: the whole dimmed sentence, time included, on its own line in
-                        // `UpdateMacLine`'s form, 12pt above the first card. The header slot
-                        // keeps only "Last update <time>".
-                        UpdateMacLine(text: sentence, scale: scale, identifier: "headroom.dimmed-line")
+            let menuBarPills = PhoneMenuBarStripModel.pills(
+                from: content,
+                percentageMode: display.percentageMode,
+                showsSparkWindows: display.showsSparkRows,
+                surfaceDimmed: context.surfaceDimmed,
+                now: timeline.date)
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(spacing: Self.tileGap) {
+                        if showsMenuBarStrip, !menuBarPills.isEmpty {
+                            PhoneMenuBarStrip(pills: menuBarPills, scale: scale) { providerID in
+                                withAnimation(
+                                    HeadroomMotion.resolved(
+                                        HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion)
+                                ) {
+                                    scrollProxy.scrollTo(providerID, anchor: .top)
+                                }
+                            }
                             .padding(.horizontal, margin)
                             .padding(.bottom, Self.dimmedLineToCards - Self.tileGap)
-                    }
-                    if showsDemoBanner {
-                        DemoModeBanner(
-                            canExitDemo: canExitDemo,
-                            widgetUnavailable: demoWidgetUnavailable,
-                            onExitDemo: onExitDemo
-                        )
-                        .padding(.horizontal, margin)
-                    }
-                    if let line = CompanionCardPresentation.compatibilityLine(content) {
-                        UpdateMacLine(text: line, scale: scale)
+                        }
+                        if let sentence = freshness.sentence {
+                            // CA-I2: the whole dimmed sentence, time included, on its own line in
+                            // `UpdateMacLine`'s form, 12pt above the first card. The header slot
+                            // keeps only "Last update <time>".
+                            UpdateMacLine(text: sentence, scale: scale, identifier: "headroom.dimmed-line")
+                                .padding(.horizontal, margin)
+                                .padding(.bottom, Self.dimmedLineToCards - Self.tileGap)
+                        }
+                        if showsDemoBanner {
+                            DemoModeBanner(
+                                canExitDemo: canExitDemo,
+                                widgetUnavailable: demoWidgetUnavailable,
+                                onExitDemo: onExitDemo
+                            )
                             .padding(.horizontal, margin)
+                        }
+                        if let line = CompanionCardPresentation.compatibilityLine(content) {
+                            UpdateMacLine(text: line, scale: scale)
+                                .padding(.horizontal, margin)
+                        }
+                        if content.providers.isEmpty && content.apiSpend.isEmpty {
+                            emptyLine
+                        }
+                        cards(context)
                     }
-                    if content.providers.isEmpty && content.apiSpend.isEmpty {
-                        emptyLine
+                    .padding(.top, 4)
+                    .padding(.bottom, 30)
+                }
+                .background(HeadroomTheme.backgroundView(scheme).ignoresSafeArea())
+                .scrollContentBackground(.hidden)
+                // U9: returns as soon as the request is written, so the system spinner leaves and
+                // the toolbar carries the Mac's progress.
+                .refreshable { await onCheckNow() }
+                .navigationTitle("Usage")
+                .toolbar(.hidden, for: .navigationBar)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    // Native toolbar hosting freezes the loading timeline between receipt
+                    // updates. A screen-owned header keeps the desktop vessel clock live.
+                    PhoneScreenHeader(
+                        title: "Usage",
+                        margin: margin,
+                        onRefresh: { Task { await onCheckNow() } },
+                        onSettings: onSettings
+                    ) {
+                        statusLine(freshness: freshness)
                     }
-                    cards(context)
                 }
-                .padding(.top, 4)
-                .padding(.bottom, 30)
+                .background { checkNowShortcut }
             }
-            .background(HeadroomTheme.backgroundView(scheme).ignoresSafeArea())
-            .scrollContentBackground(.hidden)
-            // U9: returns as soon as the request is written, so the system spinner leaves and
-            // the toolbar carries the Mac's progress.
-            .refreshable { await onCheckNow() }
-            .navigationTitle("Usage")
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                // Native toolbar hosting freezes the loading timeline between receipt
-                // updates. A screen-owned header keeps the desktop vessel clock live.
-                PhoneScreenHeader(title: "Usage", margin: margin, onSettings: onSettings) {
-                    statusLine(freshness: freshness)
-                }
-            }
-            .background { checkNowShortcut }
         }
         .environment(\.accountTitleInk, display.accountTitleInk)
         .sheet(item: $disclosedTitle) { disclosed in
@@ -156,6 +182,7 @@ struct MirrorView: View {
         FlowingColumns(margin: margin, gap: Self.tileGap) {
             ForEach(Array(content.providers.enumerated()), id: \.element.id) { index, provider in
                 PhoneProviderCard(provider: provider, context: context)
+                    .id(provider.id)
                     // CA-M5: one step per card above, capped at the fourth (KTD16 counted
                     // accounts up to the eighth).
                     .phoneCardEntrance(isShown: cardsShown, cardIndex: index)
@@ -201,18 +228,33 @@ struct MirrorView: View {
 struct PhoneScreenHeader<Status: View>: View {
     let title: String
     let margin: CGFloat
+    var onRefresh: (() -> Void)? = nil
     let onSettings: () -> Void
     @ViewBuilder let status: () -> Status
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Text(title)
                 .font(.largeTitle.bold())
                 .lineLimit(1)
-                .layoutPriority(1)
+                .minimumScaleFactor(0.85)
+                .layoutPriority(2)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             status()
+            if let onRefresh {
+                // P1-13: static refresh glyph (no second animation while CheckNowStatusLine animates).
+                Button(action: onRefresh) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.title3.weight(.medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .glassEffect(.regular, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(CompanionStatusCopy.refresh)
+                .accessibilityIdentifier("headroom.refresh")
+            }
             PhoneSettingsButton(action: onSettings, usesHeaderStyle: true)
                 .buttonStyle(.plain)
         }

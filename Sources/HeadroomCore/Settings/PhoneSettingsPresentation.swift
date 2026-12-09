@@ -131,11 +131,15 @@ public enum PhoneSettingsCopy {
     public static let demoActiveWidgetsUnavailable =
         "You are viewing sample data in the app. Widgets could not join Demo Mode on this install. Your real usage is unchanged."
     public static let demoVariantFooter = "Sample states for trying every screen. Nothing here reads or writes iCloud."
+    public static let menuBarStripTitle = "Show menu bar strip"
+    public static let menuBarStripFooter =
+        "Shows each provider’s compact vessel pill across the top of Usage. Tap a pill to jump to its card."
 
     static var all: [String] {
         whatSyncs + [
             updateMac, whatSyncsFooter, managedOnMac, widgetsFooter, widgetProvidersFooter,
             remindersFromMac, demoActive, demoActiveWidgetsUnavailable, demoVariantFooter,
+            menuBarStripTitle, menuBarStripFooter,
         ]
     }
 }

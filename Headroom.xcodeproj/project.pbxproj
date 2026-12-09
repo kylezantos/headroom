@@ -269,6 +269,7 @@
 		58B697E5F3CC2FEF4A241748 /* ProviderCardIdentityRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38CE265FC984F166782EC234 /* ProviderCardIdentityRowTests.swift */; };
 		592A3A05A7431A95FCC2189E /* CompanionDemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E66E67262C892788840900 /* CompanionDemoData.swift */; };
 		5932DCA0009D30C7F439EEC0 /* MeterStyleTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C641BB6DB069704433171B8 /* MeterStyleTile.swift */; };
+		5987DD62766DC3EECA4B96C3 /* PhoneMenuBarStripModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A81A767D44BE6B73CC0134 /* PhoneMenuBarStripModel.swift */; };
 		5A40EA8685741CD9AD7DFA21 /* AntigravityConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B16C47E373B50FF0722668B /* AntigravityConnection.swift */; };
 		5AEA213A9A00A042EED6986D /* DemoScreenshotData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77A8213B7FFB5B4995CB983C /* DemoScreenshotData.swift */; };
 		5B66665B700965FBCFC93DBE /* MirrorPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25CC17492F28F0E69876941 /* MirrorPresentation.swift */; };
@@ -327,6 +328,7 @@
 		70434629D911B9F410378109 /* APISpendPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5CD411FF3CB3B7B9B5465F /* APISpendPresentation.swift */; };
 		7053F73F28A1EB28CEA9709A /* iCloudSnapshotSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286C18406A7E80D0E42D1592 /* iCloudSnapshotSync.swift */; };
 		70B419358A09B982B2549663 /* GrokConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F461F3CFADEDB16809F8BB7F /* GrokConnection.swift */; };
+		711BACB9A5F51AE2DD0F5B04 /* PhoneMenuBarStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67183F821BDCBE9CD539E137 /* PhoneMenuBarStrip.swift */; };
 		7137CC26FA0CC28953121570 /* UsageSeverityColorValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FB36FA1D8A9F900DE5E146 /* UsageSeverityColorValues.swift */; };
 		71A17BC21F8C4BD7C5416E16 /* WidgetTypeScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = D396D8FF6350A769E62CD75C /* WidgetTypeScale.swift */; };
 		7228A298738D3382BF2C7D51 /* UsageBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44E4D55224D293D0265BE89B /* UsageBarView.swift */; };
@@ -339,6 +341,7 @@
 		73BAAD3411CFB32F60DC7A4F /* CompanionCacheCoordination.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF78975454C1C4864B6B46AE /* CompanionCacheCoordination.swift */; };
 		7569B3ADC23F5312DF418532 /* FlowingColumnsLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7416D2062FED49D89B4B07A1 /* FlowingColumnsLayout.swift */; };
 		759830BC1C589FF0443B09D9 /* NotificationPosting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72890BB688FB17D4C12ABA7F /* NotificationPosting.swift */; };
+		7612E9CDC33C661AE923CC50 /* MenuBarStripUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE1A6458A2857A34EB5B14C /* MenuBarStripUITests.swift */; };
 		77917E6B75DF9DFD17899C30 /* WidgetSnapshotCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1963EC7952EDA22A6546BF /* WidgetSnapshotCache.swift */; };
 		77EF37E2C9BE4D5FFD98E462 /* cursor-dark.svg in Resources */ = {isa = PBXBuildFile; fileRef = 1CF869B3DC05316C71518F2A /* cursor-dark.svg */; };
 		77FB8C15DBECADF0CBCF7B65 /* UsageLimitSentence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F34A17B4ABF0B55222C73C6 /* UsageLimitSentence.swift */; };
@@ -608,6 +611,7 @@
 		DAFB4F586505C2785C8CE80A /* WidgetSnapshotProjector.swift in Sources */ = {isa = PBXBuildFile; fileRef = D22153D751E176597A3E5214 /* WidgetSnapshotProjector.swift */; };
 		DB2514373E5EB9C06D56A2D1 /* HalftoneVesselView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1DD9B783BF0C5BF905D129C /* HalftoneVesselView.swift */; };
 		DC1870CA40E1A553BF305430 /* CompanionDemoModeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F76A65E918F593C48D2640 /* CompanionDemoModeStore.swift */; };
+		DC4C2441289BFC0CE5B5CE0C /* PhoneMenuBarStripModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A81A767D44BE6B73CC0134 /* PhoneMenuBarStripModel.swift */; };
 		DD3AA73184AE85B6F1D00849 /* CompanionCacheCoordination.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF78975454C1C4864B6B46AE /* CompanionCacheCoordination.swift */; };
 		DD58BD0566EB21FFEDDC5996 /* ResetSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88A9D9547DEA9C0D68A251AD /* ResetSchedule.swift */; };
 		DE5D42C8C26940DDC5C45B1C /* HeadroomWidgetFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 925D38A1B5F4B62C12EFECF2 /* HeadroomWidgetFooter.swift */; };
@@ -677,6 +681,7 @@
 		F77225CB525B717288DECA96 /* BankedResetNotificationBaseline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F20CCF51B5304F622A8D2C4 /* BankedResetNotificationBaseline.swift */; };
 		F774EA8D4BD1E7D73A49AF80 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38B4DB6BBC85EE182B8E5F23 /* CredentialStore.swift */; };
 		F7851818441DCAF68200D356 /* UsageDisplayValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFDF4E29853BBFD51BBC3410 /* UsageDisplayValue.swift */; };
+		F7A07DBAFF849FBD0AF07DAE /* PhoneMenuBarStripModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A81A767D44BE6B73CC0134 /* PhoneMenuBarStripModel.swift */; };
 		F8179E56D738A55B68B52535 /* WidgetWindowText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03D35190A84A6D65EDE1CDB8 /* WidgetWindowText.swift */; };
 		F817D60864F9BDA258A27083 /* libHeadroomCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2741A92799D95F6286BABBBA /* libHeadroomCore.a */; };
 		F856ED9DCDF60B308F229ABB /* DefaultLoginRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = E612B033DA471AB5E45FE441 /* DefaultLoginRecords.swift */; };
@@ -939,6 +944,7 @@
 		65084FF4FFAFB83B11B7601E /* DemoFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoFixture.swift; sourceTree = "<group>"; };
 		657FEAE9B8D5F5CBF51EBDC4 /* CLIExecutableLocator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIExecutableLocator.swift; sourceTree = "<group>"; };
 		6670F1CA9FC0B489D0B96AC9 /* PhoneDemoMeterStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDemoMeterStyle.swift; sourceTree = "<group>"; };
+		67183F821BDCBE9CD539E137 /* PhoneMenuBarStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneMenuBarStrip.swift; sourceTree = "<group>"; };
 		67A0E8B71BDE56ABAF99C346 /* UserRefreshRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserRefreshRun.swift; sourceTree = "<group>"; };
 		67CCACF052D7A88A60F9A586 /* PhoneSyncCompositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSyncCompositionTests.swift; sourceTree = "<group>"; };
 		69193D80EC57DFD1C431841B /* RefreshReceiptPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefreshReceiptPresentation.swift; sourceTree = "<group>"; };
@@ -1152,6 +1158,7 @@
 		F79F757570AB27C93700E341 /* IOSCompanionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCompanionView.swift; sourceTree = "<group>"; };
 		F7CAA390DFD7EF58405BEEE1 /* PopoverColumnsLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverColumnsLayout.swift; sourceTree = "<group>"; };
 		F7E66E67262C892788840900 /* CompanionDemoData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionDemoData.swift; sourceTree = "<group>"; };
+		F8A81A767D44BE6B73CC0134 /* PhoneMenuBarStripModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneMenuBarStripModel.swift; sourceTree = "<group>"; };
 		F9ADDC10A509A2B2E5C0F48B /* HeadroomIOSTimelineProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadroomIOSTimelineProvider.swift; sourceTree = "<group>"; };
 		FA1963EC7952EDA22A6546BF /* WidgetSnapshotCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotCache.swift; sourceTree = "<group>"; };
 		FA51FBDBE0235A09EB8ED191 /* MeterStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeterStyle.swift; sourceTree = "<group>"; };
@@ -1160,6 +1167,7 @@
 		FAC8BA877F597FA2B7FAC952 /* MenuBarSlosh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarSlosh.swift; sourceTree = "<group>"; };
 		FBD1B51EA4877966201E1485 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		FE86E3CAB67CDE46DF18E438 /* VesselGlyph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VesselGlyph.swift; sourceTree = "<group>"; };
+		FFE1A6458A2857A34EB5B14C /* MenuBarStripUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarStripUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1380,6 +1388,7 @@
 				9B5C67D6F363B547DDC89B75 /* CompanionWireDate.swift */,
 				286C18406A7E80D0E42D1592 /* iCloudSnapshotSync.swift */,
 				A604EE1523C858F595C5C118 /* IOSWidgetTimelineMapping.swift */,
+				F8A81A767D44BE6B73CC0134 /* PhoneMenuBarStripModel.swift */,
 				8164B96DDA8CF8840FA46958 /* SyncedWidgetSnapshotModels.swift */,
 			);
 			path = Sync;
@@ -1411,6 +1420,7 @@
 				F79F757570AB27C93700E341 /* IOSCompanionView.swift */,
 				1BF3BE4D0A01C73D7CB724E6 /* MirrorView.swift */,
 				6670F1CA9FC0B489D0B96AC9 /* PhoneDemoMeterStyle.swift */,
+				67183F821BDCBE9CD539E137 /* PhoneMenuBarStrip.swift */,
 				6AF9750B5B9A8519198D445A /* PhoneProviderCard.swift */,
 				2EAC8682BF1F21248D8770E3 /* PhoneSpendCard.swift */,
 				730A19861945BC6153EB27E0 /* PhoneTitleDisclosureSheet.swift */,
@@ -1440,6 +1450,7 @@
 				4BE9F956D9F249904E8CE412 /* DemoModeUITests.swift */,
 				8DD11E6B43A134A8D62849D7 /* FlowingColumnsExpectation.swift */,
 				2C7CE60159C2805C2C88B936 /* LockScreenLayoutUITests.swift */,
+				FFE1A6458A2857A34EB5B14C /* MenuBarStripUITests.swift */,
 				83DEF0E8363D4227E827AE37 /* PhoneCardsUITests.swift */,
 				926228C877EF61458BB10B50 /* ResponsiveLayoutUITests.swift */,
 				925946EA0A296F96CEAC8239 /* SettingsSheetUITests.swift */,
@@ -2286,6 +2297,7 @@
 				3E4C7E6C82C87D3053D6F5C3 /* OpenCodeProvider.swift in Sources */,
 				A135DD15D4972DF977C07F02 /* OpenCodeUsageSource.swift in Sources */,
 				4510B2FC96F1AF3A5BB93FED /* PhoneDisplayPreferences.swift in Sources */,
+				5987DD62766DC3EECA4B96C3 /* PhoneMenuBarStripModel.swift in Sources */,
 				149782030843A8D54C82A030 /* PhoneRefreshPillRecipe.swift in Sources */,
 				CE62D48573E75146C821298B /* PhoneScale.swift in Sources */,
 				1209BB3D1B501A08B13290E8 /* PhoneSettingsPresentation.swift in Sources */,
@@ -2450,6 +2462,7 @@
 				3615C971E7CDF14F2471F54C /* NotificationPosting.swift in Sources */,
 				E6A6ED467232D5C18772031C /* NotificationPreferences.swift in Sources */,
 				FAA5259A307EA26BD5D296A2 /* PhoneDisplayPreferences.swift in Sources */,
+				F7A07DBAFF849FBD0AF07DAE /* PhoneMenuBarStripModel.swift in Sources */,
 				A65C1BD8461C779B760D9685 /* PhoneRefreshPillRecipe.swift in Sources */,
 				F244EC707C7AE5D59E3EC957 /* PhoneScale.swift in Sources */,
 				820C4CA1B3FFB107EC76B9E0 /* PhoneSettingsPresentation.swift in Sources */,
@@ -2508,6 +2521,7 @@
 				5008B2F6E2EF64BBE31CBE01 /* DemoModeUITests.swift in Sources */,
 				2184637AA11825BF22DC8814 /* FlowingColumnsExpectation.swift in Sources */,
 				7C77AF4AD3B701192D39C9A1 /* LockScreenLayoutUITests.swift in Sources */,
+				7612E9CDC33C661AE923CC50 /* MenuBarStripUITests.swift in Sources */,
 				F33300C483C48B6C2526053E /* PhoneCardsUITests.swift in Sources */,
 				A26582D2FF5A8D5A851910EF /* ResponsiveLayoutUITests.swift in Sources */,
 				9065B930E1EA16886381F38E /* SettingsSheetUITests.swift in Sources */,
@@ -2771,6 +2785,8 @@
 				26582D7A22DFB43BD436FCFE /* PhoneControlStyle.swift in Sources */,
 				189F890ED0607A4EA895848A /* PhoneDemoMeterStyle.swift in Sources */,
 				8F1A727A7A4B4FF8358055FD /* PhoneDisplayPreferences.swift in Sources */,
+				711BACB9A5F51AE2DD0F5B04 /* PhoneMenuBarStrip.swift in Sources */,
+				DC4C2441289BFC0CE5B5CE0C /* PhoneMenuBarStripModel.swift in Sources */,
 				643939D0332C3E88E62ED8FF /* PhoneProviderCard.swift in Sources */,
 				C653EC2EE6DD93100087BA14 /* PhoneRefreshPillRecipe.swift in Sources */,
 				4B91B50555C3A03EAF41CA75 /* PhoneScale.swift in Sources */,

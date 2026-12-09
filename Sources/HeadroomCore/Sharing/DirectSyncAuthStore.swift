@@ -33,6 +33,10 @@ public enum DirectSyncExchangeResult: Equatable, Sendable {
 
 /// Manages single-use pairing grants, brute-force rate limiting, and SHA-256-hashed revocable
 /// device bearer sessions persisted with `0600` permissions (R4, KTD5, P1-1).
+///
+/// Failed pairing attempts count against the current grant only: minting, clearing or expiring
+/// a grant starts a clean count, so a stranger can never lock pairing past the code they were
+/// guessing, and a lockout never touches paired devices' bearer requests.
 public final class DirectSyncAuthStore: @unchecked Sendable {
     public static let maxFailedAttempts = 5
     public static let lockoutDurationSeconds: TimeInterval = 60
@@ -110,6 +114,7 @@ public final class DirectSyncAuthStore: @unchecked Sendable {
                 createdAt: created,
                 expiresAt: created.addingTimeInterval(max(10, ttl)))
             activeGrant = grant
+            resetFailuresLocked()
             return grant
         }
     }
@@ -119,6 +124,7 @@ public final class DirectSyncAuthStore: @unchecked Sendable {
             guard let grant = activeGrant else { return nil }
             if grant.isExpired(at: now()) {
                 activeGrant = nil
+                resetFailuresLocked()
                 return nil
             }
             return grant
@@ -127,7 +133,10 @@ public final class DirectSyncAuthStore: @unchecked Sendable {
 
     /// Immediately invalidates any unused pairing grant (called when the Mac QR sheet closes).
     public func clearActiveGrant() {
-        lock.withLock { activeGrant = nil }
+        lock.withLock {
+            activeGrant = nil
+            resetFailuresLocked()
+        }
     }
 
     /// Attempts to exchange a pairing code for a 32-byte revocable bearer session.
@@ -147,14 +156,14 @@ public final class DirectSyncAuthStore: @unchecked Sendable {
                 return .rateLimited(retryAfterSeconds: retryAfter)
             }
 
-            // 2. Require an active, unexpired grant (pairing accepted only while sheet open)
+            // 2. Require an active, unexpired grant (pairing accepted only while sheet open).
+            // With no grant there is nothing to guess, so nothing counts toward a lockout.
             guard let grant = activeGrant else {
-                recordFailureLocked(peerKey: peerKey, now: currentTime)
                 return .noActiveGrant
             }
             if grant.isExpired(at: currentTime) {
                 activeGrant = nil
-                recordFailureLocked(peerKey: peerKey, now: currentTime)
+                resetFailuresLocked()
                 return .expired
             }
 
@@ -167,8 +176,7 @@ public final class DirectSyncAuthStore: @unchecked Sendable {
 
             // 4. Consume grant atomically and mint a 32-byte bearer token
             activeGrant = nil
-            peerFailures[peerKey] = nil
-            globalFailures = FailureWindow()
+            resetFailuresLocked()
 
             let cleanDeviceID = deviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? UUID().uuidString.lowercased()
@@ -266,6 +274,11 @@ public final class DirectSyncAuthStore: @unchecked Sendable {
         }
         guard remaining > 0 else { return nil }
         return max(1, Int(ceil(remaining)))
+    }
+
+    private func resetFailuresLocked() {
+        peerFailures = [:]
+        globalFailures = FailureWindow()
     }
 
     private func recordFailureLocked(peerKey: String, now: Date) {

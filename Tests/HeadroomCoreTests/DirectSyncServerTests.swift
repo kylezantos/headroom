@@ -154,8 +154,9 @@ struct DirectSyncServerTests {
         #expect(grant.code.count == 12)
         #expect(grant.formattedCode.count == 14)
 
-        // Wrong code rejected; 5 total failures trigger lockout (already 1 failure above -> 4 more)
-        for _ in 0..<4 {
+        // Wrong code rejected; 5 failures against this grant trigger lockout. The no-grant
+        // attempt above does not count: failures belong to the grant they guessed at.
+        for _ in 0..<5 {
             let bad = store.exchange(code: "ZZZZ-ZZZZ-ZZZZ", peerKey: "100.72.14.2", deviceID: "d1", deviceName: "iPhone", deviceModel: "iPhone")
             #expect(bad == .invalidCode)
         }

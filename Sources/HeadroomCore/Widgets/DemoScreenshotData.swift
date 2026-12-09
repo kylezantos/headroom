@@ -240,7 +240,7 @@ public enum DemoScreenshotData {
                     id: ProviderID.claude.raw,
                     displayName: "Claude",
                     planLabel: "Max",
-                    freshness: .stale(message: "Data unavailable", needsAttention: true),
+                    freshness: .stale(message: CompanionAttentionCopy.account(.signInAgain), needsAttention: true),
                     windows: [
                         window(.fiveHour, label: "5h", percent: 72, reset: "Resets 2:15pm", severity: .healthy),
                         window(.weekly, label: "Weekly", percent: 38, reset: "Resets Jul 9", severity: .low),
@@ -608,7 +608,7 @@ public enum DemoScreenshotData {
         case "staleUnavailable":
             return envelope([
                 claude(72, 38, 5, fable: .stale(observedAt: now.addingTimeInterval(-2 * hour))),
-                codex(41, 64, freshness: .stale(message: "Codex could not be read", needsAttention: false),
+                codex(41, 64, freshness: .stale(message: CompanionAttentionCopy.account(.retrying), needsAttention: false),
                       windowFreshness: .unavailable(since: now.addingTimeInterval(-6 * hour))),
             ])
         case "pending": return envelope([pending, codex(41, 64)])

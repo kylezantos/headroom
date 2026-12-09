@@ -439,6 +439,8 @@ struct CompanionPayloadBudgetTests {
             // KTD10/KTD19 (OpenCode plan): no XDG home, OpenCode path, workspace or Console URL.
             "XDG_", ".local/share/opencode", ".config/opencode", "Accounts/opencode", "wrk_",
             "usageURL", "/console/", "opencode.ai",
+            // Devin CLI isolation: no Devin XDG paths, credentials file, or DEVIN_* variables.
+            ".local/share/devin", "Accounts/devin", "credentials.toml", "DEVIN_",
             "access_token", "refresh_token", "auth.json", "Claude Code-credentials", "Authorization",
             "x-api-key", "email",
         ] {

@@ -123,7 +123,7 @@ struct BrandMarkInkTests {
 @MainActor
 @Suite(.sharedAppState)
 struct MenuBarMarkRenderTests {
-    static let providers: [ProviderID] = [.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity]
+    static let providers: [ProviderID] = [.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity, .devin]
 
     static func meter(_ provider: ProviderID?, text: String = "72%", fill: Double = 0.72,
                       severity: UsageSeverity = .healthy, attention: Bool = false,

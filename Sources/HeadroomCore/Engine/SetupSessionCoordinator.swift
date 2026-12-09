@@ -796,7 +796,8 @@ public final class SetupSessionCoordinator {
             let failure: SetupSessionFailure
             if let outcome = reason.providerSetupOutcome {
                 if outcome == .claudeLoginRequired || outcome == .opencodeSignedOut
-                    || outcome == .opencodeConsoleSignInRequired || outcome == .antigravitySignedOut {
+                    || outcome == .opencodeConsoleSignInRequired || outcome == .antigravitySignedOut
+                    || outcome == .devinSignedOut {
                     // KTD10: whatever status the wrapper recorded, the account is still
                     // signed out, so the window closed before sign-in finished (R11).
                     failure = .closedBeforeSignIn

@@ -1717,7 +1717,7 @@ private final class GrokDeviceCodeSetupHarness {
 /// in both color schemes, rather than hitting the `default:` identity arm.
 @Suite(.sharedAppState) struct ProviderStyleIdentityTests {
     @Test func everyRegisteredProviderHasABrandIdentity() {
-        for id in [ProviderID.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity] {
+        for id in [ProviderID.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity, .devin] {
             #expect(ProviderStyle.svgResourceName(for: id, scheme: .light) != nil, "\(id.raw) light mark")
             #expect(ProviderStyle.svgResourceName(for: id, scheme: .dark) != nil, "\(id.raw) dark mark")
             #expect(ProviderStyle.accent(for: id) != Color.secondary, "\(id.raw) accent")

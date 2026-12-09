@@ -91,5 +91,5 @@ The Refresh button's loading state: a row of pills mirroring the menu bar, where
 ### Direct sync
 An opt-in private-network channel between Headroom for Mac and Headroom for iOS over Tailscale (or opt-in local Wi-Fi), paired with a single-use QR code or link and revocable per-device tokens.
 
-Direct sync streams lossless usage readings and check-now progress straight from the Mac without iCloud, writing into a dedicated scoped cache so iPhone widgets update alongside the app.
+Direct sync streams lossless usage readings and check-now progress straight from the Mac without iCloud, but only while the phone app is open on screen. It writes into a dedicated scoped cache; widgets read that cache and never reach the Mac themselves, so they show what the app last saved.
 

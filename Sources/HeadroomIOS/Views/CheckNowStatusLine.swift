@@ -282,8 +282,8 @@ struct CheckNowStatusLine: View {
         // clipping it; the dimmed sentence no longer lives here.
         .lineLimit(slot == .freshness ? 2 : 1)
         .multilineTextAlignment(.trailing)
-        // Approved F / P1-13: reserve space for the large title, Refresh button, and 44pt Settings control.
-        .frame(maxWidth: 155, alignment: .trailing)
+        // Approved F: reserve space for the large title and the 44pt Settings control.
+        .frame(maxWidth: 190, alignment: .trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityValue(slot == .freshness ? (isDimmed ? "dimmed" : "freshness") : "check-now")

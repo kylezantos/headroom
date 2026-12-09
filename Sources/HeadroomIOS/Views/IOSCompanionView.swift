@@ -94,9 +94,11 @@ struct IOSCompanionView: View {
         }
         .onAppear {
             directSync.onSnapshotIngested = { resolved in
+                // Explore Demo holds until the user leaves it; the direct cache has already
+                // taken the bundle, so exiting demo reloads current data from it.
+                guard !isDemoMode else { return }
                 loads.supersede()
                 snapshot = resolved
-                isDemoMode = false
                 checkNow.update(snapshot: resolved)
             }
             directSync.onCheckNowReceipt = { receipt in

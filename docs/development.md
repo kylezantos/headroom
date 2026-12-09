@@ -98,7 +98,11 @@ matching Apple IDs:
 2. Click **Pair iPhone** to mint a single-use 5-minute pairing code and QR code.
 3. On iPhone/iPad, tap **Pair with Mac** (on the status screen or in **Settings › Direct sync**)
    and scan the QR code or paste the pairing link. Paired snapshots are written into a dedicated
-   scoped App Group cache so iOS Home Screen and Lock Screen widgets update over Tailscale too.
+   scoped App Group cache.
+
+The phone talks to the Mac only while the Headroom app is open on screen. Widgets never reach
+the Mac themselves: they show what the app last saved to that cache. A phone that uses Direct
+sync without iCloud shows its widgets as of the last time the app was opened.
 
 Local simulator smoke test:
 

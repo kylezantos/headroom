@@ -49,10 +49,12 @@ merged code were then worked through in one follow-up; what is left:
 - **Another fake-CLI flake seen once (2026-12-08).**
   `AntigravityUsageSourceTests.aSignInPromptEndsTheReadAndStopsRoutinePolls` failed once in a
   full parallel run on the Direct Sync fixes branch, which does not touch Antigravity.
-- **App-test flake seen once in CI (2026-12-08).**
+- **App-test flake seen twice in CI (2026-12-08).**
   `PopoverColumnsSizingTests.aSignedOutAccountKeepsItsStandardSectionInCompact` failed
-  `hosted.size.height > compactHeight + 20` on #285's first CI run, then passed on rerun and
-  three times locally. Nothing in #285 touches the popover; cause not investigated.
+  `hosted.size.height > compactHeight + 20` on the first CI run of #285 and of #291, and passed
+  on each rerun. It passes locally (six runs of the suite alone, and every full app-test run).
+  Both PRs are Direct Sync and neither touches the popover; no CI run before them shows it.
+  Whether Direct Sync's app tests disturb it, or it is timing on the CI runner, is not known.
 
 ## Colab line follow-ups (2026-12-07)
 

@@ -1751,7 +1751,8 @@ Since #255 every probe puts an app-owned `open -> /usr/bin/false` link first on 
 polls stay stopped. Open: this holds only while `agy` launches the browser with a bare `open`. If
 a release calls `/usr/bin/open` or LaunchServices directly, each user request while signed out
 opens a tab. Re-check with a signed-out `--probe-antigravity` when `agy` changes its sign-in code.
-If the link cannot be created, the probe runs without it (no fallback to the old gate).
+If the link cannot be created, the read fails as transient and `agy` is not started (#270, Dec
+2026; until then the probe ran without it).
 
 `agy` 1.5.13 starts every stdio MCP server in `~/.gemini/config/mcp_config.json` for
 `-p "/usage"` and `-p "/credits"` too (Headroom has run only `/usage` since 2026-12-07), although neither runs a turn or calls a tool (seen live

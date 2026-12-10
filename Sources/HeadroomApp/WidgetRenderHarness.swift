@@ -149,7 +149,7 @@ enum WidgetRenderHarness {
         }
         let styles = argument("--widget-style").flatMap { WidgetLayoutStyle(rawValue: $0) }.map { [$0] } ?? WidgetLayoutStyle.allCases
         let statusFixtures = Dictionary(uniqueKeysWithValues: WidgetStatusState.allCases.map { ("status-\($0)", $0) })
-        let styleFixtureNames = DemoScreenshotData.styleFixtureNames + freshnessFixtureNames
+        let styleFixtureNames = DemoScreenshotData.styleFixtureNames + freshnessFixtureNames + [noSubscriptionsFixtureName]
         if let requested = argument("--widget-fixture"), !styleFixtureNames.contains(requested), statusFixtures[requested] == nil {
             print("Unknown fixture \(requested). Fixtures: \((styleFixtureNames + statusFixtures.keys.sorted()).joined(separator: ", "))")
             exit(2)
@@ -231,7 +231,8 @@ enum WidgetRenderHarness {
     }
 
     static func render(_ job: Job) -> (CGImage?, [String]) {
-        let envelope = (freshnessFixture(job.fixture) ?? DemoScreenshotData.styleFixture(job.fixture, now: now))
+        let envelope = (freshnessFixture(job.fixture) ?? noSubscriptionsFixture(job.fixture, now: now)
+                        ?? DemoScreenshotData.styleFixture(job.fixture, now: now))
             .map(applyingAntigravityRows)
         guard job.status != nil || envelope != nil,
               let base = job.geometry.sizes[job.family],
@@ -248,7 +249,8 @@ enum WidgetRenderHarness {
     private static func tileView(job: Job, envelope: WidgetSnapshotEnvelope?, size: CGSize, margin: CGFloat, collector: ProbeCollector) -> some View {
         let shape = RoundedRectangle(cornerRadius: job.geometry.radius, style: .continuous)
         return Group {
-            if let status = job.status {
+            // Audit B3: the hosts route an envelope with no providers to its status card.
+            if let status = job.status ?? envelope.flatMap(WidgetStatusState.content) {
                 HeadroomWidgetStatusCard(state: status, family: job.family, scale: .scale(for: job.family))
                     .padding(margin + WidgetMetrics.residualMargin)
             } else if let envelope {
@@ -312,6 +314,19 @@ enum WidgetRenderHarness {
             schemaVersion: envelope.schemaVersion, generatedAt: envelope.generatedAt, status: envelope.status,
             providers: providers, apiSpendProviders: envelope.apiSpendProviders,
             widgetProviderSelection: envelope.widgetProviderSelection)
+    }
+
+    // MARK: No subscriptions (audit B3)
+
+    /// Every subscription switched off on the Mac while sync stays on: an enabled envelope with
+    /// no providers and, for a spend-only user, its API spend rows. It lives here rather than in
+    /// `DemoScreenshotData` because every style fixture there carries a widget selection.
+    nonisolated static let noSubscriptionsFixtureName = "noSubscriptions"
+
+    nonisolated static func noSubscriptionsFixture(_ name: String, now: Date) -> WidgetSnapshotEnvelope? {
+        guard name == noSubscriptionsFixtureName, let spend = DemoScreenshotData.styleFixture("spend", now: now) else { return nil }
+        return WidgetSnapshotEnvelope(generatedAt: spend.generatedAt, status: .enabled, providers: [],
+                                      apiSpendProviders: spend.apiSpendProviders, widgetProviderSelection: [])
     }
 
     // MARK: Freshness fixtures (U13, iOS parity plan KTD15)
@@ -474,7 +489,7 @@ private extension WidgetRenderHarness {
         func state(now: Date) -> IOSWidgetSnapshotState? {
             switch self {
             case .fixture(let name):
-                DemoScreenshotData.lockScreenFixture(name, now: now)
+                (WidgetRenderHarness.noSubscriptionsFixture(name, now: now) ?? DemoScreenshotData.lockScreenFixture(name, now: now))
                     .map(WidgetRenderHarness.applyingAntigravityRows).map(IOSWidgetSnapshotState.content)
             case .demo:
                 // KTD10: Lock Screen demo always reads the every-provider envelope.
@@ -514,7 +529,7 @@ private extension WidgetRenderHarness {
             print("Unknown style \(style)")
             exit(2)
         }
-        let knownSources = DemoScreenshotData.lockScreenFixtureNames + ["demo"] + LockSource.statusNames.map { "status_\($0)" }
+        let knownSources = DemoScreenshotData.lockScreenFixtureNames + [noSubscriptionsFixtureName, "demo"] + LockSource.statusNames.map { "status_\($0)" }
         if let fixture = argument("--widget-fixture"), !knownSources.contains(fixture) {
             print("Unknown Lock Screen fixture \(fixture). Fixtures: \(knownSources.joined(separator: ", "))")
             exit(2)
@@ -532,7 +547,7 @@ private extension WidgetRenderHarness {
         }
         let quick = CommandLine.arguments.contains("--widget-quick")
         var sources: [LockSource] = (quick ? ["claudeCodex", "thirdProviderTightest", "staleUnavailable", "grokCursor"]
-                                     : DemoScreenshotData.lockScreenFixtureNames).map(LockSource.fixture)
+                                     : DemoScreenshotData.lockScreenFixtureNames + [noSubscriptionsFixtureName]).map(LockSource.fixture)
         sources += [.demo] + LockSource.statusNames.map(LockSource.status)
         if let filter = argument("--widget-fixture") { sources = sources.filter { $0.name == filter } }
         let styles = argument("--widget-style").flatMap(WidgetLayoutStyle.init(rawValue:)).map { [$0] } ?? WidgetLayoutStyle.allCases

@@ -6,6 +6,11 @@ import Foundation
 public enum CompanionCardCopy {
     /// M3: a Mac that tracks nothing gets a line, never a blank screen.
     public static let noSubscriptions = "Your Mac isn’t tracking any subscriptions"
+    /// Audit B3: the widgets' and Lock Screen's words for the same state, kept beside the app's
+    /// line so the two cannot drift. The title fits the Lock Screen rectangle and the message the
+    /// small widget, which prints the message alone.
+    public static let noSubscriptionsTitle = "No subscriptions"
+    public static let noSubscriptionsAction = "Turn on a provider on your Mac."
     /// P24: a pending account or provider before the Mac's first reading. No spinner beside
     /// it — nothing on the phone is working, it is waiting.
     public static let firstReading = "Waiting for your Mac’s first reading"

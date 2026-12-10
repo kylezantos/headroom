@@ -258,8 +258,16 @@ struct PhoneAccountSection: View {
         let rowsDimmed = CompanionCardPresentation.rowsDimmed(
             accountDimmed: dimmed, surfaceDimmed: context.surfaceDimmed)
         return PhoneMeterRows(
+            // D4: Antigravity lists 5-hour, weekly, 5-hour, weekly, as the Mac's Standard card
+            // does. The synced order (each pool's tightest first) is left as written.
             rows: CompanionCardPresentation.meterRows(
-                context.display.appWindows(account.windows), now: context.now, isRemembered: account.isRemembered),
+                AntigravityRowOrder.listed(
+                    context.display.appWindows(account.windows), providerID: ProviderID(provider.id)
+                ) { window in
+                    if case .other(let label) = window.summary.kind { return label }
+                    return nil
+                },
+                now: context.now, isRemembered: account.isRemembered),
             display: context.display,
             isRemembered: account.isRemembered,
             now: context.now,

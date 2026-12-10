@@ -883,9 +883,12 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     `.other("Other 5h")` and `.other("Other weekly")`; these labels are stored IDs and must never
     change. "Other" is Antigravity's "Claude and GPT models" group ("Claude & GPT" truncated in
     the Standard card). The Gemini group's own description names Gemini 4 Argon; Gemini app,
-    Gemini CLI and Gemini API allowances are not measured. Within a pool the row with less left
-    comes first, so Compact shows one meter per pool and single-slot surfaces headline the row
-    with the least left across both pools. Settings › In-App Display's "Show 5-hour windows" and
+    Gemini CLI and Gemini API allowances are not measured. Within a pool the provider stores the
+    row with less left first, so Compact shows one meter per pool and single-slot surfaces
+    headline the row with the least left across both pools. Surfaces that list every row (the
+    Mac's Standard card and the phone's provider card) reorder them with `AntigravityRowOrder`
+    to Gemini 5-hour, Gemini weekly, Other 5-hour, Other weekly (D4, Dec 2026); the stored and
+    synced order is unchanged. Settings › In-App Display's "Show 5-hour windows" and
     "Show Claude & GPT weekly row" (Other weekly, Dec 2026) both default on and travel as one
     `AntigravityRowVisibility` value to the popover, Compact, menu bar, widgets, phone and
     reminders, matched by these IDs; when no remaining row has a number, every row shows.

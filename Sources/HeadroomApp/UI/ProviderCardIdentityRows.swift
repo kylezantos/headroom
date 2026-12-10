@@ -119,7 +119,7 @@ struct AccountRowKindPresentation: Equatable {
     let isStale: Bool
     /// The remembered row's tag; nil on engine rows.
     let lastReadLabel: String?
-    /// Per window, in `snapshot.windows` order: the reset line that replaces its meter, or
+    /// Per window, in `ProviderAccountEntry.standardWindows` order: the reset line that replaces its meter, or
     /// nil for a meter. Empty on engine rows.
     let resetNotReadLines: [String?]
     /// The same lines in the compact form the row draws.
@@ -147,7 +147,7 @@ struct AccountRowKindPresentation: Equatable {
             dimsWholeRow = false
         case .remembered:
             let recipe = RememberedRowRecipe(
-                windows: entry.snapshot.windows,
+                windows: entry.standardWindows,
                 lastReadAt: entry.lastReadAt ?? entry.snapshot.capturedAt,
                 now: now,
                 timeZone: timeZone,
@@ -466,7 +466,7 @@ struct AccountSectionView: View {
         // M4A: account sections only ever render real accounts — the Appearance specimen is
         // single-account and never reaches here — so the arrival key is unconditional.
         UsageBarsStack(
-            windows: snapshot.windows,
+            windows: entry.standardWindows,
             percentageMode: percentageMode,
             now: now,
             dimmed: dimmed,

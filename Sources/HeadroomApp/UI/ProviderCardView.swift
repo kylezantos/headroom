@@ -79,6 +79,7 @@ struct AccountActionPill: View {
 
 struct FetchingUsageLine: View {
     let readLoading: () -> AccountLoadingState
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         let loading = readLoading()
         HStack(spacing: IdentityRowMetrics.spacing) {
@@ -86,6 +87,9 @@ struct FetchingUsageLine: View {
                               motion: loading.motion, sloshEndedAt: loading.endedAt)
             Text("Fetching usage…")
                 .font(.system(size: 11.5, weight: .medium))
+                // B5 (DESIGN.md rule 3): the words take the checked ink; the vessel glyph
+                // keeps the system tertiary below.
+                .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
         }
         .foregroundStyle(.tertiary)
     }
@@ -2324,13 +2328,14 @@ struct UsageBarsStack: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.headroomTuning) private var tuning
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if windows.isEmpty {
             // PB11: fixed size, in step with every other line in the card.
             Text("No usage data")
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
         } else {
             // T1A: Micro tightens 12 → 10 so an account's rows read as one block under its
             // title. FS1 (Kyle, Sep 2026): Full goes the other way, 9 → 12 — three stacked

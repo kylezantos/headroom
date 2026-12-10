@@ -250,7 +250,10 @@ public struct LockScreenWidgetRecipe: Sendable, Equatable {
         case .corrupt: envelope = nil; isDemo = false; statusState = .iosCorrupt
         case .incompatibleSchema: envelope = nil; isDemo = false; statusState = .iosIncompatibleSchema
         }
-        let resolvedStatus = statusState ?? (envelope?.status == .disabled || envelope?.providers.isEmpty == true ? .iosDisabled : nil)
+        // A disabled tombstone wins over everything; an enabled envelope with no providers is
+        // a Mac tracking no subscriptions, not sync off (audit B3).
+        let resolvedStatus = statusState
+            ?? (envelope?.status == .disabled ? .iosDisabled : envelope.flatMap(WidgetStatusState.content))
         if let resolvedStatus {
             let form = LockScreenWidgetStatusForm(resolvedStatus)
             status = form

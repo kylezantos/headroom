@@ -357,7 +357,7 @@ struct LockScreenWidgetRecipeTests {
         #expect(recipe(.liquidLevel, .rectangle, [unavailable]).slots.first?.primary.refillText == nil)
     }
 
-    @Test func everyStatusGetsFormsInAllFamiliesAndEmptyEnabledIsSyncOff() throws {
+    @Test func everyStatusGetsFormsInAllFamiliesAndADisabledEnvelopeIsSyncOff() throws {
         let cases: [(IOSWidgetSnapshotState, String, String)] = [
             (.setupNeeded, "Setup", "iCloud is off"),
             (.waitingForMac, "Waiting", "Waiting for your Mac"),
@@ -378,10 +378,62 @@ struct LockScreenWidgetRecipeTests {
                 #expect(r.inlineImage == .warning)
             }
         }
+        // Audit B3: an enabled envelope with no providers is a Mac tracking no subscriptions.
         let empty = recipe(.liquidLevel, .circle, [])
-        #expect(empty.status?.title == "Sync is off")
+        #expect(empty.status?.title == "No subscriptions")
         let disabled = LockScreenWidgetRecipe(style: .liquidLevel, family: .circle, providerChoice: .claude, state: .content(.disabled(generatedAt: F.now)), now: F.now)
         #expect(disabled.status?.title == "Sync is off")
+    }
+
+    /// Audit B3: every subscription switched off on the Mac, sync on. Each size draws the status
+    /// form, whatever the style or provider choice, with or without spend rows.
+    @Test func anEmptyEnabledListSaysNoSubscriptionsAtEverySize() throws {
+        for spend in [false, true] {
+            let envelope = F.envelope([], spend: spend)
+            for family in LockScreenWidgetFamily.allCases {
+                for style in WidgetLayoutStyle.allCases {
+                    for choice in [LockScreenProviderChoice.automatic, .claude, .grok] {
+                        let r = LockScreenWidgetRecipe(style: style, family: family, providerChoice: choice,
+                                                       state: .content(envelope), now: F.now)
+                        let status = try #require(r.status, "\(family) \(style) \(choice)")
+                        #expect(r.slots.isEmpty)
+                        #expect(status.circleWord == "None")
+                        #expect(status.title == "No subscriptions")
+                        #expect(status.message == "Turn on a provider on your Mac.")
+                        #expect(status.vesselFill == WidgetStatusState.noSubscriptions.vesselFill)
+                        #expect(r.inlineTextCandidates == ["Headroom · No subscriptions"])
+                        #expect(r.inlineImage == .warning)
+                        #expect(r.accessibilityElements == ["No subscriptions, Turn on a provider on your Mac."])
+                    }
+                }
+            }
+        }
+        let demo = recipe(.liquidLevel, .inline, [], demo: true)
+        #expect(demo.inlineTextCandidates == ["Demo · Headroom · No subscriptions"])
+    }
+
+    /// AGENTS.md: a pinned provider missing from a non-empty list still reads "Off" and never
+    /// becomes the no-subscriptions status; only the empty list changes.
+    @Test func aPinnedAbsentProviderStaysOffBesideTheNewStatus() throws {
+        for family in LockScreenWidgetFamily.allCases {
+            let r = recipe(.liquidLevel, family, [F.claude()], choice: .grok)
+            #expect(r.status == nil)
+            let slot = try #require(r.slots.first)
+            #expect(slot.providerID == "grok")
+            #expect(slot.primary.state == .off)
+            #expect(slot.primary.caption == "Off")
+        }
+    }
+
+    /// A disabled tombstone wins over the empty list, in every size and from either state.
+    @Test func aDisabledTombstoneStillReadsSyncOffWithNoProviders() {
+        for family in LockScreenWidgetFamily.allCases {
+            for state in [IOSWidgetSnapshotState.disabled, .content(.disabled(generatedAt: F.now))] {
+                let r = LockScreenWidgetRecipe(style: .liquidLevel, family: family, providerChoice: .automatic, state: state, now: F.now)
+                #expect(r.status?.title == "Sync is off")
+                #expect(r.status?.circleWord == "Off")
+            }
+        }
     }
 
     @Test func accessibilityFollowsVisualOrderAndSaysUnavailableInsteadOfZero() throws {

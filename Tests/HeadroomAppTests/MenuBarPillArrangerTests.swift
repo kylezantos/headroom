@@ -179,7 +179,7 @@ struct MenuBarPillArrangerTests {
         #expect(PillShelfModel.cardWidth(forWidth: 516, count: 6) == 76)
     }
 
-    // MARK: Seven cards: the menu bar holds six
+    // MARK: Seven cards: four over three (D1)
 
     /// Six or fewer cards keep one row: every card's row is the first, so those layouts are
     /// the ones above, unchanged.
@@ -190,24 +190,115 @@ struct MenuBarPillArrangerTests {
                 (ProviderID("p\($0)"), PillShelfSlot(shelf: .menuBar, index: $0))
             })
             #expect(PillShelfModel.rowCount(in: .menuBar, slots: slots, columns: count) == 1)
+            let shelf = slots.mapValues { PillShelfSlot(shelf: .notShown, index: $0.index) }
+            #expect(PillShelfModel.rowCount(in: .notShown, slots: shelf, columns: count) == 1)
         }
     }
 
-    /// Seven registered cards are sized as six, so they keep the six-card geometry, and only
-    /// the "Not shown" well wraps: all seven sit there under the automatic summary.
-    @Test func sevenCardsAreSizedAsSixAndOnlyTheShelfWraps() {
+    /// D1 (Kyle, 2026-12-08): seven registered cards split evenly, four over three, at the
+    /// four-card width, so they draw standard pills with carets and keep their names at the
+    /// 720pt floor and the default window. Past six the split is (count + 1) / 2.
+    @Test func sevenCardsWrapFourOverThree() {
         let columns = PillShelfModel.columns(forCount: 7)
-        #expect(columns == 6)
-        #expect(columns == UsageStore.maximumMenuBarPills)
+        #expect(columns == 4)
+        #expect(PillShelfModel.columns(forCount: 8) == 4)
+        #expect(PillShelfModel.columns(forCount: 9) == 5)
         let shelf = Dictionary(uniqueKeysWithValues: (0..<7).map {
             (ProviderID("p\($0)"), PillShelfSlot(shelf: .notShown, index: $0))
         })
         #expect(PillShelfModel.rowCount(in: .notShown, slots: shelf, columns: columns) == 2)
+        // The menu bar's six pills wrap four over two; four keep one row.
+        let six = Dictionary(uniqueKeysWithValues: (0..<6).map {
+            (ProviderID("p\($0)"), PillShelfSlot(shelf: .menuBar, index: $0))
+        })
+        #expect(PillShelfModel.rowCount(in: .menuBar, slots: six, columns: columns) == 2)
+        let four = six.filter { $0.value.index < 4 }
+        #expect(PillShelfModel.rowCount(in: .menuBar, slots: four, columns: columns) == 1)
+        // Two pills leave five on the shelf, four over one: the accepted trade-off.
+        let five = Dictionary(uniqueKeysWithValues: (0..<5).map {
+            (ProviderID("p\($0)"), PillShelfSlot(shelf: .notShown, index: $0))
+        })
+        #expect(PillShelfModel.rowCount(in: .notShown, slots: five, columns: columns) == 2)
+
+        #expect(PillShelfModel.cardWidth(forWidth: Self.floorWell, count: columns) == 98)
+        #expect(PillShelfModel.cardWidth(forWidth: Self.defaultWell, count: columns) == 100)
+        for well in [Self.floorWell, Self.defaultWell] {
+            let width = PillShelfModel.cardWidth(forWidth: well, count: columns)
+            #expect(PillShelfModel.cardGeometry(cardWidth: width, showsPercentage: true)
+                == PillCardGeometry(pill: .standard, showsCarets: true))
+        }
         for well in stride(from: Self.floorWell, through: 1_200, by: 1) {
             let width = PillShelfModel.cardWidth(forWidth: well, count: columns)
             #expect(2 * PillShelfModel.wellPadding + CGFloat(columns) * width
                 + CGFloat(columns - 1) * PillShelfModel.spacing <= well, "well \(well)")
         }
+    }
+
+    /// In a wrapped menu bar well the travel picks the column and the pointer's row picks
+    /// the row, so a pill moves between rows in both directions and the commit reproduces it.
+    @Test func aPillDraggedBetweenRowsOfTheMenuBarWellLandsThere() {
+        let seven = (0..<7).map { ProviderID("p\($0)") }
+        let six = Array(seven.prefix(6))
+        let shelf = [seven[6]]
+        func drop(_ id: ProviderID, dx: CGFloat, row: Int) -> PillShelfSlot? {
+            PillShelfModel.drop(
+                for: id, shown: six, notShown: shelf, canonicalOrder: seven,
+                translation: dx, pointerInNotShown: false, pitch: pitch, columns: 4, menuBarRow: row)
+        }
+        // Down: p1 (row 0, column 1) straight down lands in row 1, column 1.
+        #expect(drop(six[1], dx: 0, row: 1) == PillShelfSlot(shelf: .menuBar, index: 5))
+        #expect(PillShelfModel.commit(for: six[1], shown: six, notShown: shelf,
+                                      drop: PillShelfSlot(shelf: .menuBar, index: 5)) == .move(six[1], before: nil))
+        // Up and left: p5 (row 1, column 1) lands in row 0, column 0.
+        #expect(drop(six[5], dx: -pitch, row: 0) == PillShelfSlot(shelf: .menuBar, index: 0))
+        #expect(PillShelfModel.commit(for: six[5], shown: six, notShown: shelf,
+                                      drop: PillShelfSlot(shelf: .menuBar, index: 0)) == .move(six[5], before: six[0]))
+        // Along row 0 the travel stops at the last column; it never wraps into the next row.
+        #expect(drop(six[0], dx: pitch * 9, row: 0) == PillShelfSlot(shelf: .menuBar, index: 3))
+        // Row 1 holds only the slots the other five pills leave.
+        #expect(drop(six[0], dx: pitch * 9, row: 1) == PillShelfSlot(shelf: .menuBar, index: 5))
+        // A row past the last is clamped to it.
+        #expect(drop(six[2], dx: 0, row: 3) == PillShelfSlot(shelf: .menuBar, index: 5))
+
+        // A shelf card under a full first row opens a second one.
+        let four = Array(seven.prefix(4))
+        let rest = Array(seven.suffix(3))
+        let opened = PillShelfModel.drop(
+            for: rest[0], shown: four, notShown: rest, canonicalOrder: seven,
+            translation: 0, pointerInNotShown: false, pitch: pitch, columns: 4, menuBarRow: 1)
+        #expect(opened == PillShelfSlot(shelf: .menuBar, index: 4))
+        #expect(PillShelfModel.commit(for: rest[0], shown: four, notShown: rest, drop: opened!) == .add(rest[0], before: nil))
+        // The well is sized to the pending arrangement, so that new row is inside it.
+        let pending = PillShelfModel.slots(
+            shown: four, notShown: rest, dragging: rest[0], drop: opened, holdsOrigin: false)
+        #expect(PillShelfModel.rowCount(in: .menuBar, slots: pending, columns: 4) == 2)
+    }
+
+    /// The pointer's row in a wrapped menu bar well: the well's rows split its height evenly,
+    /// and below it (still above the shelf) is the row after the last.
+    @Test func theMenuBarRowFollowsThePointer() {
+        #expect(PillShelfModel.menuBarRow(pointerY: -20, wellHeight: 200, rows: 2) == 0)
+        #expect(PillShelfModel.menuBarRow(pointerY: 99, wellHeight: 200, rows: 2) == 0)
+        #expect(PillShelfModel.menuBarRow(pointerY: 100, wellHeight: 200, rows: 2) == 1)
+        #expect(PillShelfModel.menuBarRow(pointerY: 205, wellHeight: 200, rows: 2) == 2)
+        #expect(PillShelfModel.menuBarRow(pointerY: 50, wellHeight: 100, rows: 1) == 0)
+        #expect(PillShelfModel.menuBarRow(pointerY: 104, wellHeight: 100, rows: 1) == 1)
+        #expect(PillShelfModel.menuBarRow(pointerY: 50, wellHeight: 0, rows: 1) == 0)
+    }
+
+    /// The rubber band in a wrapped well spans columns, not the whole row of pills; one row
+    /// keeps the old span from the first pill to the last.
+    @Test func theMenuBarTravelSpansTheWellsColumns() {
+        let oneRow = PillShelfModel.menuBarTravel(
+            origin: PillShelfSlot(shelf: .menuBar, index: 2), others: 5, columns: nil, pitch: pitch)
+        #expect(oneRow == -2 * pitch ... 3 * pitch)
+        let wrapped = PillShelfModel.menuBarTravel(
+            origin: PillShelfSlot(shelf: .menuBar, index: 5), others: 5, columns: 4, pitch: pitch)
+        #expect(wrapped == -1 * pitch ... 2 * pitch)
+        // Two pills in a four-wide well: the card can only reach the slot after the other.
+        let short = PillShelfModel.menuBarTravel(
+            origin: PillShelfSlot(shelf: .menuBar, index: 0), others: 1, columns: 4, pitch: pitch)
+        #expect(short == 0 ... pitch)
     }
 
     /// A seventh card dropped onto a full menu bar keeps its shelf slot and commits nothing,

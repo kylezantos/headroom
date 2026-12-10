@@ -172,7 +172,7 @@ struct APISpendSectionView: View {
     /// both layouts: neutral tones take the stale recipe, warning and critical their ink.
     private func compactStateTag(_ badge: String, tone: APISpendRowStatus.Tone) -> some View {
         let ink: Color = switch tone {
-        case .quiet, .neutral: .secondary
+        case .quiet, .neutral: ProviderStyle.secondaryText(scheme: scheme)
         case .warning: ProviderStyle.severityColor(for: .low, scheme: scheme)
         case .critical: ProviderStyle.criticalText(scheme: scheme)
         }
@@ -420,6 +420,7 @@ enum CompactSpendLayout {
 /// tertiary over one hairline, the trailing label flush on the amounts' edge.
 private struct CompactSpendHeader: View {
     let trailingLabel: String
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -431,7 +432,7 @@ private struct CompactSpendHeader: View {
                     .lineLimit(1)
             }
             .font(.system(size: MeterSuffixColumn.size))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
             .frame(height: 16)
             .padding(.bottom, 6)
             .overlay(alignment: .bottom) {

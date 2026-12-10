@@ -975,14 +975,16 @@ private struct RefreshFooter: View {
                     if line.checked {
                         Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.tertiary)
                     }
-                    Text(line.text).foregroundStyle(.secondary)
+                    // B5: the receipt stands in the stamp's slot, so it takes the stamp's
+                    // CA-P6 ink rather than fading below it. The checkmark glyph is unchanged.
+                    Text(line.text).foregroundStyle(ProviderStyle.shellStatusInk(scheme: scheme))
                 }
                 .id(ReceiptRoll.nameSlotID(line))
                 .transition(ReceiptRoll.transition(reduceMotion: reduceMotion))
             }
             if let count = line.count {
                 Text(count)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(ProviderStyle.shellStatusInk(scheme: scheme))
                     .padding(.leading, 2)
                     .contentTransition(ReceiptRoll.countValue(count).map {
                         HeadroomMotion.numericText(value: $0, reduceMotion: reduceMotion)

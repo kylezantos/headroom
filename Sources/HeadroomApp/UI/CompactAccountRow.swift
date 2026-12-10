@@ -38,6 +38,7 @@ struct CompactAccountRow: View {
     /// and the meter cells stay under their headers.
     var showsColabColumn: Bool = false
     let bankedResets: Int?
+    @Environment(\.colorScheme) private var scheme
     let percentageMode: UsagePercentageMode
     let now: Date
     /// M4A: the once-per-launch draw-in, keyed like the Standard rows so a layout switch never
@@ -72,7 +73,7 @@ struct CompactAccountRow: View {
                 if let persistentEmail {
                     Text(persistentEmail)
                         .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -85,7 +86,7 @@ struct CompactAccountRow: View {
             }
             if recipe.overflowCount > 0 {
                 Text("+\(recipe.overflowCount)")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                     .identityCapsule(fill: IdentityCapsuleStyle.metadataFill, horizontalPadding: 4)
                     .fixedSize()
             }
@@ -238,6 +239,8 @@ struct CompactCardHeader: View {
     /// 16pt line, 6pt to the hairline, 4pt to the first row.
     static let height: CGFloat = 26
 
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: IdentityRowMetrics.spacing) {
@@ -263,7 +266,9 @@ struct CompactCardHeader: View {
                 }
             }
             .font(.system(size: MeterSuffixColumn.size))
-            .foregroundStyle(.tertiary)
+            // B5 (DESIGN.md rule 3): only the header's words take this; the mark draws in
+            // its own original colours.
+            .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
             .frame(height: 16)
             .padding(.bottom, 6)
             .overlay(alignment: .bottom) {

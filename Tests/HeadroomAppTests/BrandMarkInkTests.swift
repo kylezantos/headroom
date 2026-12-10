@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import HeadroomCore
+import SwiftUI
 import Testing
 @testable import Headroom
 
@@ -375,5 +376,114 @@ struct MenuBarMarkRenderTests {
         #expect(off.size.width == CGFloat(MenuBarLabelGeometry.vesselWidth))
         #expect(on.size.width == CGFloat(MenuBarLabelGeometry.markBoxSize + MenuBarLabelGeometry.markVesselGap
             + MenuBarLabelGeometry.vesselWidth))
+    }
+}
+
+/// B5 (DESIGN.md rule 3): text on popover cards draws in the contrast-checked inks
+/// (`ProviderStyle.secondaryText` / `tertiaryText`, from `HeadroomWidgetColorValues`), never the
+/// system `.secondary` / `.tertiary`, which measured about 2.3:1 on a dark tile. Each view is
+/// rendered on a plain black (dark) or white (light) ground and its strongest neutral pixel is
+/// compared with the token composited on that ground. The system styles land well outside the
+/// tolerance (dark tertiary ≈0.25 against the token's ≈0.63), so a view that slides back to them
+/// fails here. Glyphs beside the text keep the system styles and are fainter than the words,
+/// so they never set the peak.
+@MainActor
+@Suite(.sharedAppState)
+struct CardTextInkTests {
+    enum Role: String { case secondary, tertiary }
+
+    private struct Sample: View {
+        let content: AnyView
+        let scheme: ColorScheme
+        var body: some View {
+            content
+                .padding(6)
+                .background(scheme == .dark ? Color.black : Color.white)
+                .environment(\.colorScheme, scheme)
+        }
+    }
+
+    /// A reference word drawn in `style` through the same renderer, so the comparison never
+    /// depends on how the renderer composites a translucent ink.
+    private static func referenceLevel(_ style: AnyShapeStyle, dark: Bool) throws -> Double {
+        try peakLevel(AnyView(Text("Hamburgefonts").font(.system(size: 11, weight: .medium)).foregroundStyle(style)),
+                      dark: dark)
+    }
+
+    private static func tokenStyle(_ role: Role, dark: Bool) -> AnyShapeStyle {
+        let scheme: ColorScheme = dark ? .dark : .light
+        return role == .secondary
+            ? AnyShapeStyle(ProviderStyle.secondaryText(scheme: scheme))
+            : AnyShapeStyle(ProviderStyle.tertiaryText(scheme: scheme))
+    }
+
+    private static func systemStyle(_ role: Role) -> AnyShapeStyle {
+        role == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary)
+    }
+
+    private static let tolerance = 0.03
+
+    /// The brightest (dark) or darkest (light) neutral pixel: the text's full-coverage ink.
+    private static func peakLevel(_ view: AnyView, dark: Bool) throws -> Double {
+        let renderer = ImageRenderer(content: Sample(content: view, scheme: dark ? .dark : .light))
+        renderer.scale = 3
+        let image = try #require(renderer.cgImage, "the sample did not render")
+        let rep = NSBitmapImageRep(cgImage: image)
+        var peak: Double = dark ? 0 : 1
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                guard let colour = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let channels = [colour.redComponent, colour.greenComponent, colour.blueComponent].map(Double.init)
+                // Brand marks are coloured; only neutral ink counts.
+                guard (channels.max() ?? 0) - (channels.min() ?? 0) < 0.08 else { continue }
+                let level = channels.reduce(0, +) / 3
+                peak = dark ? max(peak, level) : min(peak, level)
+            }
+        }
+        return peak
+    }
+
+    private static func cases() -> [(name: String, role: Role, view: AnyView)] {
+        [
+            ("setup card read chip", .secondary, AnyView(SetupCardReadChip(label: "Last read 3 hr ago"))),
+            ("Fetching usage line", .tertiary, AnyView(FetchingUsageLine(readLoading: { AccountLoadingState() }))),
+            ("manual command disclosure", .tertiary, AnyView(CodexManualCommandDisclosure())),
+            ("Compact card header", .tertiary, AnyView(CompactCardHeader(
+                providerID: .claude, providerName: "Claude", columns: [.fiveHour, .weekly],
+                percentageMode: .remaining).frame(width: 340))),
+            // An empty title, so the row's only words are the ones under test.
+            ("identity row persistent email", .tertiary, AnyView(identityRow(isStale: false, email: "kyle@example.com"))),
+            ("identity row stale chip", .secondary, AnyView(identityRow(isStale: true, email: nil))),
+        ]
+    }
+
+    private static func identityRow(isStale: Bool, email: String?) -> some View {
+        IdentityRow(
+            providerID: .claude, title: "", planLabel: nil, isMenuBarAccount: false, isStale: isStale,
+            email: email, showsPersistentEmail: email != nil, showsConnectedChip: false, showsMark: false,
+            mark: { _ in EmptyView() }, accessory: { EmptyView() }
+        )
+        .frame(width: 340)
+    }
+
+    /// The check can tell the two apart: each token sits clear of the system style it replaced.
+    @Test(arguments: [true, false])
+    func theTokensAreDistinguishableFromTheSystemStyles(_ dark: Bool) throws {
+        for role in [Role.secondary, .tertiary] {
+            let token = try Self.referenceLevel(Self.tokenStyle(role, dark: dark), dark: dark)
+            let system = try Self.referenceLevel(Self.systemStyle(role), dark: dark)
+            #expect(abs(token - system) > 3 * Self.tolerance,
+                    "\(role.rawValue) (\(dark ? "dark" : "light")): token \(token), system \(system)")
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func cardTextDrawsInTheCheckedInks(_ dark: Bool) throws {
+        for sample in Self.cases() {
+            let measured = try Self.peakLevel(sample.view, dark: dark)
+            let expected = try Self.referenceLevel(Self.tokenStyle(sample.role, dark: dark), dark: dark)
+            #expect(abs(measured - expected) < Self.tolerance,
+                    "\(sample.name) (\(dark ? "dark" : "light")): ink \(measured), \(sample.role.rawValue) token \(expected)")
+        }
     }
 }

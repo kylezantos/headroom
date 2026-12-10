@@ -885,7 +885,8 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     second consecutive prompt confirms signed-out. Once confirmed, the account is signed out,
     sticky for timer polls and across relaunches; any user request (launch, Refresh, Check Now,
     Try Again, the check after the sign-in handoff) reads again. The shim holds only while `agy`
-    finds `open` through `PATH` (BUGS.md). Never add a routine path that spawns `agy` while signed
+    finds `open` through `PATH` (BUGS.md). If the link cannot be made, the read fails as
+    transient and `agy` is not started (#270). Never add a routine path that spawns `agy` while signed
     out, and never probe it with an isolated empty `HOME`.
   - Signed out only from that marker. Everything else unmatched, including an `ERROR` result
     that says authentication failed, is transient.

@@ -682,6 +682,17 @@ struct AntigravityUsageSourceProcessTests {
         #expect(contents.isEmpty)
     }
 
+    /// With no `open` link a sign-in prompt would open a browser tab, so nothing spawns (#270).
+    @Test func aProbeRefusesToSpawnWhenTheNoBrowserShimCannotBePrepared() async throws {
+        let fake = try FakeAgy(privateScript: true)
+        defer { fake.remove() }
+        let source = fake.source()
+        let noBrowserDir = await source.noBrowserBinDirectoryPath
+        try Data("blocker".utf8).write(to: URL(fileURLWithPath: noBrowserDir))
+        #expect(await source.capture() == .failed(.transient(.spawnFailed)))
+        #expect(fake.argv.isEmpty)
+    }
+
     /// `agy`'s `keyringAuth` falls into interactive OAuth when a stored-token refresh stalls past
     /// its 10 s timeout even while Keychain is still signed in. After a live reading, a single
     /// routine-poll sign-in prompt stays transient and recovers automatically on the next poll.

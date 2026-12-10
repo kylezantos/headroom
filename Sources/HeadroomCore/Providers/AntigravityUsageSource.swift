@@ -636,11 +636,12 @@ public actor AntigravityCLIUsageSource: AntigravityUsageSource {
         home.environment.forEach { environment[$0.key] = $0.value }
         environment["BROWSER"] = Self.nonInteractiveBrowser
         environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = Self.disableAutoUpdateValue
-        if let noBrowserDir = prepareNoBrowserBinDirectory() {
-            environment["PATH"] = "\(noBrowserDir):\(loginPath)"
-        } else {
-            environment["PATH"] = loginPath
+        // Without the `open` link a keyring timeout or a sign-out opens a browser sign-in tab
+        // from a background poll (#259), so a missed reading is the better failure (#270).
+        guard let noBrowserDir = prepareNoBrowserBinDirectory() else {
+            return .failed(.transient(.spawnFailed))
         }
+        environment["PATH"] = "\(noBrowserDir):\(loginPath)"
         var preparedWorkingDirectory = false
 
         let key = Self.executableKey(for: executable)

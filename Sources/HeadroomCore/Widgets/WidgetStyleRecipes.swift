@@ -283,6 +283,13 @@ public struct WidgetStyleRecipe: Sendable, Equatable {
     /// R14: the API spend strip and the "Updated N ago" footer are large-only.
     public let showsSpend: Bool
     public let showsFooter: Bool
+    /// B7 (R9): the time large's "From Mac · N ago" / "Updated N ago" footer counts from. On
+    /// the phone, the oldest observation among the windows the widget lays out with a number
+    /// (live or retained), because the Mac rewrites the publish time on every heartbeat and a
+    /// two-hour-old retained row would otherwise sit under "just now". The publish time when
+    /// no such window carries one. The Mac host keeps its own export time: it has no heartbeat,
+    /// and its 120-minute dim rule is measured against that time.
+    public let footerAnchor: Date
     /// U13 (KTD15): the freshness rules applied to every window above. While dimmed, the
     /// dimmed sentence takes the place of the footer and the spend strip.
     public let freshness: WidgetFreshnessTreatment
@@ -311,6 +318,9 @@ public struct WidgetStyleRecipe: Sendable, Equatable {
             shown = [pick]
         }
         providers = shown
+        footerAnchor = freshness.host == .phone
+            ? Self.oldestShownReading(shown) ?? envelope.generatedAt
+            : envelope.generatedAt
 
         if style == .tightestFirst, family == .large {
             let rows = WidgetProviderSelection.rankedRows(from: shown)
@@ -359,6 +369,12 @@ public struct WidgetStyleRecipe: Sendable, Equatable {
                 )
             }
             : []
+    }
+
+    /// B7: the oldest observation among the shown providers' windows that print a number. A
+    /// window hidden past its reset is already unavailable here, so it never counts.
+    private static func oldestShownReading(_ providers: [WidgetStyleProviderRecipe]) -> Date? {
+        providers.flatMap(\.windows).filter(\.hasDisplayValue).compactMap(\.observedAt).min()
     }
 
     /// Whether a window prints a countdown under the hero (`WidgetWindowText.countdown`).

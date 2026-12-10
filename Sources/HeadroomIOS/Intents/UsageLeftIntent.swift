@@ -28,16 +28,20 @@ struct UsageLeftIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<UsageLeftEntity> & ProvidesDialog {
         // KTD18: a locked phone's answer omits account titles.
-        let isProtectedDataAvailable = await MainActor.run { UIApplication.shared.isProtectedDataAvailable }
+        // B6: the phone's own display choices (Match my Mac and its Spark switch), from the
+        // app's store, which the intent can read because it runs in the app process.
+        let (isProtectedDataAvailable, display) = await MainActor.run {
+            (UIApplication.shared.isProtectedDataAvailable, PhoneDisplayPreferencesStore.app.preferences)
+        }
         let now = Date()
         let demo = UsageLeftDemo.snapshot(now: now)
         // KTD21: the demo snapshot is returned before iCloud or any cache is touched.
         let snapshot = CompanionPhoneSnapshotSource.production(demo: { demo }).load()
         let answer = UsageAnswerComposer.answer(
             for: provider.providerID, in: snapshot,
-            context: UsageAnswerContext(
+            context: .phone(
                 now: now, isProtectedDataAvailable: isProtectedDataAvailable,
-                isSampleData: demo != nil))
+                isSampleData: demo != nil, snapshot: snapshot, display: display))
         return .result(value: UsageLeftEntity(answer), dialog: IntentDialog("\(answer.dialog)"))
     }
 }

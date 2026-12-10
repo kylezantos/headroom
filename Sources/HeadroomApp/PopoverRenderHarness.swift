@@ -37,6 +37,30 @@ enum PopoverRenderHarness {
                             } else { failedPaths.append(url.path) }
                         }
                     }
+                    // B4: the launch-at-login help lines. Needs-approval comes through the
+                    // open-time read; a failure only follows a toggle, so it is posed by
+                    // applying one against a failing fake.
+                    let translocated = URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/ABC/d/Headroom.app")
+                    let installed = URL(fileURLWithPath: "/Applications/Headroom.app")
+                    let failing = RenderLaunchAtLogin(status: .notRegistered, failsToRegister: true)
+                    var failedMove = LaunchAtLoginSwitchState(status: .notRegistered)
+                    failedMove.apply(requested: true, control: failing, bundleURL: translocated)
+                    var failedRetry = LaunchAtLoginSwitchState(status: .notRegistered)
+                    failedRetry.apply(requested: true, control: failing, bundleURL: installed)
+                    let poses: [(String, any LaunchAtLoginControlling, LaunchAtLoginSwitchState?)] = [
+                        ("needsApproval", RenderLaunchAtLogin(status: .requiresApproval), nil),
+                        ("failedMove", failing, failedMove),
+                        ("failedRetry", failing, failedRetry),
+                    ]
+                    for (poseName, control, pose) in poses {
+                        let url = outDir.appendingPathComponent("settings-general-launch-\(poseName)-\(dark ? "dark" : "light").png")
+                        if await renderSettings(
+                            pane: .general, percentageMode: .remaining, dark: dark,
+                            launchControl: control, launchAtLoginPose: pose, to: url
+                        ) {
+                            print("✓ \(url.path)")
+                        } else { failedPaths.append(url.path) }
+                    }
                 }
                 for path in failedPaths { print("✗ Failed to render \(path)") }
                 exit(failedPaths.isEmpty ? 0 : 1)
@@ -634,6 +658,8 @@ enum PopoverRenderHarness {
         menuBarFullValues: Bool = false,
         notifications: NotificationsRenderState = .firstOpen,
         softwareUpdates: SoftwareUpdateControlling = DisabledSoftwareUpdateController(),
+        launchControl: any LaunchAtLoginControlling = RenderLaunchAtLogin(status: .notRegistered),
+        launchAtLoginPose: LaunchAtLoginSwitchState? = nil,
         to url: URL
     ) async -> Bool {
         // L9A retired the per-pane window heights; the harness captures every pane at
@@ -757,6 +783,9 @@ enum PopoverRenderHarness {
             // The unsigned debug binary's Keychain reads raise a SecurityAgent prompt that
             // blocks the whole run; the diagnostic never needs real keys.
             credentialStore: CredentialStore(apiKeyStore: DemoAPIKeyStore()),
+            // B4: never the real login-item registry from a render.
+            launchControl: launchControl,
+            launchAtLoginPose: launchAtLoginPose,
             notificationClient: notifications.client,
             frameHeightOverride: height
         )

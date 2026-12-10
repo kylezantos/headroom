@@ -251,11 +251,19 @@ public enum AccountStorage {
     /// Cancel the current generation before removing its files. The tombstone remains
     /// until a successor is safely staged, so a late wrapper completion stays ignored
     /// across app relaunches. This never terminates the external Terminal process.
+    ///
+    /// B8: a wrapper that already claimed the generation keeps its PID line. The wrapper's
+    /// own exit removes it, so while it remains it is the only evidence that the official
+    /// CLI may still write into the account's folder (`cancelledHandoffIsRunning`).
     public static func clearSetupCompletionMarkers(_ marker: SetupCompletionMarker) {
         let generation = parseGenerationState(marker: marker)?.generation ?? "legacy"
         try? writeGenerationState(.cancelled(generation), marker: marker)
         if generation != "legacy" {
-            removeGeneratedMarkers(marker, generation: generation)
+            removeGeneratedMarkers(
+                marker,
+                generation: generation,
+                keepingClaimedPending: true
+            )
         }
         try? FileManager.default.removeItem(atPath: marker.pendingPath)
         try? FileManager.default.removeItem(atPath: marker.completedPath)
@@ -379,11 +387,32 @@ public enum AccountStorage {
             if isLegacy { try? manager.removeItem(atPath: pendingPath) }
             return false
         case .active(_, _, _, let pid):
-            if kill(pid, 0) == 0 || errno == EPERM { return true }
-            guard errno == ESRCH else { return true }
+            if processMayBeRunning(pid) { return true }
             if isLegacy { try? manager.removeItem(atPath: pendingPath) }
             return false
         }
+    }
+
+    /// B8: whether a handoff Headroom stopped waiting for may still be running in Terminal.
+    /// Stop Waiting cancels the generation but cannot close the window, so the wrapper that
+    /// claimed it can still finish a sign-in into the account's folder. True only while that
+    /// wrapper's PID line is on disk and the process is not provably gone. Like the active
+    /// check, a recycled PID after a wrapper killed without its exit trap fails closed.
+    public static func cancelledHandoffIsRunning(marker: SetupCompletionMarker) -> Bool {
+        guard case .cancelled(let generation) = parseGenerationState(marker: marker),
+              isMarkerGeneration(generation),
+              case .active(_, _, let owner, let pid)? = parsePendingMarker(
+                  atPath: generatedPendingPath(marker, generation: generation)
+              ),
+              owner == generation
+        else { return false }
+        return processMayBeRunning(pid)
+    }
+
+    /// Unknown `kill` errors fail closed: only `ESRCH` proves the process is gone.
+    private static func processMayBeRunning(_ pid: Int32) -> Bool {
+        if kill(pid, 0) == 0 { return true }
+        return errno != ESRCH
     }
 
     /// R2M12: when the current handoff started, so a wait restored after a relaunch can keep
@@ -661,12 +690,23 @@ public enum AccountStorage {
 
     private static func removeGeneratedMarkers(
         _ marker: SetupCompletionMarker,
-        generation: String
+        generation: String,
+        keepingClaimedPending: Bool = false
     ) {
         guard isMarkerGeneration(generation) else { return }
-        try? FileManager.default.removeItem(
-            atPath: generatedPendingPath(marker, generation: generation)
-        )
+        let pendingPath = generatedPendingPath(marker, generation: generation)
+        let isClaimed: Bool
+        if keepingClaimedPending,
+           case .active(_, _, let owner, let pid)? = parsePendingMarker(atPath: pendingPath),
+           owner == generation,
+           processMayBeRunning(pid) {
+            isClaimed = true
+        } else {
+            isClaimed = false
+        }
+        if !isClaimed {
+            try? FileManager.default.removeItem(atPath: pendingPath)
+        }
         try? FileManager.default.removeItem(
             atPath: generatedCompletedPath(marker, generation: generation)
         )
@@ -776,7 +816,9 @@ public enum AccountStorage {
             pendingPath: url.appendingPathComponent(".headroom-setup-pending").path,
             completedPath: url.appendingPathComponent(".headroom-setup-complete").path
         )
-        guard !setupHandoffIsActive(marker: marker) else {
+        guard !setupHandoffIsActive(marker: marker),
+              !cancelledHandoffIsRunning(marker: marker)
+        else {
             throw AccountStorageOperationError.setupActive
         }
         try FileManager.default.removeItem(at: url)

@@ -139,6 +139,134 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: accountURL.path))
     }
 
+    /// B8: Stop Waiting cancels the generation but cannot close Terminal. While the wrapper
+    /// that claimed it still runs, the account's folder is not deleted, for every provider's
+    /// folder shape; once the wrapper's exit removes its PID line, or the process is gone,
+    /// removal goes ahead. Stop Waiting itself still reads as no open handoff.
+    @Test func removalWaitsForACancelledWrapperThatIsStillRunning() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-cancelled-wrapper-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for provider in [ProviderID.claude, .codex, .grok, .opencode, .antigravity] {
+            let account = ProviderAccount(id: AccountID("added"), providerID: provider, label: "Added")
+            let accountURL = try AccountStorage.ensureDirectories(for: account, baseDirectoryURL: root)
+            let marker = SetupCompletionMarker(
+                pendingPath: accountURL.appendingPathComponent(".headroom-setup-pending").path,
+                completedPath: accountURL.appendingPathComponent(".headroom-setup-complete").path
+            )
+            let generation = try AccountStorage.prepareSetupCompletionMarker(marker)
+            let pendingURL = URL(fileURLWithPath: AccountStorage.generatedPendingPath(marker, generation: generation))
+            // The wrapper claims the generation with its PID; this test process stands in
+            // for a wrapper that is still running.
+            try Data("setup:standard:\(generation):\(getpid())\n".utf8).write(to: pendingURL)
+
+            AccountStorage.clearSetupCompletionMarkers(marker)
+            #expect(!AccountStorage.setupHandoffIsActive(marker: marker), "\(provider)")
+            #expect(AccountStorage.cancelledHandoffIsRunning(marker: marker), "\(provider)")
+            #expect(throws: (any Error).self, "\(provider)") {
+                try AccountStorage.removeDirectories(for: account, baseDirectoryURL: root)
+            }
+            #expect(FileManager.default.fileExists(atPath: accountURL.path), "\(provider)")
+
+            // The wrapper's exit trap removes its PID line.
+            try FileManager.default.removeItem(at: pendingURL)
+            #expect(!AccountStorage.cancelledHandoffIsRunning(marker: marker), "\(provider)")
+            try AccountStorage.removeDirectories(for: account, baseDirectoryURL: root)
+            #expect(!FileManager.default.fileExists(atPath: accountURL.path), "\(provider)")
+        }
+    }
+
+    /// B8: a cancelled wrapper whose process is gone (killed without its exit trap) or that
+    /// never claimed the generation does not hold removal, and a claimed line for a dead
+    /// process is not kept by the cancellation.
+    @Test func cancelledWrapperThatIsGoneOrNeverStartedDoesNotHoldRemoval() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-cancelled-gone-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dead = ProviderAccount(id: AccountID("dead"), providerID: .codex, label: "Dead")
+        let deadURL = try AccountStorage.ensureDirectories(for: dead, baseDirectoryURL: root)
+        let deadMarker = SetupCompletionMarker(
+            pendingPath: deadURL.appendingPathComponent(".headroom-setup-pending").path,
+            completedPath: deadURL.appendingPathComponent(".headroom-setup-complete").path
+        )
+        let deadGeneration = try AccountStorage.prepareSetupCompletionMarker(deadMarker)
+        let deadPending = URL(fileURLWithPath: AccountStorage.generatedPendingPath(deadMarker, generation: deadGeneration))
+        try Data("setup:standard:\(deadGeneration):2147483647\n".utf8).write(to: deadPending)
+        AccountStorage.clearSetupCompletionMarkers(deadMarker)
+        #expect(!FileManager.default.fileExists(atPath: deadPending.path))
+        #expect(!AccountStorage.cancelledHandoffIsRunning(marker: deadMarker))
+        try AccountStorage.removeDirectories(for: dead, baseDirectoryURL: root)
+        #expect(!FileManager.default.fileExists(atPath: deadURL.path))
+
+        // Terminal never ran the script: the opening line is not a running wrapper.
+        let opening = ProviderAccount(id: AccountID("opening"), providerID: .grok, label: "Opening")
+        let openingURL = try AccountStorage.ensureDirectories(for: opening, baseDirectoryURL: root)
+        let openingMarker = SetupCompletionMarker(
+            pendingPath: openingURL.appendingPathComponent(".headroom-setup-pending").path,
+            completedPath: openingURL.appendingPathComponent(".headroom-setup-complete").path
+        )
+        _ = try AccountStorage.prepareSetupCompletionMarker(openingMarker)
+        AccountStorage.clearSetupCompletionMarkers(openingMarker)
+        #expect(!AccountStorage.cancelledHandoffIsRunning(marker: openingMarker))
+        try AccountStorage.removeDirectories(for: opening, baseDirectoryURL: root)
+        #expect(!FileManager.default.fileExists(atPath: openingURL.path))
+
+        // A line claimed by a different generation is not this cancellation's wrapper.
+        let other = ProviderAccount(id: AccountID("other"), providerID: .claude, label: "Other")
+        let otherURL = try AccountStorage.ensureDirectories(for: other, baseDirectoryURL: root)
+        let otherMarker = SetupCompletionMarker(
+            pendingPath: otherURL.appendingPathComponent(".headroom-setup-pending").path,
+            completedPath: otherURL.appendingPathComponent(".headroom-setup-complete").path
+        )
+        let otherGeneration = try AccountStorage.prepareSetupCompletionMarker(otherMarker)
+        let stranger = String(repeating: "a", count: 32)
+        try Data("setup:standard:\(stranger):\(getpid())\n".utf8).write(
+            to: URL(fileURLWithPath: AccountStorage.generatedPendingPath(otherMarker, generation: otherGeneration))
+        )
+        AccountStorage.clearSetupCompletionMarkers(otherMarker)
+        #expect(!AccountStorage.cancelledHandoffIsRunning(marker: otherMarker))
+    }
+
+    /// B8: removing an added account never reaches past its own folder: a built-in account
+    /// is never touched, and an account folder that is a symlink is removed as a link, never
+    /// followed into its target, even with a cancelled handoff on record.
+    @Test func cancelledHandoffRemovalStaysInsideTheAccountFolder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-cancelled-scope-\(UUID().uuidString)", isDirectory: true)
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-cancelled-outside-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let sentinel = outside.appendingPathComponent("auth.json")
+        try Data("keep".utf8).write(to: sentinel)
+
+        AccountStorage.clearSetupCompletionMarkers(SetupCompletionMarker(
+            pendingPath: outside.appendingPathComponent(".headroom-setup-pending").path,
+            completedPath: outside.appendingPathComponent(".headroom-setup-complete").path
+        ))
+        try AccountStorage.removeDirectories(for: .builtIn(for: .codex), baseDirectoryURL: root)
+        #expect(FileManager.default.fileExists(atPath: sentinel.path))
+
+        let linked = ProviderAccount(id: AccountID("linked"), providerID: .codex, label: "Linked")
+        let linkURL = AccountStorage.accountDirectoryURL(for: linked, baseDirectoryURL: root)
+        try FileManager.default.createDirectory(at: linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: outside)
+        try AccountStorage.removeDirectories(for: linked, baseDirectoryURL: root)
+        #expect(FileManager.default.fileExists(atPath: sentinel.path))
+
+        // An odd id is one encoded component under the provider folder.
+        let odd = ProviderAccount(id: AccountID("../.."), providerID: .codex, label: "Odd")
+        let oddURL = try AccountStorage.ensureDirectories(for: odd, baseDirectoryURL: root)
+        #expect(oddURL.deletingLastPathComponent().lastPathComponent == "codex")
+        #expect(oddURL.path.hasPrefix(root.path))
+        try AccountStorage.removeDirectories(for: odd, baseDirectoryURL: root)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("codex").path))
+        #expect(FileManager.default.fileExists(atPath: sentinel.path))
+    }
+
     @Test func abandonedOpeningMarkerExpiresWithoutWeakeningUnknownMarkers() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("headroom-marker-\(UUID().uuidString)", isDirectory: true)

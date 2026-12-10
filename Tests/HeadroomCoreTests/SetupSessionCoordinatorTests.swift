@@ -260,6 +260,61 @@ import Testing
         #expect(coordinator.state(for: account.key) == .cancelled)
     }
 
+    /// B8: a removal refused while the Terminal sign-in is open takes the blocked state, so
+    /// both surfaces print the refusal, and closing the window verifies as usual.
+    @Test func removalRefusalHoldsOnlyAnOpenHandoffAndVerifiesWhenItEnds() async {
+        let harness = SetupCoordinatorHarness()
+        let coordinator = harness.makeCoordinator()
+        let account = ProviderAccount(id: AccountID("grok-extra"), providerID: .grok, label: "Work", isBuiltIn: false)
+
+        #expect(!coordinator.refuseRemovalWhileHandoffOpen(account.key))
+        #expect(coordinator.state(for: account.key) == .idle)
+
+        coordinator.begin(for: account)
+        await settleTasks()
+        #expect(coordinator.state(for: account.key) == .waiting(attempt: 0))
+        #expect(coordinator.refuseRemovalWhileHandoffOpen(account.key))
+        #expect(coordinator.state(for: account.key) == .blockedByOpenHandoff)
+
+        coordinator.handoffDidEnd(account.key, completion: .failed)
+        #expect(coordinator.state(for: account.key) == .verifying)
+        #expect(!coordinator.refuseRemovalWhileHandoffOpen(account.key))
+        #expect(coordinator.state(for: account.key) == .verifying)
+    }
+
+    /// B8 (audit finding 4): cancelling a preparation does not stop the staging it awaits, so
+    /// a removal waits until that staging has ended before it deletes anything.
+    @Test func removalWaitsForAPreparationItCancelled() async {
+        let harness = SetupCoordinatorHarness()
+        harness.suspendPreparation = true
+        let coordinator = harness.makeCoordinator()
+        let account = ProviderAccount(id: AccountID("claude-extra"), providerID: .claude, label: "Work", isBuiltIn: false)
+
+        coordinator.begin(for: account)
+        await settleTasks()
+        #expect(coordinator.state(for: account.key) == .preparing)
+        coordinator.forceCancel(account.key)
+        coordinator.markRemoving(account.key)
+
+        var finished = false
+        let waiter = Task { @MainActor in
+            await coordinator.waitForAbandonedPreparations(for: account.key)
+            finished = true
+        }
+        await settleTasks()
+        #expect(!finished)
+
+        harness.resumePreparation()
+        await waiter.value
+        #expect(finished)
+        #expect(harness.discardCalls == [account.key])
+        #expect(harness.openCalls.isEmpty)
+        #expect(coordinator.state(for: account.key) == .removing)
+
+        // Nothing left to wait for: a second wait returns at once.
+        await coordinator.waitForAbandonedPreparations(for: account.key)
+    }
+
     @Test func forceCancelOpenHandoffClearsRefusalAndReleasesLoginSlot() async {
         let harness = SetupCoordinatorHarness()
         let coordinator = harness.makeCoordinator()

@@ -1183,6 +1183,16 @@ Deferred from the Claude sign-in handoff fix.
   in app state. The official CLI process can still outlive force-cancel and write into its
   config home until the user closes Terminal; legacy homes also remain. Investigate those two
   residual sources before garbage-collecting homes absent from `providerAccounts.v1`.
+  - B8 (2026-12-08) closed the removal half: removal is refused while the coordinator holds the
+    handoff open or a cancelled wrapper's PID line is still on disk, and a removal during
+    Preparing waits for staging. Left open: (1) staging a new sign-in for the same account while
+    a cancelled wrapper still runs supersedes its PID line, so a later removal no longer sees the
+    old window; (2) a cancelled wrapper killed without its exit trap leaves its PID line, and a
+    recycled PID then refuses removal until that process ends (fails closed, same gap as the
+    active check); (3) the Stop Waiting dialog for a never-signed-in extra still says "Headroom
+    stops waiting and removes X" when the removal will be refused because Terminal is open, and
+    needs a copy decision. A sweep of unregistered homes is still unsafe while `swift run` keeps
+    its registry in another defaults domain but shares the `Accounts/` folder.
 
 ## Stop-tracking / duplicate-badge review residuals (2026-08-14)
 

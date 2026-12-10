@@ -320,7 +320,18 @@ is always a Terminal handoff to the official CLI
 through the account-scoped `SetupSessionCoordinator` — the OAuth
 constraint above applies to every account. An abandoned handoff can be force-cancelled with
 **Stop waiting**: Headroom clears its durable markers and releases the coordinator slot, while
-the user remains responsible for closing the still-visible Terminal process. Every visible
+the user remains responsible for closing the still-visible Terminal process. **Removing an
+added account never deletes its folder under a running sign-in (B8, Dec 2026).** While the
+coordinator holds the handoff open, removal (Stop Waiting's Remove Account included) is refused
+and the session goes to `.blockedByOpenHandoff`, which reads "Finish or stop the sign-in in
+Terminal first"; the refusal clears when the window closes. That covers every provider, since
+every handoff's wrapper records its PID, whatever the waiting policy. After Stop waiting,
+the cancelled generation keeps the wrapper's PID line until the wrapper's own exit removes it,
+and `AccountStorage.cancelledHandoffIsRunning` refuses the delete while it is there. A removal
+during Preparing waits for the cancelled staging to end (`waitForAbandonedPreparations`). No
+sweep of unregistered homes exists: an unbundled `swift run` keeps its registry in another
+defaults domain but shares the `Accounts/` folder, so a sweep there would delete the app's
+real homes. Every visible
 **built-in** row can also **Sign Out & Set Up Again**; that reset targets the CLI's default
 config, so changing its login is machine-wide (including Terminal), and old/mid-handoff usage
 is generation-rejected until a fresh post-handoff capture arrives.

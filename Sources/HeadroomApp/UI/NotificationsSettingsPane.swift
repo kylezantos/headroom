@@ -18,7 +18,7 @@ struct NotificationsPanePresentation: Equatable {
     static let rulesHelpEmpty = "With no reminders, nothing is sent. The switch stays on so your choices are kept."
     /// D3 (Kyle, 2026-12-08): Applies to names its three kinds with one noun, "limits".
     static let weeklyScopeTitle = "Weekly limits"
-    static let billingPeriodScopeTitle = "Monthly limits"
+    static let billingPeriodScopeTitle = "Billing-period limits"
     static let fiveHourScopeTitle = "5-hour limits"
     static let appliesToHelp =
         "5-hour limits reset too often for most people to want a reminder. A reminder skips any limit shorter than its timing."
@@ -72,7 +72,7 @@ struct NotificationsPanePresentation: Equatable {
     }
 }
 
-/// CA-F1 (SET-08): the providers the "Monthly limits" box (D3, was "Billing periods") governs, derived with the same
+/// CA-F1 (SET-08): the providers the "Billing-period limits" box (D3, was "Billing periods") governs, derived with the same
 /// rule that routes a reminder (`UseItUpEvaluator.scope`), so the hint can never disagree with
 /// what fires. The old literal "Grok, Cursor" missed Copilot, and would have missed the next
 /// provider that bills by period too.
@@ -386,7 +386,7 @@ struct NotificationsSettingsPane: View {
     }
 }
 
-/// R7: the provider hint beside Monthly limits (`BillingPeriodScopeHint`). A checkbox greys its own title when
+/// R7: the provider hint beside Billing-period limits (`BillingPeriodScopeHint`). A checkbox greys its own title when
 /// disabled but not a custom view in its label, so without this the hint read darker than
 /// the label it qualifies whenever the rules were dimmed.
 private struct ScopeHint: View {

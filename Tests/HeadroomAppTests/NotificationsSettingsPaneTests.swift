@@ -119,7 +119,7 @@ struct NotificationsSettingsPaneTests {
     /// "your choices are kept".
     @Test func appliesToUsesOneNoun() {
         #expect(NotificationsPanePresentation.weeklyScopeTitle == "Weekly limits")
-        #expect(NotificationsPanePresentation.billingPeriodScopeTitle == "Monthly limits")
+        #expect(NotificationsPanePresentation.billingPeriodScopeTitle == "Billing-period limits")
         #expect(NotificationsPanePresentation.fiveHourScopeTitle == "5-hour limits")
         #expect(NotificationsPanePresentation.appliesToHelp
             == "5-hour limits reset too often for most people to want a reminder. A reminder skips any limit shorter than its timing.")

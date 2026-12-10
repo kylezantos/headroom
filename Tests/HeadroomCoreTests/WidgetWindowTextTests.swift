@@ -37,21 +37,35 @@ struct WidgetWindowTextTests {
 
     @Test func anUnavailableWindowSpeaksNoValueAndNoReset() {
         let spoken = WidgetWindowText.accessibilityValue(unavailable, providerIsLive: true, now: F.now)
-        #expect(spoken == "unavailable")
+        // Audit C2 (CA-P4): never observed, so "no reading yet"; a reading that aged out
+        // carries its observation and says "no current reading".
+        #expect(spoken == "no reading yet")
         #expect(!spoken.contains("percent"))
         #expect(!spoken.contains("low"))
+        let agedOut = WidgetWindowSummary(
+            kind: .weekly, label: "Weekly", percentRemaining: 9, resetSchedule: .scheduled(F.now),
+            resetLabel: nil, observedAt: F.now.addingTimeInterval(-3_600), severity: .critical,
+            freshness: .unavailable(since: F.now))
+        #expect(WidgetWindowText.accessibilityValue(agedOut, providerIsLive: true, now: F.now) == "no current reading")
     }
 
     @Test func aStaleWindowIsLastKnownAndNeverLow() {
         let stale = F.window(.weekly, label: "Weekly", percent: 9, freshness: .stale(observedAt: F.now))
         let spoken = WidgetWindowText.accessibilityValue(stale, providerIsLive: true, now: F.now)
-        #expect(spoken == "9 percent left, last known, Resets in 3h")
+        // Audit C2 (CA-P3): the meter's own "Last read" words, with the age.
+        #expect(spoken == "9 percent left, last read just now, Resets in 3h")
+        let older = F.window(.weekly, label: "Weekly", percent: 9, freshness: .stale(observedAt: F.now.addingTimeInterval(-14 * 60)))
+        #expect(WidgetWindowText.accessibilityValue(older, providerIsLive: true, now: F.now)
+            == "9 percent left, last read 14 min ago, Resets in 3h")
     }
 
     @Test func aWindowOfANonLiveProviderNeedsAttentionAndIsNeverLow() {
         let critical = F.window(.weekly, label: "Weekly", percent: 9)
         let spoken = WidgetWindowText.accessibilityValue(critical, providerIsLive: false, now: F.now)
-        #expect(spoken == "9 percent left, provider needs attention, Resets in 3h")
+        // Audit C2: the phone's sentence, naming the provider when the caller knows it.
+        #expect(spoken == "9 percent left, needs attention on your Mac, Resets in 3h")
+        #expect(WidgetWindowText.accessibilityValue(critical, providerIsLive: false, providerName: "Codex", now: F.now)
+            == "9 percent left, Codex needs attention on your Mac, Resets in 3h")
     }
 
     @Test func aLiveCriticalWindowIsLow() {
@@ -95,6 +109,6 @@ struct WidgetWindowTextTests {
 
         let silent = F.provider("claude", "Claude", freshness: .stale(message: "", needsAttention: true), [])
         let silentRecipe = F.recipe(.nestedMeter, .large, [silent]).providers[0]
-        #expect(WidgetWindowText.providerAccessibility(silentRecipe, now: F.now) == "provider needs attention")
+        #expect(WidgetWindowText.providerAccessibility(silentRecipe, now: F.now) == "Claude needs attention on your Mac")
     }
 }

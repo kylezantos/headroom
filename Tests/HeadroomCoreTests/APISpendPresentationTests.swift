@@ -339,10 +339,68 @@ struct APISpendPresentationTests {
             // CA-P3: no capture time to date it, so it says so plainly.
             #expect(status.badge == "Not refreshed")
             #expect(status.tone == .neutral)
-            #expect(status.message == reason.message)
+            // Audit B1: the sentence comes from the typed case, never the reason's message.
+            #expect(status.message != reason.message)
             // Transient staleness is not a Mac-only fix — the next poll may clear it.
             #expect(status.remoteHint == nil)
         }
+    }
+
+    /// Audit B1: the HTTP client's diagnostics ("No HTTP response", "Network unavailable",
+    /// "Service error (503)") and the providers' internal notes never reach a row. The
+    /// sentence is decided by the typed case alone, named by the vendor the row shows.
+    @Test func retryableRowsSayOneCoreSentencePerCause() {
+        let network: [FailureReason] = [
+            .transient("No HTTP response"), .transient("Network unavailable"),
+            .transient("Service error (503)"), .transient("Anthropic cost report cancelled"),
+        ]
+        for reason in network {
+            #expect(APISpendPresentation.rowStatus(
+                freshness: .stale(reason), providerID: .claude, displayName: "Anthropic API"
+            ).message == "Couldn’t reach Anthropic. Headroom tries again on its next check.")
+        }
+        #expect(APISpendPresentation.rowStatus(
+            freshness: .stale(.decode("Couldn’t read OpenAI cost response")), providerID: .codex,
+            displayName: "OpenAI API"
+        ).message == "OpenAI had a problem. Headroom tries again on its next check.")
+        #expect(APISpendPresentation.rowStatus(
+            freshness: .stale(.decode("Couldn’t read xAI prepaid balance")), providerID: .grok,
+            displayName: "xAI API", kind: .balance
+        ).message == "xAI had a problem. Headroom tries again on its next check.")
+        // Cursor's on-demand row names the company, not the wire name.
+        #expect(APISpendPresentation.retryMessage(
+            for: .transient("Network unavailable"), displayName: "Cursor on-demand"
+        ) == "Couldn’t reach Cursor. Headroom tries again on its next check.")
+        // Cursor's real retryable states are typed outcomes, which keep their own Core copy.
+        #expect(APISpendPresentation.rowStatus(
+            freshness: .stale(.providerSetup(.cursorTransientCapture)), providerID: .cursor,
+            displayName: "Cursor on-demand"
+        ).message == "Couldn’t read Cursor usage. Headroom tries again on its next check.")
+        // Key problems keep their own sentences.
+        #expect(APISpendPresentation.retryMessage(
+            for: .needsReauth("Anthropic admin key rejected"), displayName: "Anthropic API") == nil)
+    }
+
+    /// Audit B1: the Mac widget prints a retryable spend row's message as is, so the
+    /// projector writes the same typed sentence the popover shows.
+    @Test func macWidgetSpendRowCarriesTheTypedSentence() {
+        let envelope = WidgetSnapshotProjector.project(
+            snapshots: [:], providerOrder: [], displayNames: [:], renewalDate: { _ in nil },
+            widgetsEnabled: true,
+            apiSpendSnapshots: [
+                .claude: .stale(
+                    providerID: .claude, displayName: "Anthropic API", periodLabel: "September",
+                    reason: .transient("Service error (503)")),
+            ],
+            apiSpendProviderOrder: [.claude])
+        let spend = envelope.apiSpendProviders[0]
+        #expect(spend.freshness == .stale(
+            message: "Couldn’t reach Anthropic. Headroom tries again on its next check.",
+            needsAttention: false))
+        #expect(APISpendPresentation.rowStatus(
+            freshness: spend.freshness, attention: spend.attention, providerID: .claude,
+            displayName: spend.displayName
+        ).message == "Couldn’t reach Anthropic. Headroom tries again on its next check.")
     }
 
     @Test func pendingAndLiveRowsCarryNoBadge() {

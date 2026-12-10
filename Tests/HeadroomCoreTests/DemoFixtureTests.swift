@@ -357,7 +357,10 @@ struct DemoFixtureTests {
         #expect(WidgetWindowText.percent(summary) == "—")
         let spoken = WidgetWindowText.accessibilityValue(summary, providerIsLive: true, now: Date())
         #expect(!spoken.contains("100"))
-        #expect(spoken.contains("unavailable"))
+        // Audit C2: the projector dates the row with its capture, so it speaks the phone's
+        // visible label for the same summary.
+        #expect(spoken.contains("no current reading"))
+        #expect(!spoken.contains("unavailable"))
 
         // The widget style fixture poses the same state for the render sweep.
         let fixtureRow = try #require(DemoScreenshotData.styleFixture("copilotNoReading", now: Date())?

@@ -60,6 +60,12 @@ public enum CompanionSpendAttention: String, Codable, Equatable, Sendable, CaseI
 public enum CompanionAttentionCopy {
     public static let generic = "Needs attention on your Mac"
 
+    /// The generic sentence naming its provider ("Codex needs attention on your Mac"), for
+    /// widget and Lock Screen VoiceOver (audit C2).
+    public static func generic(providerName: String) -> String {
+        "\(providerName) needs attention on your Mac"
+    }
+
     public static func account(_ attention: CompanionAttention?) -> String {
         switch attention {
         case .signInRequired: "Sign in on your Mac"

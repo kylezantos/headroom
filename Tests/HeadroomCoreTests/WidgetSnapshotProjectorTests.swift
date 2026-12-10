@@ -165,9 +165,49 @@ struct WidgetSnapshotProjectorTests {
             Issue.record("expected stale provider")
             return
         }
-        #expect(message == "Run `claude`")
+        // Audit C1: typed copy, the phone's, never the reason's own text.
+        #expect(message == "Sign in again on your Mac")
         #expect(needsAttention)
         #expect(envelope.providers[0].weeklyWindow?.severity == .critical)
+    }
+
+    /// Audit C1: the Mac widget printed source text ("Last known usage — refreshing",
+    /// "Service error (503)") beside a stale provider's name while the phone printed typed
+    /// copy for the same state. Both now say the phone's sentence.
+    @Test func macWidgetStatusTextMatchesThePhoneForOneState() {
+        let reasons: [FailureReason] = [
+            .transient("Last known usage — refreshing"), .transient("Service error (503)"),
+            .decode("No usage windows in Codex response"),
+            .providerSetup(.grokTransientCapture), .notLoggedIn("Run `codex login`"),
+        ]
+        for reason in reasons {
+            let snapshot = UsageSnapshot(
+                providerID: .codex,
+                windows: [UsageWindow(kind: .weekly, utilization: 40, resetsAt: reset)],
+                planLabel: nil, capturedAt: now, freshness: .stale(reason))
+            func project(_ context: WidgetProjectionContext) -> WidgetProviderFreshness {
+                WidgetSnapshotProjector.project(
+                    snapshots: [.codex: snapshot], providerOrder: [.codex],
+                    displayNames: [.codex: "Codex"], renewalDate: { _ in nil },
+                    widgetsEnabled: true, generatedAt: now, context: context
+                ).providers[0].freshness
+            }
+            let mac = project(.localWidget)
+            #expect(mac == project(.phoneSync(attention: [:])))
+            guard case .stale(let message, _) = mac else {
+                Issue.record("expected stale provider")
+                continue
+            }
+            #expect(message != reason.message)
+        }
+        let refreshing = UsageSnapshot(
+            providerID: .codex, windows: [], planLabel: nil, capturedAt: now,
+            freshness: .stale(.transient("Last known usage — refreshing")))
+        #expect(WidgetSnapshotProjector.project(
+            snapshots: [.codex: refreshing], providerOrder: [.codex], displayNames: [:],
+            renewalDate: { _ in nil }, widgetsEnabled: true, generatedAt: now
+        ).providers[0].freshness == .stale(
+            message: "Couldn’t read usage. Your Mac will try again.", needsAttention: false))
     }
 
     @Test func unresolvedResetProjectionPreservesLiveAndStaleSemantics() {
@@ -762,7 +802,8 @@ struct CompanionPhoneProjectionTests {
         // KTD6.2: the Mac widget export normalizes too: 15.1 and Low, never 15.049999….
         #expect(local.providers[0].windows[0].percentRemaining == 15.1)
         #expect(local.providers[0].windows[0].severity == .low)
-        #expect(local.providers[0].freshness == .stale(message: "Couldn’t reach Codex — HTTP 502 from /wham", needsAttention: false))
+        // Audit C1: the source's reset labels stay, but the status text is the phone's typed copy.
+        #expect(local.providers[0].freshness == .stale(message: CompanionAttentionCopy.account(.retrying), needsAttention: false))
         #expect(local.providers[0].renewalDate != nil)
 
         let phone = project(.phoneSync(attention: [:]))

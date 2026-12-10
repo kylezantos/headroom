@@ -1456,11 +1456,15 @@ public final class UsageStore {
         }
     }
 
+    /// B2: a failed fetch keeps the last total only while that total's period is still the
+    /// one being read. Otherwise the row takes the failure as it is, with no amount, the
+    /// same retrying row a provider that never had a reading shows.
     private func mergeSpend(id: ProviderID, fresh: APISpendSnapshot) {
         let next: APISpendSnapshot
         if case .stale(let reason) = fresh.freshness,
            fresh.amount == nil,
-           let prior = apiSpendSnapshots[id], prior.amount != nil {
+           let prior = apiSpendSnapshots[id], prior.amount != nil,
+           prior.isSamePeriod(as: fresh, now: now()) {
             next = prior.markedStale(reason)
         } else {
             next = fresh

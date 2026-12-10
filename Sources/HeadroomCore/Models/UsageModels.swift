@@ -947,9 +947,9 @@ public enum APISpendPeriod: String, CaseIterable, Sendable, Codable, Equatable {
         case .currentMonth:
             let components = calendar.dateComponents([.year, .month], from: now)
             let start = calendar.date(from: components) ?? now
-            return APISpendRange(start: start, end: now, label: label)
+            return APISpendRange(start: start, end: now, label: label, period: self)
         case .rolling30Days:
-            return APISpendRange(start: now.addingTimeInterval(-30 * 24 * 60 * 60), end: now, label: label)
+            return APISpendRange(start: now.addingTimeInterval(-30 * 24 * 60 * 60), end: now, label: label, period: self)
         }
     }
 }
@@ -958,12 +958,27 @@ public struct APISpendRange: Sendable, Equatable {
     public let start: Date
     public let end: Date
     public let label: String
+    public let period: APISpendPeriod
 
-    public init(start: Date, end: Date, label: String) {
+    public init(start: Date, end: Date, label: String, period: APISpendPeriod) {
         self.start = start
         self.end = end
         self.label = label
+        self.period = period
     }
+
+    /// The typed period a reading over this range belongs to.
+    public var readPeriod: APISpendReadPeriod { .chosen(period, start: start) }
+}
+
+/// B2: the period a spend reading was taken for, typed, so continuity can tell a kept total
+/// that still belongs on screen from one that belongs to a period no longer shown.
+public enum APISpendReadPeriod: Sendable, Equatable {
+    /// The user's chosen period, read from `start` (the month's first local midnight for
+    /// Current month; the rolling window's start for Last 30 days).
+    case chosen(APISpendPeriod, start: Date)
+    /// The vendor's own billing cycle, which turns at `endsAt` (Cursor's reset day).
+    case billingCycle(endsAt: Date)
 }
 
 public enum APISpendKind: String, Codable, Sendable, Equatable {
@@ -981,6 +996,9 @@ public struct APISpendSnapshot: Sendable, Equatable {
     public let kind: APISpendKind
     public let capturedAt: Date?
     public let freshness: Freshness
+    /// B2: the period this reading was taken for. Nil when the vendor names none: a
+    /// balance has no period, and xAI's invoice preview reports no cycle dates.
+    public let readPeriod: APISpendReadPeriod?
 
     public init(
         providerID: ProviderID,
@@ -990,7 +1008,8 @@ public struct APISpendSnapshot: Sendable, Equatable {
         periodLabel: String,
         kind: APISpendKind = .periodSpend,
         capturedAt: Date?,
-        freshness: Freshness
+        freshness: Freshness,
+        readPeriod: APISpendReadPeriod? = nil
     ) {
         self.providerID = providerID
         self.displayName = displayName
@@ -1000,6 +1019,7 @@ public struct APISpendSnapshot: Sendable, Equatable {
         self.kind = kind
         self.capturedAt = capturedAt
         self.freshness = freshness
+        self.readPeriod = readPeriod
     }
 
     public static func pending(providerID: ProviderID, displayName: String, periodLabel: String) -> APISpendSnapshot {
@@ -1015,7 +1035,13 @@ public struct APISpendSnapshot: Sendable, Equatable {
         )
     }
 
-    public static func stale(providerID: ProviderID, displayName: String, periodLabel: String, reason: FailureReason) -> APISpendSnapshot {
+    public static func stale(
+        providerID: ProviderID,
+        displayName: String,
+        periodLabel: String,
+        reason: FailureReason,
+        readPeriod: APISpendReadPeriod? = nil
+    ) -> APISpendSnapshot {
         APISpendSnapshot(
             providerID: providerID,
             displayName: displayName,
@@ -1024,7 +1050,8 @@ public struct APISpendSnapshot: Sendable, Equatable {
             periodLabel: periodLabel,
             kind: .periodSpend,
             capturedAt: nil,
-            freshness: .stale(reason)
+            freshness: .stale(reason),
+            readPeriod: readPeriod
         )
     }
 
@@ -1037,8 +1064,29 @@ public struct APISpendSnapshot: Sendable, Equatable {
             periodLabel: periodLabel,
             kind: kind,
             capturedAt: capturedAt,
-            freshness: .stale(reason)
+            freshness: .stale(reason),
+            readPeriod: readPeriod
         )
+    }
+
+    /// B2: whether this reading, kept from an earlier fetch, still belongs to the period
+    /// `fresh` was asked for at `now`. A balance has no period and is always kept; a reading
+    /// that names no period (xAI's invoice preview) is kept as before, because nothing typed
+    /// says when its cycle turns.
+    public func isSamePeriod(as fresh: APISpendSnapshot, now: Date) -> Bool {
+        if kind == .balance { return true }
+        switch readPeriod {
+        case nil:
+            return true
+        case .chosen(let period, let start):
+            guard case .chosen(let freshPeriod, let freshStart) = fresh.readPeriod,
+                  freshPeriod == period
+            else { return false }
+            // A rolling window slides with every read and has no boundary to cross.
+            return period == .rolling30Days || start == freshStart
+        case .billingCycle(let endsAt):
+            return now < endsAt
+        }
     }
 }
 

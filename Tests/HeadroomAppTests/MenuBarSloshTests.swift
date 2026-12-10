@@ -250,3 +250,28 @@ import HeadroomCore
         #expect(VesselGlyph.transitionCacheEntryCount <= 8)
     }
 }
+
+/// Copy audit A3: `needsAttention` is any permanent failure (a missing or outdated CLI, a
+/// folder approval), so the menu bar's tooltip and VoiceOver say attention, not sign-in, and
+/// carry no em dash.
+@MainActor
+@Suite(.sharedAppState) struct MenuBarAttentionLabelTests {
+    private func label(_ summary: MenuBarSummary) -> MenuBarLabelRenderResult {
+        MenuBarLabelRenderer.render(meters: [MenuBarMeter(summary: summary, fill: summary.isNeutral ? nil : 0.4)],
+                                    showsPercentage: true, palette: MenuBarPalette(isDarkMenuBar: false))
+    }
+
+    @Test func aNeutralLabelNeedingAttentionSaysAttention() {
+        let result = label(MenuBarSummary(text: "—", providerID: nil, detail: nil, isNeutral: true,
+                                          needsAttention: true))
+        #expect(result.accessibilityLabel == "AI usage. A provider needs attention")
+        #expect(result.tooltip == "AI usage. A provider needs attention")
+    }
+
+    @Test func aReadingNeedingAttentionSaysAttention() {
+        let result = label(MenuBarSummary(text: "40%", providerID: .claude, detail: "Claude 5h", isNeutral: false,
+                                          needsAttention: true))
+        #expect(result.tooltip.hasSuffix(", needs attention"), "\(result.tooltip)")
+        #expect(!result.tooltip.contains("sign-in"))
+    }
+}

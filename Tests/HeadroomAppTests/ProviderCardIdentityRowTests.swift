@@ -836,7 +836,7 @@ struct RecoveryRowTextTests {
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.claudeCLIMissing.recoveryPresentation)
             == "Claude Code not found · Install")
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.codexStorageMismatch.recoveryPresentation)
-            == "Codex login is elsewhere · Resolve")
+            == "Sign in again with Codex CLI")
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.codexPermissionDenied.recoveryPresentation)
             == "Codex sign-in blocked · Get Help")
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.claudeTrustRequired.recoveryPresentation)
@@ -997,8 +997,11 @@ struct RecoveryRowBudgetTests {
             )
             let width = Self.width(of: presentation)
             #expect(width <= budget, "\(name): “\(CardRowAction<EmptyView>.oneLineText(for: presentation))” is \(width)pt, room \(budget)pt")
-            // The tooltip still carries the full sentence and label it shortens.
-            #expect(presentation.rowHelp.contains(presentation.primaryLabel), "\(name)")
+            // The tooltip still carries the full sentence, and the full label whenever the row
+            // shortens one onto its line (copy audit A4: never Check Now, never twice).
+            if presentation.appendsShortAction, presentation.primaryAction != .checkNow {
+                #expect(presentation.rowHelp.localizedCaseInsensitiveContains(presentation.primaryLabel), "\(name)")
+            }
         }
     }
 

@@ -157,7 +157,7 @@ struct MirrorView: View {
     /// line — with optional Direct Sync route label (`Tailscale`, `Local network`, P1-13/P1-14)
     /// — or, in Explore Demo, the sample-data note that stands in for it.
     private func statusLine(freshness: CompanionScreenFreshness) -> some View {
-        let baseResting = isDemoMode && showsDemoBanner ? "Sample data · No account connected" : freshness.headerText
+        let baseResting = isDemoMode && showsDemoBanner ? "Sample data" : freshness.headerText
         let resting: String = {
             guard let directRouteSuffix, !directRouteSuffix.isEmpty, !(isDemoMode && showsDemoBanner) else {
                 return baseResting
@@ -315,7 +315,7 @@ private struct DemoModeBanner: View {
                     .font(.subheadline.weight(.semibold))
                 Text(widgetUnavailable
                     ? "Sample data — widgets could not join Demo Mode"
-                    : "Sample data — no accounts are connected")
+                    : "Sample data. Nothing is read from your Mac.")
                     .font(.caption)
                     .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
             }
@@ -333,7 +333,7 @@ private struct DemoModeBanner: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(widgetUnavailable
             ? "Demo Mode. Sample data. Widgets could not join Demo Mode on this install."
-            : "Demo Mode. Sample data. No accounts are connected.")
+            : "Demo Mode. Sample data. Nothing is read from your Mac.")
         .accessibilityIdentifier("headroom.demo.banner")
     }
 }

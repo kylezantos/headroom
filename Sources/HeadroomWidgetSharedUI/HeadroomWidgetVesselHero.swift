@@ -161,7 +161,8 @@ struct HeadroomWidgetVesselHero<Mark: View>: View {
                     .frame(minHeight: 24, maxHeight: 36)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(provider.summary.displayName) \(window.widgetDisplayLabel)")
-                    .accessibilityValue(HeadroomWidgetWindowText.accessibilityValue(window, providerIsLive: live, now: context.now))
+                    .accessibilityValue(HeadroomWidgetWindowText.accessibilityValue(
+                        window, providerIsLive: live, providerName: provider.summary.displayName, now: context.now))
                 }
             }
         }

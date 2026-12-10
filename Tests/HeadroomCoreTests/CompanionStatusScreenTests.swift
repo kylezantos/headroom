@@ -37,7 +37,7 @@ struct CompanionStatusScreenTests {
     @Test func titlesMatchThePlanTable() {
         #expect(CompanionStatusScreen.waiting.title == "Waiting for Your Mac")
         #expect(CompanionStatusScreen.paused.title == "Sync Is Off")
-        #expect(CompanionStatusScreen.iCloudUnavailable.title == "iCloud Not Available")
+        #expect(CompanionStatusScreen.iCloudUnavailable.title == "iCloud Is Off")
         #expect(CompanionStatusScreen.unreadable.title == "Couldn’t Read the Data")
         #expect(CompanionStatusScreen.updatePhone.title == "Update Headroom")
         #expect(CompanionStatusScreen.updateMac.title == "Update Headroom on your Mac")
@@ -54,6 +54,17 @@ struct CompanionStatusScreenTests {
         }
         #expect(CompanionStatusCopy.titleCased("iCloud is off") == "iCloud Is Off")
         #expect(CompanionStatusCopy.titleCased("a day in the life") == "A Day in the Life")
+    }
+
+    /// D1 (copy audit 08): iCloud off is one state with one name and one instruction on the
+    /// widget, the app's status screen, Settings and Siri.
+    @Test func iCloudOffReadsTheWidgetCopyEverywhere() {
+        let widget = WidgetStatusState.iosSetupNeeded
+        #expect(CompanionStatusScreen.iCloudUnavailable.title == CompanionStatusCopy.titleCased(widget.title))
+        #expect(CompanionStatusScreen.iCloudUnavailable.message == widget.message)
+        #expect(UsageAnswerCopy.accountScopeUnavailable == "\(widget.title). \(widget.message)")
+        #expect(UsageAnswerCopy.paused
+            == "\(WidgetStatusState.iosDisabled.title). \(WidgetStatusState.iosDisabled.message)")
     }
 
     @Test func primaryActionsMatchThePlanTable() {

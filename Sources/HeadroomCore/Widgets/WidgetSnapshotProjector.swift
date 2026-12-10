@@ -3,7 +3,8 @@ import Foundation
 /// Which consumer a schema-3 projection is for. Mac-only by path (KTD4): this file may
 /// read Engine types because the iOS targets exclude it.
 public enum WidgetProjectionContext: Sendable, Equatable {
-    /// The Mac's own App Group widget export: source copy and provenance, unchanged.
+    /// The Mac's own App Group widget export: source reset labels and provenance, unchanged.
+    /// A stale provider's status text is the phone's typed copy (audit C1).
     case localWidget
     /// The schema-3 phone export paired with v4 in one publish (KTD5, KTD13, contract
     /// "Additional narrow projection-parity findings"). Whole-second dates, normalized
@@ -80,7 +81,7 @@ public enum WidgetSnapshotProjector {
                 id: id.raw,
                 displayName: displayName,
                 planLabel: snapshot.exportedPlanLabel,
-                freshness: freshness(snapshot.freshness),
+                freshness: localProviderFreshness(snapshot.freshness),
                 windows: snapshot.windows.compactMap {
                     windowSummary(
                         $0,
@@ -112,6 +113,17 @@ public enum WidgetSnapshotProjector {
             freshness: projectedFreshness, windows: windows, renewalDate: nil)
     }
 
+    /// Audit C1: the Mac widget prints a stale provider's message beside its name, so it says
+    /// what the phone says for the same state: typed copy from the reason's case, never the
+    /// source's own text ("Last known usage — refreshing", "Service error (503)"). The Mac
+    /// has no session overlay here, so the mapping alone decides.
+    private static func localProviderFreshness(_ freshness: Freshness) -> WidgetProviderFreshness {
+        guard case .stale(let reason) = freshness else { return self.freshness(freshness) }
+        return .stale(
+            message: CompanionAttentionCopy.account(CompanionAttentionMapping.attention(for: reason)),
+            needsAttention: reason.isPermanent)
+    }
+
     private static func freshness(_ freshness: Freshness) -> WidgetProviderFreshness {
         switch freshness {
         case .pending:
@@ -135,12 +147,21 @@ public enum WidgetSnapshotProjector {
                 periodLabel: snapshot.periodLabel,
                 kind: snapshot.kind,
                 capturedAt: snapshot.capturedAt,
-                freshness: freshness(snapshot.freshness),
+                freshness: spendFreshness(snapshot),
                 attention: spendAttention(snapshot.freshness)
             )
         }
         // The same canonical record v4 carries, lifted the way the phone lifts it.
         return CompanionPhoneProjection.spend(snapshot)?.widgetSummary
+    }
+
+    /// Audit B1: the widget row prints a retryable row's message as is, so the Mac widget
+    /// takes the popover's typed sentence rather than the HTTP client's diagnostic.
+    private static func spendFreshness(_ snapshot: APISpendSnapshot) -> WidgetProviderFreshness {
+        guard case .stale(let reason) = snapshot.freshness else { return freshness(snapshot.freshness) }
+        let message = APISpendPresentation.retryMessage(for: reason, displayName: snapshot.displayName)
+            ?? reason.message
+        return .stale(message: message, needsAttention: reason.isPermanent)
     }
 
     /// Carries the typed reason across the wire, which the widget `freshness` case

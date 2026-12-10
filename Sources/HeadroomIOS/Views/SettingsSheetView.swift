@@ -46,7 +46,7 @@ struct SettingsSheetView: View {
                         })
                     AboutSection(
                         syncStatus: isDemoMode
-                            ? "Demo data"
+                            ? "Sample data"
                             : PhoneSyncStatus(snapshot: shown, now: context.date).state)
 
                     #if DEBUG
@@ -159,7 +159,7 @@ struct IOSSyncDiagnostics: Equatable {
 
     var originText: String {
         switch origin {
-        case .demo: "Demo data"
+        case .demo: "Sample data"
         case .cache: "Local cache"
         case .sync: "iCloud sync"
         case nil: "No content"

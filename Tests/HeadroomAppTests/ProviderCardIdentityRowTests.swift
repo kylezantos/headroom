@@ -537,6 +537,38 @@ struct RememberedRowPresentationTests {
         ])
     }
 
+    /// D4: an Antigravity row lists 5-hour, weekly, 5-hour, weekly in the Standard stack, and a
+    /// remembered row's reset lines follow that order. The Other pool's weekly row is tighter,
+    /// so the stored order leads that pool with it; it has also reset, so its line must land
+    /// on the last row, not the third.
+    @Test func anAntigravityRowListsFiveHourThenWeeklyAndItsResetLinesFollow() {
+        let readAt = now.addingTimeInterval(-6 * 3_600)
+        let resetAt = now.addingTimeInterval(-3 * 3_600)
+        let ahead = now.addingTimeInterval(86_400)
+        let snapshot = UsageSnapshot(
+            providerID: .antigravity,
+            windows: [
+                UsageWindow(kind: .other("Gemini weekly"), utilization: 60, resetsAt: ahead),
+                UsageWindow(kind: .other("Gemini 5h"), utilization: 10, resetsAt: ahead),
+                UsageWindow(kind: .other("Other weekly"), utilization: 80, resetsAt: resetAt),
+                UsageWindow(kind: .other("Other 5h"), utilization: 20, resetsAt: ahead),
+            ],
+            planLabel: nil, capturedAt: readAt, freshness: .stale(.transient("Last known usage"))
+        )
+        let entry = ProviderAccountEntry(
+            account: ProviderAccount(id: AccountID("remembered-google"), providerID: .antigravity, label: "Google"),
+            snapshot: snapshot, kind: .remembered, lastReadAt: readAt
+        )
+        #expect(entry.standardWindows.map(\.kind) == [
+            .other("Gemini 5h"), .other("Gemini weekly"), .other("Other 5h"), .other("Other weekly"),
+        ])
+        #expect(entry.snapshot.windows == snapshot.windows)
+        #expect(presentation(entry).resetNotReadLines == [
+            nil, nil, nil,
+            Countdown.resetNotReadLine(resetAt: resetAt, now: now, timeZone: utc, locale: locale),
+        ])
+    }
+
     /// Keyed on kind, not freshness: the same stale snapshot with an unavailable window on an
     /// engine row keeps "Stale", its gauges and its retry.
     @Test func anEngineRowThatIsStaleRendersAsBefore() {
@@ -804,7 +836,7 @@ struct RecoveryRowTextTests {
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.claudeCLIMissing.recoveryPresentation)
             == "Claude Code not found · Install")
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.codexStorageMismatch.recoveryPresentation)
-            == "Codex login is elsewhere · Resolve")
+            == "Sign in again with Codex CLI")
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.codexPermissionDenied.recoveryPresentation)
             == "Codex sign-in blocked · Get Help")
         #expect(CardRowAction<EmptyView>.oneLineText(for: ProviderSetupOutcome.claudeTrustRequired.recoveryPresentation)
@@ -965,8 +997,11 @@ struct RecoveryRowBudgetTests {
             )
             let width = Self.width(of: presentation)
             #expect(width <= budget, "\(name): “\(CardRowAction<EmptyView>.oneLineText(for: presentation))” is \(width)pt, room \(budget)pt")
-            // The tooltip still carries the full sentence and label it shortens.
-            #expect(presentation.rowHelp.contains(presentation.primaryLabel), "\(name)")
+            // The tooltip still carries the full sentence, and the full label whenever the row
+            // shortens one onto its line (copy audit A4: never Check Now, never twice).
+            if presentation.appendsShortAction, presentation.primaryAction != .checkNow {
+                #expect(presentation.rowHelp.localizedCaseInsensitiveContains(presentation.primaryLabel), "\(name)")
+            }
         }
     }
 

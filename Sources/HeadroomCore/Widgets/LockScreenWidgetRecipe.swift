@@ -110,10 +110,11 @@ public struct LockScreenWindowRecipe: Sendable, Equatable {
         if let window, !window.freshness.isUnavailable,
            let line = window.resetSchedule.meterResetLine(now: now),
            let deadline = window.resetSchedule.deadline {
-            refillText = line.countdown == "now" ? "Refills now" : "Refills in \(line.countdown)"
+            // C3 (copy audit 08): "Resets", the verb every other surface uses for this event.
+            refillText = line.countdown == "now" ? "Resets now" : "Resets in \(line.countdown)"
             countdownText = line.countdown
             shortCountdownText = line.shortCountdown
-            shortRefillText = line.shortCountdown == "now" ? "Refills now" : "Refills in \(line.shortCountdown)"
+            shortRefillText = line.shortCountdown == "now" ? "Resets now" : "Resets in \(line.shortCountdown)"
             resetText = line.countdown == "now" ? line.tooltip
                 : "Resets \(ResetClockFormatter.phrase(for: deadline, now: now))"
         } else {
@@ -131,8 +132,11 @@ public struct LockScreenWindowRecipe: Sendable, Equatable {
         default:
             var parts = [fullLabel]
             if let percent = window?.displayPercentRemaining { parts.append("\(Int(percent.rounded())) percent left") }
-            if state == .unavailable { parts.append("unavailable") }
-            if state == .stale { parts.append("last known") }
+            // Audit C2: the meters' state words, never "unavailable" or "last known".
+            if state == .unavailable || state == .stale, let window,
+               let readState = WidgetWindowText.spokenReadState(window, now: now) {
+                parts.append(readState)
+            }
             if state == .critical { parts.append("low") }
             if let refillText { parts.append(refillText) }
             accessibilityText = parts.joined(separator: ", ")

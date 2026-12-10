@@ -18,15 +18,18 @@ public enum WidgetWindowText {
 
     /// R15: the spoken value for one window — shared by every style so the wording cannot
     /// drift between them.
-    public static func accessibilityValue(_ window: WidgetWindowSummary?, providerIsLive: Bool, now: Date) -> String {
+    /// Audit C2: `providerName` names the provider in the needs-attention phrase; without it
+    /// the phrase names none.
+    public static func accessibilityValue(
+        _ window: WidgetWindowSummary?, providerIsLive: Bool, providerName: String? = nil, now: Date
+    ) -> String {
         guard let window else { return "no reading yet" }
         var parts: [String] = []
         if let value = window.displayPercentRemaining {
             parts.append("\(Int(value.rounded())) percent left")
         }
-        if window.freshness.isStale { parts.append("last known") }
-        if window.freshness.isUnavailable { parts.append("unavailable") }
-        if !providerIsLive { parts.append(providerNeedsAttention) }
+        if let readState = spokenReadState(window, now: now) { parts.append(readState) }
+        if !providerIsLive { parts.append(needsAttention(providerName)) }
         if window.severity == .critical, providerIsLive, window.freshness.isLive { parts.append("low") }
         if !window.freshness.isUnavailable {
             parts.append(Countdown.resetText(
@@ -51,12 +54,44 @@ public enum WidgetWindowText {
         let spoken = windows ?? ([provider.primary].compactMap { $0 } + provider.secondary)
         guard !spoken.isEmpty else {
             if let message = provider.staleMessage { return message }
-            return provider.summary.freshness == .live ? "no reading yet" : providerNeedsAttention
+            return provider.summary.freshness == .live
+                ? "no reading yet" : needsAttention(provider.summary.displayName)
         }
         let isLive = provider.summary.freshness == .live
-        return spoken.map { "\($0.widgetDisplayLabel): \(accessibilityValue($0, providerIsLive: isLive, now: now))" }
-            .joined(separator: "; ")
+        let name = provider.summary.displayName
+        return spoken.map {
+            "\($0.widgetDisplayLabel): \(accessibilityValue($0, providerIsLive: isLive, providerName: name, now: now))"
+        }
+        .joined(separator: "; ")
     }
 
-    static let providerNeedsAttention = "provider needs attention"
+    /// Audit C2 (CA-P3, CA-P4): the spoken form of a meter's state label, in the words the
+    /// visible labels use. A stale window is "last read 14 min ago"; an unavailable one is
+    /// "no reading yet" when nothing was ever observed and "no current reading" when a
+    /// reading aged out (`Countdown.unavailableLabel`'s rule, on the observation the summary
+    /// carries). Nil for a live window. Lock Screen speaks the same words.
+    public static func spokenReadState(_ window: WidgetWindowSummary, now: Date) -> String? {
+        if window.freshness.isStale {
+            return lowercasedFirst(Countdown.windowReadLabel(
+                observedAt: window.freshness.observedAt ?? window.observedAt, now: now))
+        }
+        if window.freshness.isUnavailable {
+            return lowercasedFirst(window.observedAt == nil ? Countdown.noReadingYet : Countdown.noCurrentReading)
+        }
+        return nil
+    }
+
+    /// Audit C2: "provider needs attention" named nothing; the phone's sentence names the
+    /// provider ("Codex needs attention on your Mac").
+    static func needsAttention(_ providerName: String?) -> String {
+        guard let providerName, !providerName.isEmpty else {
+            return lowercasedFirst(CompanionAttentionCopy.generic)
+        }
+        return CompanionAttentionCopy.generic(providerName: providerName)
+    }
+
+    private static func lowercasedFirst(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return first.lowercased() + text.dropFirst()
+    }
 }

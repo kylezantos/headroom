@@ -404,7 +404,9 @@ public enum DemoFixture {
 
     /// X5 review fixture: retryable staleness with the figure retained — the neutral "Stale"
     /// tag, a `.secondary` sentence and no action chip (the next poll may clear it on its
-    /// own), which no shipped fixture reaches.
+    /// own), which no shipped fixture reaches. The reason carries the HTTP client's own
+    /// message, so the render shows the sentence Core derives from the typed case (audit B1)
+    /// rather than a polished line no real path produces.
     public static var openAISpendStaleRetained: APISpendSnapshot {
         APISpendSnapshot(
             providerID: .codex,
@@ -413,7 +415,7 @@ public enum DemoFixture {
             currency: "usd",
             periodLabel: APISpendPeriod.currentMonth.label,
             capturedAt: Date().addingTimeInterval(-2 * 3_600),
-            freshness: .stale(.transient("Couldn’t reach OpenAI. Headroom tries again on its next check."))
+            freshness: .stale(.transient("Network unavailable"))
         )
     }
 

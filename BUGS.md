@@ -1818,10 +1818,11 @@ options doc's area ids, written `CA-<area>` in code.
   11pt beside Claude's 11.5pt star; headless sheets are in `.context/qc/marks/`. Accept on the
   real 2× menu bar in both appearances. At 1× Codex, OpenCode and Antigravity have an odd ink
   height and sit half a pixel high; check that on a non-Retina display too.
-- **OpenCode's format-changed tooltip repeats its action (CA-P5).** KTD21's approved sentence
+- ~~**OpenCode's format-changed tooltip repeats its action (CA-P5).** KTD21's approved sentence
   ends "… Contact support", and the one-line row's tooltip (`rowHelp`) appends the button label,
-  so it reads "… after an OpenCode change. Contact support. Contact Support." Antigravity's two
-  equivalent sentences now state the cause only; OpenCode's needs the same change approved.
+  so it reads "… after an OpenCode change. Contact support. Contact Support."~~ Resolved
+  2026-12-08 (copy audit A4): `rowHelp` appends the label only when the row appends its short
+  action, never for Check Now, and never when the full sentence already names it.
 - ~~**Antigravity's credits badge reads "1,200 Credits".**~~ Resolved 2026-12-07: the credits
   badge was removed, so Antigravity has no plan label to case.
 - **First-open arrival cap removed (CA-M6).** Staging the first-open draw-in for only the first 8

@@ -320,10 +320,15 @@ struct SpokenPlan {
 /// "connect"), KTD15 ("never Your Mac is asleep") and "left", never "used".
 public enum UsageAnswerCopy {
     public static let sampleData = "This is sample data."
-    public static let accountScopeUnavailable =
-        "iCloud isn’t available on this iPhone, so Headroom can’t read your usage."
-    public static let paused =
-        "Companion Sync is paused. Turn on Sync usage to iPhone in Headroom on your Mac."
+    /// D1/D2 (copy audit 08): the widget's title and instruction for the same state, so Siri
+    /// names it the way every phone surface does (WCW4 retired "Companion").
+    public static let accountScopeUnavailable = spoken(.iosSetupNeeded)
+    public static let paused = spoken(.iosDisabled)
+
+    private static func spoken(_ state: WidgetStatusState) -> String {
+        "\(state.title). \(state.message)"
+    }
+
     public static let waiting = "Waiting for your Mac. Open Headroom on your Mac to send a reading."
     public static let updatePhone = "Update Headroom on this iPhone to read your Mac’s usage."
     public static let unreadable =

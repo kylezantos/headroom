@@ -57,6 +57,8 @@ struct SettingsPaneScaffold<Content: View>: View {
 struct GeneralSettingsPane: View {
     @Binding var intervalMinutes: Int
     @Binding var launchAtLogin: Bool
+    /// B4: why the switch snapped back, or that it waits on approval; nil normally.
+    let launchAtLoginNotice: LaunchAtLoginSwitchState.Notice?
     let softwareUpdates: SoftwareUpdateControlling
     /// KTD12: names each provider whose effective interval exceeds the chosen one; nil
     /// while every promise is kept (R10).
@@ -110,10 +112,15 @@ struct GeneralSettingsPane: View {
                         .compactMap { $0 }
                         .joined(separator: " "))
                 }
-                SettingsSwitchRow(title: "Launch at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, newValue in
-                        onLaunchAtLoginChange(newValue)
+                VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                    SettingsSwitchRow(title: "Launch at login", isOn: $launchAtLogin)
+                        .onChange(of: launchAtLogin) { _, newValue in
+                            onLaunchAtLoginChange(newValue)
+                        }
+                    if let launchAtLoginNotice {
+                        SettingsHelpText(text: Self.launchAtLoginHelp(launchAtLoginNotice))
                     }
+                }
             }
 
             // L13: software update gets its own group at the foot of the pane, the way
@@ -128,6 +135,18 @@ struct GeneralSettingsPane: View {
             }
 
             AboutSettingsTile(onSendFeedback: onSendFeedback)
+        }
+    }
+
+    /// B4: the help line under "Launch at login". Only this pane prints it.
+    static func launchAtLoginHelp(_ notice: LaunchAtLoginSwitchState.Notice) -> String {
+        switch notice {
+        case .needsApproval:
+            "Allow Headroom in System Settings › General › Login Items."
+        case .failed(suggestsMovingToApplications: true):
+            "Couldn’t turn on launch at login. Move Headroom to Applications and try again."
+        case .failed(suggestsMovingToApplications: false):
+            "Couldn’t turn on launch at login. Try again."
         }
     }
 }

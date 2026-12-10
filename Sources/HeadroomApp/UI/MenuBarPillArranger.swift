@@ -58,12 +58,17 @@ enum PillShelfModel {
 
     /// The most cards one row holds, and the most pills the menu bar shows
     /// (`UsageStore.maximumMenuBarPills`). Seven cards at the 720pt floor would get 52pt each,
-    /// under the compact pill's 56pt, so the menu bar well stops at six and only the "Not
-    /// shown" well wraps: it holds all seven while the menu bar shows the automatic summary.
+    /// under the compact pill's 56pt, so no row ever holds more than six.
     static let maximumColumns = UsageStore.maximumMenuBarPills
 
+    /// D1 (Kyle, 2026-12-08): up to six cards share one row. Past that the cards split evenly
+    /// over two rows, so seven wrap four over three at the four-card width, with full names
+    /// and standard pills, instead of six cramped cards over one orphan. Both wells use the
+    /// same columns, so a card keeps its size across them, and either well can wrap: the menu
+    /// bar well at five or six pills, the "Not shown" well at five or more cards (with two
+    /// pills, the five left wrap four over one, an accepted trade-off).
     static func columns(forCount count: Int) -> Int {
-        min(max(count, 1), maximumColumns)
+        count > maximumColumns ? (count + 1) / 2 : max(count, 1)
     }
 
     /// Whether a card can join the menu bar row: always from the row itself, and from the
@@ -117,6 +122,9 @@ enum PillShelfModel {
     /// shelf keeps canonical provider order, so a card dropped there always returns to its
     /// own slot. The last pill cannot leave the menu bar, and a shelf card dragged onto a
     /// full menu bar keeps its shelf slot, so it slides back on release.
+    ///
+    /// When the wells wrap (`columns`), the travel picks the column and `menuBarRow`, the menu
+    /// bar row under the pointer, picks the row, so a pill can move between the well's rows.
     static func drop(
         for id: ProviderID,
         shown: [ProviderID],
@@ -124,7 +132,9 @@ enum PillShelfModel {
         canonicalOrder: [ProviderID],
         translation: CGFloat,
         pointerInNotShown: Bool,
-        pitch: CGFloat
+        pitch: CGFloat,
+        columns: Int? = nil,
+        menuBarRow: Int = 0
     ) -> PillShelfSlot? {
         guard let origin = origin(of: id, shown: shown, notShown: notShown), pitch > 0 else { return nil }
         if (pointerInNotShown && canLeave(origin, shownCount: shown.count))
@@ -134,7 +144,35 @@ enum PillShelfModel {
         }
         let others = shown.filter { $0 != id }.count
         let steps = Int((translation / pitch).rounded())
-        return PillShelfSlot(shelf: .menuBar, index: min(max(origin.index + steps, 0), others))
+        guard let columns, columns > 0 else {
+            return PillShelfSlot(shelf: .menuBar, index: min(max(origin.index + steps, 0), others))
+        }
+        let column = min(max(origin.index % columns + steps, 0), columns - 1)
+        let row = min(max(menuBarRow, 0), others / columns)
+        return PillShelfSlot(shelf: .menuBar, index: min(row * columns + column, others))
+    }
+
+    /// The menu bar row under a pointer `pointerY` down from the top of a well `wellHeight`
+    /// tall with `rows` rows. Below the well, but still above the shelf boundary, is the row
+    /// after its last, where a card can open a new row.
+    static func menuBarRow(pointerY: CGFloat, wellHeight: CGFloat, rows: Int) -> Int {
+        guard wellHeight > 0, rows > 0 else { return 0 }
+        if !(pointerY < wellHeight) { return rows }
+        return min(max(Int(pointerY / (wellHeight / CGFloat(rows))), 0), rows - 1)
+    }
+
+    /// How far a card can travel along the menu bar well before it rubber-bands: from the
+    /// first slot it could take to the last. In a wrapped well that is the first column to
+    /// the last one any row leaves open to it.
+    static func menuBarTravel(
+        origin: PillShelfSlot, others: Int, columns: Int?, pitch: CGFloat
+    ) -> ClosedRange<CGFloat> {
+        guard let columns, columns > 0 else {
+            return -CGFloat(origin.index) * pitch ... CGFloat(others - origin.index) * pitch
+        }
+        let column = origin.index % columns
+        let last = max(min(columns - 1, others), column)
+        return -CGFloat(column) * pitch ... CGFloat(last - column) * pitch
     }
 
     /// Every card's slot while `dragging` hovers over `drop`: the other cards close the gap
@@ -273,6 +311,9 @@ struct MenuBarPillArranger<Card: View>: View {
     @State private var width: CGFloat = 0
     /// Where the pointer crosses into the shelf: halfway down the gap under the menu bar well.
     @State private var shelfBoundary: CGFloat = .infinity
+    /// The menu bar well's height. It sits at the top, so this is also its bottom edge; a
+    /// wrapped well's rows split it evenly for `PillShelfModel.menuBarRow`.
+    @State private var menuBarWellHeight: CGFloat = 0
 
     /// SM3: how far the lifted card grows. Well under the press scale's 4% give — a lift is
     /// a hint of height, not a zoom.
@@ -282,8 +323,8 @@ struct MenuBarPillArranger<Card: View>: View {
         PillShelfModel.columns(forCount: canonicalOrder.count)
     }
 
-    /// Only the "Not shown" well can need a second row; the menu bar well holds at most
-    /// `maximumColumns` cards, so it always fits one.
+    /// Up to `maximumColumns` cards every well keeps one row. Past that both wells wrap at
+    /// `columns`, the menu bar well too, at five or six pills (D1).
     private var wraps: Bool { canonicalOrder.count > PillShelfModel.maximumColumns }
 
     private var cardWidth: CGFloat {
@@ -303,6 +344,15 @@ struct MenuBarPillArranger<Card: View>: View {
             )
         }
         return PillShelfModel.slots(shown: shown, notShown: notShown, dragging: dragged?.id, drop: drop)
+    }
+
+    /// The arrangement each well's row count comes from: the pending one, with the dragged
+    /// card counted at its drop slot, so a gap that opens a new row opens it inside the well.
+    private var wellSlots: [ProviderID: PillShelfSlot] {
+        guard landing == nil, let dragged else { return slots }
+        return PillShelfModel.slots(
+            shown: shown, notShown: notShown, dragging: dragged.id, drop: drop, holdsOrigin: false
+        )
     }
 
     /// Which row each card's height counts toward: its slot's row. A card under the pointer
@@ -335,7 +385,9 @@ struct MenuBarPillArranger<Card: View>: View {
             heightRows: heightRows,
             pointer: dragged.map { ($0.id, offset(for: $0.id)) },
             landing: landing?.id,
-            columns: wraps ? columns : nil
+            columns: wraps ? columns : nil,
+            wellSlots: wellSlots,
+            restingSlots: PillShelfModel.slots(shown: shown, notShown: notShown, dragging: nil, drop: nil)
         ) {
             well(.menuBar, cornerRadius: 20) {
                 if let menuBarMessage, isEmpty(.menuBar), receivingShelf != .menuBar {
@@ -354,6 +406,7 @@ struct MenuBarPillArranger<Card: View>: View {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.frame(in: .named(pillArrangerSpace)).maxY
             } action: { maxY in
+                menuBarWellHeight = maxY
                 shelfBoundary = maxY + SettingsMetrics.groupToGroup / 2
             }
             // The layout reads its tag from a subview's outermost modifier, so the tag goes
@@ -449,10 +502,13 @@ struct MenuBarPillArranger<Card: View>: View {
         guard drop?.shelf == .menuBar else { return translation }
         // Along the menu bar row the card stays between its first and last possible slot.
         let others = shown.filter { $0 != id }.count
+        let travel = PillShelfModel.menuBarTravel(
+            origin: origin, others: others, columns: wraps ? columns : nil, pitch: pitch
+        )
         let x = PillShelfModel.rubberBanded(
             translation.width,
-            lower: -CGFloat(origin.index) * pitch,
-            upper: CGFloat(others - origin.index) * pitch
+            lower: travel.lowerBound,
+            upper: travel.upperBound
         )
         let y = canLeave ? translation.height : PillShelfModel.rubberBanded(translation.height, lower: 0, upper: 0)
         return CGSize(width: x, height: y)
@@ -471,6 +527,7 @@ struct MenuBarPillArranger<Card: View>: View {
                 if landing != nil, dragged == nil, canDrag(id) { finishLandingNow() }
                 guard canDrag(id), landing == nil, dragged == nil || dragged?.id == id else { return }
                 dragged = (id, value.translation)
+                let wrapColumns = wraps ? columns : nil
                 let target = PillShelfModel.drop(
                     for: id,
                     shown: shown,
@@ -478,7 +535,15 @@ struct MenuBarPillArranger<Card: View>: View {
                     canonicalOrder: canonicalOrder,
                     translation: value.translation.width,
                     pointerInNotShown: value.location.y > shelfBoundary,
-                    pitch: pitch
+                    pitch: pitch,
+                    columns: wrapColumns,
+                    menuBarRow: wrapColumns.map {
+                        PillShelfModel.menuBarRow(
+                            pointerY: value.location.y,
+                            wellHeight: menuBarWellHeight,
+                            rows: PillShelfModel.rowCount(in: .menuBar, slots: wellSlots, columns: $0)
+                        )
+                    } ?? 0
                 )
                 if target != drop {
                     withAnimation(
@@ -637,6 +702,14 @@ struct PillShelfLayout: Layout {
     var emptyRowHeight: CGFloat = 56
     /// Cards per row in each well. Nil keeps every card in one row.
     var columns: Int? = nil
+    /// The arrangement the wells' row counts come from (`MenuBarPillArranger.wellSlots`).
+    /// Nil counts `slots`.
+    var wellSlots: [ProviderID: PillShelfSlot]? = nil
+    /// The rows as they stood when the card under the pointer was picked up. Its travel is
+    /// measured from its place there, so a menu bar well that gains or loses a row mid-drag
+    /// (D1) cannot pull a shelf card away from the pointer. Nil measures from the wells as
+    /// they are.
+    var restingSlots: [ProviderID: PillShelfSlot]? = nil
 
     private func position(of index: Int) -> (row: Int, column: Int) {
         guard let columns, columns > 0 else { return (0, index) }
@@ -688,9 +761,10 @@ struct PillShelfLayout: Layout {
             return height > 0 ? height : emptyRowHeight
         }
 
-        func wellHeight(_ shelf: PillShelf) -> CGFloat {
+        func wellHeight(_ shelf: PillShelf, sizedTo sizing: [ProviderID: PillShelfSlot]? = nil) -> CGFloat {
             guard let columns else { return rowHeight(shelf) + 2 * wellPadding }
-            let rows = CGFloat(PillShelfModel.rowCount(in: shelf, slots: slots, columns: columns))
+            let counted = sizing ?? wellSlots ?? slots
+            let rows = CGFloat(PillShelfModel.rowCount(in: shelf, slots: counted, columns: columns))
             return rows * rowHeight(shelf) + (rows - 1) * spacing + 2 * wellPadding
         }
 
@@ -707,6 +781,8 @@ struct PillShelfLayout: Layout {
         }
         let notShownWell = CGRect(x: 0, y: y, width: width, height: wellHeight(.notShown))
         frames.height = notShownWell.maxY
+        // Only the shelf well moves, and only when the menu bar well above it changes height.
+        let restingShelfShift = restingSlots.map { wellHeight(.menuBar, sizedTo: $0) - menuBarWell.height } ?? 0
 
         for (index, subview) in subviews.enumerated() {
             switch subview.part {
@@ -715,11 +791,14 @@ struct PillShelfLayout: Layout {
             case .card(let id):
                 guard let slot = slots[id] else { continue }
                 let well = slot.shelf == .menuBar ? menuBarWell : notShownWell
-                let travel = pointer?.id == id ? pointer?.offset ?? .zero : .zero
+                let isPointer = pointer?.id == id
+                let travel = isPointer ? pointer?.offset ?? .zero : .zero
+                let anchorShift = isPointer && slot.shelf == .notShown ? restingShelfShift : 0
                 let place = position(of: slot.index)
                 frames.parts[index] = CGRect(
                     x: wellPadding + CGFloat(place.column) * (cardWidth + spacing) + travel.width,
-                    y: well.minY + wellPadding + CGFloat(place.row) * (rowHeight(slot.shelf) + spacing) + travel.height,
+                    y: well.minY + anchorShift + wellPadding + CGFloat(place.row) * (rowHeight(slot.shelf) + spacing)
+                        + travel.height,
                     width: cardWidth,
                     height: id == landing || id == pointer?.id
                         ? cardHeights[index] ?? 0

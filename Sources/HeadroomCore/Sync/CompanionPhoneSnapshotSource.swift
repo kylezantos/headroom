@@ -51,7 +51,7 @@ public struct CompanionPhoneSnapshotSource: Sendable {
     /// Combines Direct Sync (Tailscale / LAN) with iCloud KVS (P0-3, P1-10):
     /// - Demo short-circuits before either transport is touched.
     /// - When paired over Direct Sync, Direct Sync resolves before any iCloud scope check so a
-    ///   direct-only iPhone never lands on "iCloud Not Available".
+    ///   direct-only iPhone never lands on "iCloud Is Off".
     /// - If both transports hold content from the same Mac (`sourceID` matches), the higher
     ///   generation wins; if `sourceID` differs, the explicitly paired Mac wins.
     static func combining(
@@ -269,7 +269,7 @@ enum CompanionBuild33Loading {
 
     /// Lifts build 33's winner into the resolved model through the resolver's v3-only rules
     /// (KTD6.5, KTD6.7) with an empty v4 cache. Non-content states map to their closest
-    /// resolved state: "iCloud Not Available" is the scope-unavailable state, a schema mismatch
+    /// resolved state: "iCloud Is Off" is the scope-unavailable state, a schema mismatch
     /// asks for a newer iPhone build, a corrupt key with nothing cached is U10's "Snapshot
     /// Unreadable", and missing content (or only a corrupt local file) waits for the Mac.
     static func lift(_ outcome: Outcome, now: Date) -> CompanionResolvedSnapshot {

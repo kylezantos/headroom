@@ -207,14 +207,14 @@ struct HeadroomWidgetStyleTail<Mark: View>: View {
                 summaries: envelope.apiSpendProviders,
                 now: context.now,
                 scale: context.scale,
-                footerText: HeadroomWidgetCopy.footerText(prefix: context.footerPrefix, capturedAt: envelope.generatedAt, now: context.now),
-                footerShortText: Countdown.updatedLabel(capturedAt: envelope.generatedAt, now: context.now),
+                footerText: HeadroomWidgetCopy.footerText(prefix: context.footerPrefix, capturedAt: context.recipe.footerAnchor, now: context.now),
+                footerShortText: Countdown.updatedLabel(capturedAt: context.recipe.footerAnchor, now: context.now),
                 mark: { id, size in AnyView(mark(id, size)) }
             )
             .headroomWidgetProbe()
         } else if context.recipe.showsFooter,
-                  HeadroomWidgetCopy.footerText(prefix: context.footerPrefix, capturedAt: envelope.generatedAt, now: context.now) != nil {
-            HeadroomWidgetFooterStamp(text: context.footerPrefix, capturedAt: envelope.generatedAt, now: context.now, size: context.scale.footer)
+                  HeadroomWidgetCopy.footerText(prefix: context.footerPrefix, capturedAt: context.recipe.footerAnchor, now: context.now) != nil {
+            HeadroomWidgetFooterStamp(text: context.footerPrefix, capturedAt: context.recipe.footerAnchor, now: context.now, size: context.scale.footer)
                 .headroomWidgetProbe()
         }
     }

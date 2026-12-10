@@ -127,6 +127,24 @@ public struct PhoneDisplayPreferences: Equatable, Sendable {
     }
 }
 
+// MARK: - Siri
+
+extension UsageAnswerContext {
+    /// B6: the Usage Left intent's context. Siri's Spark rows follow the phone's own "Show Codex
+    /// Spark rows" switch, resolved against the shown data's display block exactly as the app's
+    /// cards resolve it (KTD11), so Siri never names a Spark row the app hides or skips one it
+    /// shows. Match my Mac on still lands on the Mac's app switch through the same resolution.
+    public static func phone(
+        now: Date, isProtectedDataAvailable: Bool, isSampleData: Bool,
+        snapshot: CompanionResolvedSnapshot, display: PhoneDisplayPreferences
+    ) -> UsageAnswerContext {
+        let resolved = PhoneDisplayPreferences.resolve(mac: snapshot.content?.display, phone: display)
+        return UsageAnswerContext(
+            now: now, isProtectedDataAvailable: isProtectedDataAvailable, isSampleData: isSampleData,
+            sparkEnabled: resolved.showsSparkRows)
+    }
+}
+
 // MARK: - Store
 
 /// The phone app's persisted `PhoneDisplayPreferences`. Stored in the app's own defaults, not

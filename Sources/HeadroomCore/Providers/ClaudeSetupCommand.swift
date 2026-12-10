@@ -73,15 +73,17 @@ public enum ClaudeSetupCommand {
         let accountGuidance: String
         switch (descriptor.purpose, descriptor.scriptKind) {
         case (.reset, _):
-            accountGuidance = "Claude will sign out this CLI account, then ask you to sign in again."
+            // E1 (copy audit 08): "Claude Code" and "Headroom’s folder", as CA-P9 names them on
+            // the card that opened this window.
+            accountGuidance = "Claude Code will sign out this account, then ask you to sign in again."
         case (_, .signIn):
             accountGuidance = descriptor.configDirectory == nil
-                ? "Claude will ask you to sign in. Finish it in your browser, then come back here."
-                : "Claude will ask you to sign in. Use the account you want to add, then finish in your browser."
+                ? "Claude Code will ask you to sign in. Finish it in your browser, then come back here."
+                : "Claude Code will ask you to sign in. Use the account you want to add, then finish in your browser."
         case (_, .interactive):
             accountGuidance = descriptor.configDirectory == nil
-                ? "Sign in or approve the Headroom workspace when Claude asks."
-                : "Sign in with the Claude account you want to add, then approve the Headroom workspace if asked."
+                ? "Sign in or approve Headroom’s folder when Claude Code asks."
+                : "Sign in with the Claude account you want to add, then approve Headroom’s folder if Claude Code asks."
         }
         let introduction = """
         #!/bin/zsh
@@ -89,7 +91,7 @@ public enum ClaudeSetupCommand {
         export PATH=\(shellQuoted(descriptor.loginPath))
         \(config)
         cd \(shellQuoted(descriptor.workspaceDirectory)) || exit 1
-        echo "Headroom is opening the official Claude CLI."
+        echo "Headroom is opening Claude Code."
         echo "\(accountGuidance)"
         echo "The /usage status check does not spend model usage."
         echo "Headroom never receives your password or sign-in details."
@@ -98,7 +100,7 @@ public enum ClaudeSetupCommand {
 
         guard let executablePath = descriptor.executablePath else {
             return introduction + "\n" + """
-            echo "Claude Code CLI was not found. Install or update Claude Code, then reopen Headroom."
+            echo "Claude Code isn’t installed. Install it, then reopen Headroom."
             echo
             echo "Press any key to close this window."
             read -k 1
@@ -127,7 +129,7 @@ public enum ClaudeSetupCommand {
         }
         return introduction + "\n" + """
         if [[ ! -x \(executable) ]]; then
-          echo "The Claude CLI moved or is no longer executable. Reopen Headroom and try again."
+          echo "Claude Code moved or can’t be opened. Reopen Headroom and try again."
           echo
           echo "Press any key to close this window."
           read -k 1

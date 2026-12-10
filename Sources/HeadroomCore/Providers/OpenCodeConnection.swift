@@ -255,7 +255,7 @@ extension OpenCodeCLI {
         } ?? invocation
         return introduction + "\n" + """
         if [[ ! -x \(executable) ]]; then
-          echo "The OpenCode CLI moved or is no longer executable. Reopen Headroom and try again."
+          echo "The OpenCode CLI moved or can’t be opened. Reopen Headroom and try again."
           echo
           echo "Press any key to close this window."
           read -k 1

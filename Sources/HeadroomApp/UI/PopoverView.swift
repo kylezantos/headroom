@@ -1095,7 +1095,7 @@ enum PopoverHeaderStatusText {
         case .connect: return ProviderSignInCopy.header(for: .codex)
         case .reconnect: return ProviderSignInCopy.header(for: .codex, again: true)
         case .showPrivacyGuidance: return "Codex needs file access"
-        case .resolveStorage: return "Codex sign-in needs relocating"
+        case .resolveStorage: return ProviderSignInCopy.header(for: .codex, again: true)
         }
     }
 

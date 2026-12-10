@@ -103,7 +103,7 @@ final class StatusScreenUITests: XCTestCase {
     /// (G9 puts it on waiting and paused only).
     func testPosedScreensLeadSomewhere() {
         let screens: [(status: String, title: String, primary: String)] = [
-            ("iCloudUnavailable", "iCloud Not Available", "Open iOS Settings"),
+            ("iCloudUnavailable", "iCloud Is Off", "Open iOS Settings"),
             ("unreadable", "Couldn’t Read the Data", "Refresh"),
             ("updatePhone", "Update Headroom", "Open App Store"),
             ("updateMac", "Update Headroom on your Mac", "Get Headroom for Mac"),

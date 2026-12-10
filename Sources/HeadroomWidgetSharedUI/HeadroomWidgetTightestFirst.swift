@@ -165,7 +165,8 @@ struct HeadroomWidgetTightestFirst<Mark: View>: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Tightest limit: \(row.providerName) \(row.window.widgetDisplayLabel)")
-        .accessibilityValue(HeadroomWidgetWindowText.accessibilityValue(row.window, providerIsLive: live, now: context.now))
+        .accessibilityValue(HeadroomWidgetWindowText.accessibilityValue(
+            row.window, providerIsLive: live, providerName: row.providerName, now: context.now))
     }
 
     @ViewBuilder
@@ -194,7 +195,8 @@ struct HeadroomWidgetTightestFirst<Mark: View>: View {
                 .frame(minHeight: 26, maxHeight: 46)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(row.providerName) \(row.window.widgetDisplayLabel)")
-                .accessibilityValue(HeadroomWidgetWindowText.accessibilityValue(row.window, providerIsLive: live, now: context.now))
+                .accessibilityValue(HeadroomWidgetWindowText.accessibilityValue(
+            row.window, providerIsLive: live, providerName: row.providerName, now: context.now))
             }
             unranked(providers)
         }

@@ -773,3 +773,93 @@ struct WidgetFreshnessRecipeTests {
         #expect(older == "Jan 6")
     }
 }
+
+/// B7 (R9): on the phone, large's footer counts from the oldest reading the widget shows, not
+/// the publish time the Mac rewrites on every heartbeat. The Mac host keeps its export time.
+struct WidgetFooterAnchorTests {
+    typealias F = StyleFixture
+    static let minute: TimeInterval = 60
+    static let hour: TimeInterval = 3_600
+
+    static func window(
+        _ kind: WidgetWindowKind, label: String, percent: Double, observedAgo: TimeInterval?,
+        freshness: WidgetWindowFreshness = .live, resetIn: TimeInterval = 4 * 86_400
+    ) -> WidgetWindowSummary {
+        WidgetWindowSummary(
+            kind: kind, label: label, percentRemaining: percent,
+            resetSchedule: .scheduled(F.now.addingTimeInterval(resetIn)), resetLabel: nil,
+            observedAt: observedAgo.map { F.now.addingTimeInterval(-$0) },
+            severity: WidgetUsageSeverity(UsageSeverity(percentRemaining: percent)),
+            freshness: freshness)
+    }
+
+    /// Claude's main account failed to refresh: its Fable row is retained, two hours old,
+    /// beside live rows read four minutes ago. The envelope was published just now (heartbeat).
+    static let claudeWithRetainedRow = F.provider("claude", "Claude", plan: "Max", [
+        window(.fiveHour, label: "5h", percent: 72, observedAgo: 4 * minute, resetIn: 3 * hour),
+        window(.weekly, label: "Weekly", percent: 38, observedAgo: 4 * minute),
+        window(.other("Weekly (Fable)"), label: "Weekly (Fable)", percent: 5, observedAgo: nil,
+               freshness: .stale(observedAt: F.now.addingTimeInterval(-2 * hour))),
+    ])
+
+    static func recipe(
+        _ style: WidgetLayoutStyle, _ providers: [WidgetProviderSummary],
+        host: WidgetFreshnessTreatment.Host, publishedAgo: TimeInterval = 0
+    ) -> WidgetStyleRecipe {
+        let envelope = WidgetSnapshotEnvelope(
+            generatedAt: F.now.addingTimeInterval(-publishedAgo), status: .enabled, providers: providers,
+            apiSpendProviders: [], widgetProviderSelection: providers.map(\.id))
+        return WidgetStyleRecipe(
+            style: style, family: .large, envelope: envelope,
+            freshness: WidgetFreshnessTreatment(now: F.now, host: host, timeZone: TimeZone(identifier: "UTC")!))
+    }
+
+    @Test func aRetainedRowTwoHoursOldUnderAFreshPublishReadsTwoHoursOnThePhone() {
+        for style in WidgetLayoutStyle.allCases {
+            let recipe = Self.recipe(style, [Self.claudeWithRetainedRow, F.codex()], host: .phone)
+            #expect(recipe.footerAnchor == F.now.addingTimeInterval(-2 * Self.hour), "\(style)")
+            #expect(Countdown.updatedLabel(capturedAt: recipe.footerAnchor, now: F.now) == "2 hr ago", "\(style)")
+        }
+    }
+
+    @Test func allLiveWindowsReadAsBefore() {
+        // Every row read at the publish: the footer reads exactly what the publish time read.
+        let live = F.provider("codex", "Codex", [
+            Self.window(.fiveHour, label: "5h", percent: 41, observedAgo: 3 * Self.minute, resetIn: 3 * Self.hour),
+            Self.window(.weekly, label: "Weekly", percent: 64, observedAgo: 3 * Self.minute),
+        ])
+        let recipe = Self.recipe(.nestedMeter, [live], host: .phone, publishedAgo: 3 * Self.minute)
+        #expect(recipe.footerAnchor == F.now.addingTimeInterval(-3 * Self.minute))
+        #expect(Countdown.updatedLabel(capturedAt: recipe.footerAnchor, now: F.now) == "3 min ago")
+    }
+
+    @Test func noObservationTimesFallBackToThePublish() {
+        let recipe = Self.recipe(.tightestFirst, [F.claude(), F.codex()], host: .phone, publishedAgo: 4 * Self.minute)
+        #expect(recipe.footerAnchor == F.now.addingTimeInterval(-4 * Self.minute))
+        // A pending provider alone has no window at all.
+        let pending = F.provider("claude", "Claude", freshness: .pending, [])
+        #expect(Self.recipe(.liquidLevel, [pending], host: .phone).footerAnchor == F.now)
+    }
+
+    @Test func aWindowWithNoNumberNeverDatesTheFooter() {
+        // An unavailable row and a row hidden past its reset print no number, so their old
+        // observations never drag the footer back.
+        let provider = F.provider("claude", "Claude", [
+            Self.window(.fiveHour, label: "5h", percent: 4, observedAgo: 5 * Self.hour, resetIn: -3 * Self.hour),
+            Self.window(.weekly, label: "Weekly", percent: 38, observedAgo: 2 * Self.minute),
+            Self.window(.other("Weekly (Fable)"), label: "Weekly (Fable)", percent: 5, observedAgo: 9 * Self.hour,
+                        freshness: .unavailable(since: F.now.addingTimeInterval(-Self.hour))),
+        ])
+        #expect(Self.recipe(.nestedMeter, [provider], host: .phone).footerAnchor == F.now.addingTimeInterval(-2 * Self.minute))
+    }
+
+    @Test func theMacHostKeepsItsExportTime() {
+        for style in WidgetLayoutStyle.allCases {
+            let recipe = Self.recipe(style, [Self.claudeWithRetainedRow, F.codex()], host: .mac, publishedAgo: Self.minute)
+            #expect(recipe.footerAnchor == F.now.addingTimeInterval(-Self.minute), "\(style)")
+        }
+        // Callers with no host treatment (Settings' gallery) are the Mac's default.
+        let gallery = WidgetStyleRecipe(style: .nestedMeter, family: .large, envelope: F.envelope([Self.claudeWithRetainedRow]))
+        #expect(gallery.footerAnchor == F.now)
+    }
+}

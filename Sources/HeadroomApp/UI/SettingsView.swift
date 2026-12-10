@@ -196,7 +196,7 @@ struct SettingsView: View {
             if newValue == .accounts { hasVisitedAccounts = true }
         }
         .confirmationDialog(
-            "Remove this admin key?",
+            removalCandidate.map { APISpendPresentation.keyRemovalTitle(providerID: $0.providerID) } ?? "",
             isPresented: removalDialogPresented,
             titleVisibility: .visible,
             presenting: removalCandidate
@@ -206,7 +206,10 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { provider in
-            Text("Headroom will stop fetching \(provider.displayName) spend until a new key is added.")
+            Text(APISpendPresentation.keyRemovalMessage(
+                displayName: provider.displayName,
+                kind: store.apiSpendSnapshot(for: provider.providerID).kind
+            ))
         }
         .builtInSignInConfirmation()
     }

@@ -316,7 +316,7 @@ import HeadroomCore
         )
         let configDirectory = AccountStorage.claudeConfigDirectoryURL(for: account).path
 
-        #expect(script.contains("Claude Code CLI was not found"))
+        #expect(script.contains("Claude Code isn’t installed"))
         #expect(script.contains("exit 127"))
         #expect(!script.contains("exec claude"))
         #expect(!script.contains("command -v claude"))

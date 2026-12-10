@@ -213,7 +213,7 @@ struct LockScreenWidgetRecipeTests {
         #expect(recipe(.liquidLevel, .inline, [F.claude(), F.codex()]).inlineTextCandidates.last == "38% · 64%")
         let window = F.window(.fiveHour, label: "5h", percent: 8, resetIn: 3 * 3600 + 15 * 60)
         let r = recipe(.tightestFirst, .inline, [F.provider("claude", "Claude", [window])])
-        #expect(r.inlineTextCandidates.first == "Claude 5-hour 8% · refills in 3h 15m")
+        #expect(r.inlineTextCandidates.first == "Claude 5-hour 8% · resets in 3h 15m")
         #expect(r.inlineTextCandidates.contains("5-hour 8% · 3h"))
         #expect(r.inlineTextCandidates.last == "8% · 3h")
         let cursor = recipe(.tightestFirst, .inline, [F.cursor(otherModels: 8)])
@@ -241,7 +241,7 @@ struct LockScreenWidgetRecipeTests {
             #expect(main.state == .resetReached)
             #expect(!main.usesKnockout)
             #expect(main.fillFraction == 0.09)
-            #expect(main.refillText == "Refills now")
+            #expect(main.refillText == "Resets now")
         }
         let stale = F.provider("claude", "Claude", freshness: .stale(message: "Offline", needsAttention: false), [reached])
         #expect(recipe(.liquidLevel, .circle, [stale]).slots.first?.primary.state == .stale)
@@ -347,11 +347,11 @@ struct LockScreenWidgetRecipeTests {
 
     @Test func refillAndAbsoluteResetUseSharedFormattersAndUnavailableOmitsBoth() throws {
         let main = try #require(recipe(.tightestFirst, .inline, [F.claude(fiveHour: 8)]).slots.first?.primary)
-        #expect(main.refillText == "Refills in 3h")
+        #expect(main.refillText == "Resets in 3h")
         let window = try #require(main.window)
         #expect(main.resetText == "Resets \(ResetClockFormatter.phrase(for: F.now.addingTimeInterval(3 * 3600), now: F.now))")
-        #expect(main.refillText == "Refills in \(try #require(window.resetSchedule.meterResetLine(now: F.now)).countdown)")
-        #expect(recipe(.tightestFirst, .inline, [F.claude(fiveHour: 8)]).inlineTextCandidates.first?.contains("refills in 3h") == true)
+        #expect(main.refillText == "Resets in \(try #require(window.resetSchedule.meterResetLine(now: F.now)).countdown)")
+        #expect(recipe(.tightestFirst, .inline, [F.claude(fiveHour: 8)]).inlineTextCandidates.first?.contains("resets in 3h") == true)
         let unavailable = F.provider("grok", "Grok", [F.window(.other("Weekly"), label: "Weekly", percent: 8, freshness: .unavailable(since: F.now), billingPeriod: F.week)])
         #expect(recipe(.liquidLevel, .rectangle, [unavailable]).slots.first?.primary.resetText == nil)
         #expect(recipe(.liquidLevel, .rectangle, [unavailable]).slots.first?.primary.refillText == nil)
@@ -493,7 +493,7 @@ struct LockScreenWidgetRecipeTests {
     @Test func countdownTextIsTheBareSharedCountdown() throws {
         let main = try #require(recipe(.nestedMeter, .rectangle, [F.claude()], choice: .claude).slots.first?.primary)
         let countdown = try #require(main.countdownText)
-        #expect(main.refillText == "Refills in \(countdown)")
+        #expect(main.refillText == "Resets in \(countdown)")
         let unavailable = F.provider("claude", "Claude", [
             F.window(.weekly, label: "Weekly", percent: 9, freshness: .unavailable(since: F.now)),
         ])

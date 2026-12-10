@@ -665,4 +665,25 @@ struct APISpendPresentationTests {
             == "Replace Key")
         #expect(APISpendPresentation.cardCallToAction("Top Up", vendor: "OpenAI", cardVendorCount: 2) == "Top Up (OpenAI)")
     }
+
+    /// B2 (copy audit 08): the removal dialog names each vendor's own credential, from the same
+    /// descriptor the pane's field and the missing-key line use.
+    @Test func keyRemovalTitleNamesTheVendorsCredential() {
+        #expect(APISpendPresentation.keyRemovalTitle(providerID: APIKeyProvider.openAI.providerID)
+            == "Remove this admin key?")
+        #expect(APISpendPresentation.keyRemovalTitle(providerID: APIKeyProvider.anthropic.providerID)
+            == "Remove this admin key?")
+        #expect(APISpendPresentation.keyRemovalTitle(providerID: APIKeyProvider.xAI.providerID)
+            == "Remove this management key?")
+    }
+
+    /// B2: a balance row's key reads a balance (R2C8), and the body names the vendor, not the row.
+    @Test func keyRemovalMessageNamesTheFigureTheRowShows() {
+        #expect(APISpendPresentation.keyRemovalMessage(displayName: "xAI API", kind: .balance)
+            == "Headroom stops reading xAI balance until you add a new key.")
+        #expect(APISpendPresentation.keyRemovalMessage(displayName: "xAI API", kind: .periodSpend)
+            == "Headroom stops reading xAI spend until you add a new key.")
+        #expect(APISpendPresentation.keyRemovalMessage(displayName: "Anthropic", kind: .periodSpend)
+            == "Headroom stops reading Anthropic spend until you add a new key.")
+    }
 }

@@ -436,7 +436,7 @@ struct UsageAnswerComposerTests {
     @Test func pausedHasItsSentence() {
         let result = answer(.claude, CompanionResolvedSnapshot(state: .paused))
         #expect(result.kind == .paused)
-        #expect(text(result) == "Companion Sync is paused. Turn on Sync usage to iPhone in Headroom on your Mac.")
+        #expect(text(result) == "Sync is off. Turn on Sync usage to iPhone in Headroom on your Mac.")
     }
 
     @Test func waitingHasItsSentence() {
@@ -457,7 +457,7 @@ struct UsageAnswerComposerTests {
     @Test func accountScopeUnavailableHasItsSentence() {
         let result = answer(.claude, CompanionResolvedSnapshot(state: .accountScopeUnavailable))
         #expect(result.kind == .accountScopeUnavailable)
-        #expect(text(result) == "iCloud isn’t available on this iPhone, so Headroom can’t read your usage.")
+        #expect(text(result) == "iCloud is off. Sign in to iCloud with your Mac’s Apple Account and turn it on for Headroom in Settings.")
     }
 
     @Test func untrackedProviderHasItsSentence() {

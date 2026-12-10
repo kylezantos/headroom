@@ -1136,7 +1136,7 @@ struct OpenCodePhoneProjectionTests {
         let slot = try #require(lock.slots.first)
         #expect(slot.primary.window?.kind == .other("Monthly"))
         #expect(slot.primary.state == .critical && slot.primary.numberText == "0%")
-        #expect(slot.primary.refillText == "Refills in 20d")
+        #expect(slot.primary.refillText == "Resets in 20d")
     }
 
     /// KTD16: a no-Go account carries plan name "No Go plan" in both formats, with no

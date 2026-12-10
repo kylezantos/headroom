@@ -4,7 +4,7 @@ import UIKit
 /// R23 / S4-C (approved): the identity card, the one-line "Get Headroom for Mac" row and the
 /// maker's links. No tip jar on the phone this round.
 struct AboutSection: View {
-    /// Feedback plan R7: the sync state word the email names ("On", "Paused on your Mac").
+    /// Feedback plan R7: the sync state word the email names ("On", "Off on your Mac").
     /// Never an account title.
     var syncStatus: String? = nil
 

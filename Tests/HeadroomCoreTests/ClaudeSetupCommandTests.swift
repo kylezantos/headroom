@@ -62,7 +62,7 @@ import Testing
             configDirectory: "/tmp/config"
         )
         let script = ClaudeSetupCommand.script(for: descriptor)
-        #expect(script.contains("Claude Code CLI was not found"))
+        #expect(script.contains("Claude Code isn’t installed"))
         #expect(script.contains("exit 127"))
         #expect(!script.contains("exec claude"))
     }
@@ -296,7 +296,7 @@ import Testing
 
         #expect(implied.scriptKind == .interactive)
         #expect(script == ClaudeSetupCommand.script(for: explicit))
-        #expect(script.contains("Sign in with the Claude account you want to add, then approve the Headroom workspace if asked."))
+        #expect(script.contains("Sign in with the Claude account you want to add, then approve Headroom’s folder if Claude Code asks."))
         #expect(script.hasSuffix("exec '/opt/homebrew/bin/claude'"))
         #expect(!script.contains("auth status"))
         #expect(!script.contains("auth login"))
@@ -451,9 +451,38 @@ import Testing
             scriptKind: .signIn
         ))
 
-        #expect(script.contains("Claude Code CLI was not found"))
+        #expect(script.contains("Claude Code isn’t installed"))
         #expect(script.contains("exit 127"))
         #expect(!script.contains("auth login"))
+    }
+
+    /// E1/E2 (copy audit 08): the Terminal window names the program "Claude Code" and the
+    /// folder "Headroom’s folder", as the card that opened it does, and never says
+    /// "executable". Only the printed lines changed: the script still parses and still ends
+    /// with sign-in's saved status.
+    @Test func printedLinesNameClaudeCodeAndHeadroomsFolder() throws {
+        for (purpose, kind) in [(SetupHandoffPurpose.setup, ClaudeSetupScriptKind.signIn),
+                                (.setup, .interactive), (.reset, .signIn)] {
+            for configDirectory in [nil, "/tmp/config"] as [String?] {
+                let script = ClaudeSetupCommand.script(for: ClaudeSetupDescriptor(
+                    accountKey: account,
+                    executablePath: "/opt/homebrew/bin/claude",
+                    loginPath: "/usr/bin:/bin",
+                    workspaceDirectory: "/tmp/work",
+                    configDirectory: configDirectory,
+                    purpose: purpose,
+                    scriptKind: kind
+                ))
+                #expect(script.contains("echo \"Headroom is opening Claude Code.\""))
+                #expect(script.contains(
+                    "echo \"Claude Code moved or can’t be opened. Reopen Headroom and try again.\""))
+                for retired in ["official Claude CLI", "The Claude CLI", "Claude Code CLI", "Headroom workspace",
+                                "this CLI account", "no longer executable", "Claude will", "Claude asks"] {
+                    #expect(!script.contains(retired), "\(purpose) \(kind): \(retired)")
+                }
+                try expectParsesUnderZsh(script)
+            }
+        }
     }
 
     private func expectParsesUnderZsh(

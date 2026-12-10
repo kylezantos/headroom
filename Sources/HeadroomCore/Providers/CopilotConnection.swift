@@ -54,7 +54,7 @@ public enum CopilotCLI {
         } ?? "exec \(invocation)"
         return introduction + "\n" + """
         if [[ ! -x \(executable) ]]; then
-          echo "GitHub Copilot CLI moved or is no longer executable. Reopen Headroom and try again."
+          echo "GitHub Copilot CLI moved or can’t be opened. Reopen Headroom and try again."
           echo
           echo "Press any key to close this window."
           read -k 1

@@ -196,6 +196,18 @@ public enum APISpendPresentation {
         return vendor.isEmpty ? trimmed : vendor
     }
 
+    /// B2 (copy audit 08): the key-removal dialog names the vendor's own credential, so
+    /// xAI's reads "management key" rather than every vendor's "admin key".
+    public static func keyRemovalTitle(providerID: ProviderID) -> String {
+        "Remove this \(APISpendCredentialDescriptor.forProvider(providerID).noun)?"
+    }
+
+    /// B2: names the figure the row shows (R2C8), so a balance row says "balance", and says
+    /// who acts to bring it back.
+    public static func keyRemovalMessage(displayName: String, kind: APISpendKind) -> String {
+        "Headroom stops reading \(vendorName(from: displayName)) \(figureNoun(kind: kind)) until you add a new key."
+    }
+
     /// macOS popover row: the full `Freshness` still carries the typed `FailureReason`.
     ///
     /// `readAt` dates a retried figure's tag (CA-P3): "Last read 14 min ago" when the row's

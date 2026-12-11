@@ -139,7 +139,7 @@ struct DevinProviderTests {
         let isolatedHome = DevinAccountHome.isolated(root: "/tmp/Headroom's Accounts/devin/work")
         let isolatedScript = DevinCLI.loginScript(executablePath: "/opt/homebrew/bin/devin", home: isolatedHome, purpose: .reset)
         #expect(isolatedScript.contains("export XDG_DATA_HOME='/tmp/Headroom'\\''s Accounts/devin/work/data'"))
-        #expect(isolatedScript.contains("{ '/opt/homebrew/bin/devin' auth logout || true; '/opt/homebrew/bin/devin' auth login; }"))
+        #expect(isolatedScript.contains("{ '/opt/homebrew/bin/devin' auth logout --process-model in-process || true; '/opt/homebrew/bin/devin' auth login --process-model in-process; }"))
         #expect(!isolatedScript.contains("exec {"))
 
         // Every generated script (setup, reset, with and without completionMarker, and paths
@@ -290,7 +290,7 @@ struct DevinProviderTests {
         let result = await fake.probe().capture(home: .builtIn)
         #expect(result == .failed(.signedOut))
         let trace = fake.traceLines()
-        #expect(trace.contains("argv:auth status"))
+        #expect(trace.contains("argv:auth status --process-model in-process"))
         #expect(!trace.contains("pty-started"))
     }
 
@@ -348,7 +348,7 @@ struct DevinProviderTests {
         if [[ "$buf" == *$'\\033]11;rgb:0000/0000/0000'* ]]; then
           print -r -- "got-osc-reply" >> "__TRACE__"
         fi
-        print '○ /usage Show session usage of credits / ACUs'
+        printf '\\033[38;5;231m│\\033[48;5;234m /usage Show session usage of credits / ACUs\\033[0m\\n'
         if read -r -k 1 -t 4 enter; then
           print -r -- "got-enter" >> "__TRACE__"
           print 'Max · 89% remaining (resets in 5d 10h)'
@@ -448,7 +448,7 @@ struct DevinProviderTests {
           buf="${buf}${ch}"
           [[ "$buf" == *"/usage"* ]] && break
         done
-        print '○ /usage Show session usage of credits / ACUs'
+        printf '\\033[38;5;231m│\\033[48;5;234m /usage Show session usage of credits / ACUs\\033[0m\\n'
         read -r -k 1 -t 4 _ || true
         print 'Usage'
         print 'No quota data available.'
@@ -471,7 +471,7 @@ struct DevinProviderTests {
           buf="${buf}${ch}"
           [[ "$buf" == *"/usage"* ]] && break
         done
-        print '○ /usage Show session usage of credits / ACUs'
+        printf '\\033[38;5;231m│\\033[48;5;234m /usage Show session usage of credits / ACUs\\033[0m\\n'
         read -r -k 1 -t 4 _ || true
         print 'Usage'
         print 'Summary: Weekly 11% used · resets in 5d 10h'
@@ -481,4 +481,144 @@ struct DevinProviderTests {
         defer { unparseable.remove() }
         #expect(await unparseable.probe().capture(home: .builtIn) == .failed(.formatChanged))
     }
+    @Test(arguments: ["trust", "mcp", "login", "unknown"])
+    func captureNeverTypesIntoAnInterruptionAfterTheReadyFrame(_ kind: String) async throws {
+        let screens = [
+            "trust": "Do you trust the files in this folder?",
+            "mcp": "MCP Server Approval Required",
+            "login": "Not logged in.",
+            "unknown": "A new onboarding screen",
+        ]
+        let fake = try FakeDevin(script: #"""
+        #!/bin/zsh
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        stty -echo -icanon 2>/dev/null || true
+        print 'Devin CLI'
+        print 'Ask Devin to build features'
+        sleep 0.15
+        printf '\033[2J\033[H__SCREEN__\n'
+        if read -r -k 1 -t 3 ch; then
+          print 'unexpected-input' >> '__TRACE__'
+        fi
+        """#.replacingOccurrences(of: "__SCREEN__", with: screens[kind]!))
+        defer { fake.remove() }
+        let result = await fake.probe().capture(home: .builtIn)
+        #expect(result == .failed(kind == "login" ? .signedOut : .unknownUI))
+        #expect(fake.traceLines().isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func captureRefusesEnterWhenUsageIsUnselectedOrSelectionChanges(_ changed: Bool) async throws {
+        let initial = changed
+            ? "printf '\\033[38;5;231m│\\033[48;5;234m /usage Show session usage of credits / ACUs\\033[0m\\n'; sleep 0.05"
+            : ""
+        let fake = try FakeDevin(script: #"""
+        #!/bin/zsh
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        stty -echo -icanon 2>/dev/null || true
+        print 'Devin CLI'
+        print 'Ask Devin to build features'
+        buf=''
+        while read -r -k 1 -t 5 ch; do
+          buf="${buf}${ch}"
+          [[ "$buf" == *'/usage'* ]] && break
+        done
+        __INITIAL__
+        printf '\033[38;5;231m│\033[48;5;234m /model Select a model\033[0m\n'
+        print '  /usage Show session usage of credits / ACUs'
+        if read -r -k 1 -t 4 ch; then
+          print 'unexpected-enter' >> '__TRACE__'
+        fi
+        """#.replacingOccurrences(of: "__INITIAL__", with: initial))
+        defer { fake.remove() }
+        #expect(await fake.probe().capture(home: .builtIn) == .failed(.unknownUI))
+        #expect(fake.traceLines().isEmpty)
+    }
+
+    @Test func captureRefusesEnterAfterTheSelectedRowIsErased() async throws {
+        let fake = try FakeDevin(script: #"""
+        #!/bin/zsh
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        stty -echo -icanon 2>/dev/null || true
+        print 'Devin CLI'
+        print 'Ask Devin to build features'
+        buf=''
+        while read -r -k 1 -t 5 ch; do
+          buf="${buf}${ch}"
+          [[ "$buf" == *'/usage'* ]] && break
+        done
+        printf '\033[38;5;231m│\033[48;5;234m /usage Show session usage of credits / ACUs\033[0m'
+        sleep 0.05
+        printf '\r\033[2KAsk Devin to build features'
+        if read -r -k 1 -t 4 ch; then
+          print 'unexpected-enter' >> '__TRACE__'
+        fi
+        """#)
+        defer { fake.remove() }
+        #expect(await fake.probe().capture(home: .builtIn) == .failed(.unknownUI))
+        #expect(fake.traceLines().isEmpty)
+    }
+
+    @Test func captureAnswersCurrentCapabilitiesAndRepaintsBeforeTyping() async throws {
+        let fake = try FakeDevin(script: #"""
+        #!/bin/zsh
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        stty -echo -icanon 2>/dev/null || true
+        print -r -- "color:${NO_COLOR:-unset}:${FORCE_COLOR:-unset}" >> '__TRACE__'
+        TRAPWINCH() {
+          if [[ "$painted" != yes ]]; then
+            painted=yes
+            print 'Devin CLI'
+            print 'Ask Devin to build features'
+            printf '\033[2;1H\033[JAsk Devin to build features\n'
+            print 'got-repaint' >> '__TRACE__'
+          fi
+        }
+        printf '\033]10;?\007\033]11;?\007\033[6n\033[?u\033[c'
+        # zsh read consumes SIGWINCH internally, so wait outside read for the repaint.
+        while [[ "$painted" != yes ]] && (( SECONDS < 7 )); do sleep 0.1; done
+        buf=''
+        while (( SECONDS < 9 )); do
+          read -r -k 1 -t 1 ch || continue
+          buf="${buf}${ch}"
+          [[ "$buf" == *'/usage'* ]] && break
+        done
+        for response in $'\033]10;rgb:ffff/ffff/ffff' $'\033]11;rgb:0000/0000/0000' $'\033[1;1R' $'\033[?0u' $'\033[?62;22c'; do
+          if [[ "$buf" != *"${response}"* ]]; then
+            print 'missing-capability' >> '__TRACE__'
+            exit 2
+          fi
+        done
+        printf '\033[38;5;231m│\033[48;5;234m /usage Show session usage of credits / ACUs\033[0m\n'
+        if read -r -k 1 -t 4 ch; then
+          print 'got-enter' >> '__TRACE__'
+          print 'Usage'
+          printf '\033[1mDaily\033[0m \033[32m0%%\033[0m used · resets in 14h 39m\n'
+          printf '\033[1mWeekly\033[0m \033[32m0%%\033[0m used · resets in 1d 14h\n'
+          print 'No usage yet in this session.'
+        fi
+        sleep 5
+        """#)
+        defer { fake.remove() }
+        let result = await fake.probe().capture(home: .builtIn)
+        guard case .usage(let parsed, _, _) = result else {
+            Issue.record("expected current-CLI panel, got \(result), trace \(fake.traceLines())")
+            return
+        }
+        #expect(parsed.windows.count == 2)
+        #expect(fake.traceLines() == ["color:unset:2", "got-repaint", "got-enter"])
+    }
+
 }

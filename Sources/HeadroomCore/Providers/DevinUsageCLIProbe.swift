@@ -145,7 +145,7 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         deadline: TimeInterval,
         interpreter: String? = nil
     ) -> DevinAuthStatus {
-        let arguments = (interpreter.map { [$0, devinPath] } ?? [devinPath]) + ["auth", "status"]
+        let arguments = (interpreter.map { [$0, devinPath] } ?? [devinPath]) + ["auth", "status", "--process-model", "in-process"]
         guard let process = StdioChildProcess.spawn(
             path: interpreter ?? devinPath,
             arguments: arguments,
@@ -176,7 +176,7 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
     ) -> DevinCaptureResult {
         var master: Int32 = -1
         var slave: Int32 = -1
-        var window = winsize(ws_row: 40, ws_col: 120, ws_xpixel: 0, ws_ypixel: 0)
+        var window = winsize(ws_row: UInt16(DevinTerminalScreen.height), ws_col: UInt16(DevinTerminalScreen.width), ws_xpixel: 0, ws_ypixel: 0)
         guard openpty(&master, &slave, nil, nil, &window) == 0 else { return .failed(.transient) }
 
         var actions = posix_spawn_file_actions_t(bitPattern: 0)
@@ -205,8 +205,12 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         ]
         var env = baseEnvironment
         env["TERM"] = "xterm-256color"
-        env["COLUMNS"] = "120"
-        env["LINES"] = "40"
+        // DV-KTD3: selection is a 256-color background. An inherited NO_COLOR (common
+        // in terminal harnesses) removes that evidence, so pin the PTY's color contract.
+        env["NO_COLOR"] = nil
+        env["FORCE_COLOR"] = "2"
+        env["COLUMNS"] = String(DevinTerminalScreen.width)
+        env["LINES"] = String(DevinTerminalScreen.height)
         env["LANG"] = env["LANG"] ?? "en_US.UTF-8"
         env["PWD"] = workingDirectory
 
@@ -235,18 +239,27 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         }
 
         var bootBuffer = Data()
+        let repaintAt = Date().addingTimeInterval(2.5)
+        var repainted = false
         _ = drainUntil(
             master: master,
             maxSeconds: bootTimeout,
             into: &bootBuffer,
-            condition: isBootScreen
+            condition: isBootScreen,
+            onWait: {
+                // DV-KTD3: CLI 3000.17.16 answers capability negotiation but leaves its
+                // first frame empty until a resize. No input bytes authorize this nudge.
+                guard !repainted, !(Date() < repaintAt) else { return }
+                repainted = true
+                nudgeTerminal(master: master, pid: pid)
+            }
         )
-        let bootText = ANSI.strip(String(decoding: bootBuffer, as: UTF8.self))
+        let bootText = screenText(String(decoding: bootBuffer, as: UTF8.self))
         if isLoginPrompt(bootText) {
             teardown()
             return .failed(.signedOut)
         }
-        guard isReadyPrompt(bootText) else {
+        guard isReadyText(bootText) else {
             teardown()
             return bootText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? .failed(.transient)
@@ -255,22 +268,35 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
 
         // Let the initial TUI session bootstrap finish before typing `/usage`.
         drain(master: master, maxSeconds: 2.0, quiet: 0.8, into: &bootBuffer)
-        let settledText = ANSI.strip(String(decoding: bootBuffer, as: UTF8.self))
+        let settledText = screenText(String(decoding: bootBuffer, as: UTF8.self))
         if isLoginPrompt(settledText) {
             teardown()
             return .failed(.signedOut)
         }
 
+        guard isReadyText(settledText) else {
+            teardown()
+            return .failed(.unknownUI)
+        }
+
         writeText("/usage", to: master)
-        var autocompleteBuffer = Data()
+        var autocompleteBuffer = bootBuffer
         _ = drainUntil(
             master: master,
             maxSeconds: 3.0,
             into: &autocompleteBuffer,
             condition: isUsageAutocompleteSelected
         )
-        let autocompleteText = ANSI.strip(String(decoding: autocompleteBuffer, as: UTF8.self))
-        guard isUsageAutocompleteSelected(autocompleteText) else {
+        // A list may repaint with a different selection immediately after it appears.
+        drain(master: master, maxSeconds: 0.3, quiet: 0.15, into: &autocompleteBuffer)
+        let autocompleteRows = DevinTerminalScreen(String(decoding: autocompleteBuffer, as: UTF8.self)).rows
+        let autocompleteText = autocompleteRows.map(\.text).joined(separator: "\n")
+        if isLoginPrompt(autocompleteText) {
+            teardown()
+            return .failed(.signedOut)
+        }
+        guard !isInterruptionPrompt(autocompleteText),
+              isUsageAutocompleteSelected(rows: autocompleteRows) else {
             teardown()
             return .failed(.unknownUI)
         }
@@ -307,31 +333,56 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
 
     // MARK: - Positive TUI screen gates
 
-    static func isReadyPrompt(_ strippedText: String) -> Bool {
-        guard !isLoginPrompt(strippedText) else { return false }
-        return strippedText.localizedCaseInsensitiveContains("Devin CLI")
-            && strippedText.localizedCaseInsensitiveContains("Ask Devin")
+    private static func screenText(_ output: String) -> String {
+        DevinTerminalScreen(output).text
     }
 
-    static func isLoginPrompt(_ strippedText: String) -> Bool {
-        strippedText.localizedCaseInsensitiveContains("Not logged in.")
-            || strippedText.localizedCaseInsensitiveContains("Please authenticate to continue")
-            || strippedText.localizedCaseInsensitiveContains("Run `devin auth login`")
+    static func isReadyPrompt(_ output: String) -> Bool {
+        isReadyText(screenText(output))
     }
 
-    static func isBootScreen(_ strippedText: String) -> Bool {
-        isReadyPrompt(strippedText) || isLoginPrompt(strippedText)
+    private static func isReadyText(_ text: String) -> Bool {
+        guard !isLoginPrompt(text), !isInterruptionPrompt(text) else { return false }
+        return text.localizedCaseInsensitiveContains("Devin CLI")
+            && text.localizedCaseInsensitiveContains("Ask Devin")
     }
 
-    /// Positive allowlist for the `/usage` slash-command autocomplete row so the single CR
-    /// we send cannot accidentally dispatch arbitrary prompt text.
-    static func isUsageAutocompleteSelected(_ strippedText: String) -> Bool {
-        strippedText.firstMatch(
-            of: /\/usage\s+Show session usage/.ignoresCase()
-        ) != nil
+    static func isLoginPrompt(_ text: String) -> Bool {
+        text.localizedCaseInsensitiveContains("Not logged in.")
+            || text.localizedCaseInsensitiveContains("Please authenticate to continue")
+            || text.localizedCaseInsensitiveContains("Run `devin auth login`")
+            || (text.localizedCaseInsensitiveContains("How would you like to log in?")
+                && text.localizedCaseInsensitiveContains("Log in with browser"))
     }
 
-    static func isUsagePanel(_ strippedText: String) -> Bool {
+    private static func isInterruptionPrompt(_ text: String) -> Bool {
+        ["Trust this workspace", "Trust this folder", "Do you trust the files",
+         "Workspace Trust Required", "MCP Server Approval", "Allow MCP server",
+         "Trust the MCP servers"].contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
+    static func isBootScreen(_ output: String) -> Bool {
+        let text = screenText(output)
+        return isReadyText(text) || isLoginPrompt(text) || isInterruptionPrompt(text)
+    }
+
+    /// DV-KTD3: live-selected rows on 3000.17.16 carry both │ and a 234 background.
+    /// Text elsewhere in the list, an old selection, or a similarly named command
+    /// never authorizes the single Enter. Keep ANSI here: stripping loses the highlight.
+    static func isUsageAutocompleteSelected(_ output: String) -> Bool {
+        isUsageAutocompleteSelected(rows: DevinTerminalScreen(output).rows)
+    }
+
+    private static func isUsageAutocompleteSelected(rows: [DevinTerminalScreen.Row]) -> Bool {
+        let selected = rows.filter {
+            $0.selectedCommand && $0.text.firstMatch(of: /^[ \t]*│[ \t]+\/\S+/) != nil
+        }
+        guard selected.count == 1 else { return false }
+        return selected[0].text.firstMatch(of: /^[ \t]*│[ \t]+\/usage[ \t]+Show session usage(?:[ \t]|$)/) != nil
+    }
+
+    static func isUsagePanel(_ output: String) -> Bool {
+        let strippedText = ANSI.strip(output)
         if strippedText.localizedCaseInsensitiveContains("No quota data available") {
             return true
         }
@@ -345,27 +396,46 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
 
     // MARK: - PTY I/O and process teardown
 
-    private static let dsrCursorQuery = Data("\u{1B}[6n".utf8)
-    private static let oscBackgroundQuery = Data("\u{1B}]11;?".utf8)
-    private static let maxQueryOverlap = 8
+    private static let terminalQueries: [(Data, String)] = [
+        (Data("\u{1B}[6n".utf8), "\u{1B}[1;1R"),
+        (Data("\u{1B}]10;?\u{07}".utf8), "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}"),
+        (Data("\u{1B}]11;?\u{07}".utf8), "\u{1B}]11;rgb:0000/0000/0000\u{07}"),
+        (Data("\u{1B}]10;?\u{1B}\\".utf8), "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}"),
+        (Data("\u{1B}]11;?\u{1B}\\".utf8), "\u{1B}]11;rgb:0000/0000/0000\u{07}"),
+        (Data("\u{1B}[?u".utf8), "\u{1B}[?0u"),
+        (Data("\u{1B}[c".utf8), "\u{1B}[?62;22c"),
+    ]
+    private static let maxQueryOverlap = terminalQueries.map { $0.0.count }.max() ?? 0
 
-    /// Scans the newly appended bytes together with a short overlap from the prior buffer tail
-    /// so queries split across two `read()` chunks are answered without replying twice.
-    private static func answerTerminalQueries(
-        previousTail: Data,
-        newChunk: Data,
-        master: Int32
-    ) {
-        var window = Data(capacity: previousTail.count + newChunk.count)
-        window.append(previousTail)
-        window.append(newChunk)
+    /// Only queries completed by new bytes get replies, including repeated queries in
+    /// one read. The overlap catches a query split across reads without answering twice.
+    static func terminalQueryReplies(previousTail: Data, newChunk: Data) -> [String] {
+        let window = previousTail + newChunk
         let boundary = previousTail.count
-        if let match = window.range(of: dsrCursorQuery), match.upperBound > boundary {
-            writeText("\u{1B}[1;1R", to: master)
+        var matches: [(Int, String)] = []
+        for (query, reply) in terminalQueries {
+            var search = window.startIndex..<window.endIndex
+            while let match = window.range(of: query, in: search) {
+                if match.upperBound > boundary { matches.append((match.lowerBound, reply)) }
+                search = match.upperBound..<window.endIndex
+            }
         }
-        if let match = window.range(of: oscBackgroundQuery), match.upperBound > boundary {
-            writeText("\u{1B}]11;rgb:0000/0000/0000\u{07}", to: master)
+        return matches.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    private static func answerTerminalQueries(previousTail: Data, newChunk: Data, master: Int32) {
+        for reply in terminalQueryReplies(previousTail: previousTail, newChunk: newChunk) {
+            writeText(reply, to: master)
         }
+    }
+
+    private static func nudgeTerminal(master: Int32, pid: pid_t) {
+        var larger = winsize(ws_row: UInt16(DevinTerminalScreen.height + 1), ws_col: UInt16(DevinTerminalScreen.width + 1), ws_xpixel: 0, ws_ypixel: 0)
+        var original = winsize(ws_row: UInt16(DevinTerminalScreen.height), ws_col: UInt16(DevinTerminalScreen.width), ws_xpixel: 0, ws_ypixel: 0)
+        _ = ioctl(master, TIOCSWINSZ, &larger)
+        kill(pid, SIGWINCH)
+        _ = ioctl(master, TIOCSWINSZ, &original)
+        kill(pid, SIGWINCH)
     }
 
     private static func writeText(_ text: String, to fd: Int32) {
@@ -406,11 +476,13 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         master: Int32,
         maxSeconds: TimeInterval,
         into buffer: inout Data,
-        condition: (String) -> Bool
+        condition: (String) -> Bool,
+        onWait: (() -> Void)? = nil
     ) -> Bool {
         let deadline = Date().addingTimeInterval(maxSeconds)
         var descriptor = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
         while Date() < deadline {
+            onWait?()
             let ready = poll(&descriptor, 1, 100)
             if ready < 0 {
                 if errno == EINTR { continue }
@@ -424,8 +496,8 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
             let bytes = Data(chunk.prefix(count))
             buffer.append(bytes)
             answerTerminalQueries(previousTail: previousTail, newChunk: bytes, master: master)
-            let stripped = ANSI.strip(String(decoding: buffer, as: UTF8.self))
-            if condition(stripped) { return true }
+            let raw = String(decoding: buffer, as: UTF8.self)
+            if condition(raw) { return true }
         }
         return false
     }

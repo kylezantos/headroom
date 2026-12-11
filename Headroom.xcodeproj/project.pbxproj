@@ -721,6 +721,7 @@
 		F77225CB525B717288DECA96 /* BankedResetNotificationBaseline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F20CCF51B5304F622A8D2C4 /* BankedResetNotificationBaseline.swift */; };
 		F774EA8D4BD1E7D73A49AF80 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38B4DB6BBC85EE182B8E5F23 /* CredentialStore.swift */; };
 		F7851818441DCAF68200D356 /* UsageDisplayValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFDF4E29853BBFD51BBC3410 /* UsageDisplayValue.swift */; };
+		F78FE9E9A38308B2CDBB8B53 /* DevinTerminalScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8F3455227F8F82AF0F2E5DC /* DevinTerminalScreen.swift */; };
 		F7A07DBAFF849FBD0AF07DAE /* PhoneMenuBarStripModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A81A767D44BE6B73CC0134 /* PhoneMenuBarStripModel.swift */; };
 		F8179E56D738A55B68B52535 /* WidgetWindowText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03D35190A84A6D65EDE1CDB8 /* WidgetWindowText.swift */; };
 		F817D60864F9BDA258A27083 /* libHeadroomCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2741A92799D95F6286BABBBA /* libHeadroomCore.a */; };
@@ -1100,6 +1101,7 @@
 		A88A309A2D206D6F0D34A04C /* IdentityRowAccessoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityRowAccessoryTests.swift; sourceTree = "<group>"; };
 		A8B55C46CFE7AE4DDC750477 /* PopoverHostBackdropTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverHostBackdropTests.swift; sourceTree = "<group>"; };
 		A8BCF00E1D1AB5149D047DD6 /* grok-light.svg */ = {isa = PBXFileReference; path = "grok-light.svg"; sourceTree = "<group>"; };
+		A8F3455227F8F82AF0F2E5DC /* DevinTerminalScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevinTerminalScreen.swift; sourceTree = "<group>"; };
 		AA0B56B46D3607F25DF97CCD /* CLIExecutableDiscoveryIssue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIExecutableDiscoveryIssue.swift; sourceTree = "<group>"; };
 		AA5074FABC08F35E2129E57B /* UseItUpLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UseItUpLedger.swift; sourceTree = "<group>"; };
 		AAA2EF1BCE3A0E52CE945494 /* DirectSyncPhonePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectSyncPhonePolicy.swift; sourceTree = "<group>"; };
@@ -1927,6 +1929,7 @@
 				628E11DE7E09C84361854B74 /* DemoAccountStorage.swift */,
 				C72E01B981A671C1F52E6EE3 /* DevinConnection.swift */,
 				0282B9BA589FBED748BBD697 /* DevinProvider.swift */,
+				A8F3455227F8F82AF0F2E5DC /* DevinTerminalScreen.swift */,
 				8B162C804BE826DC234A4E41 /* DevinUsageCLIProbe.swift */,
 				FA1AE06ACDA9AA619462335F /* DevinUsageParser.swift */,
 				4B371EDE73E7D7D689ADFED6 /* GrokAccountEmailReader.swift */,
@@ -2380,6 +2383,7 @@
 				4D0D895D05AFE5E6263B5179 /* DemoScreenshotData.swift in Sources */,
 				F402C5ADF6B9924512FD50B4 /* DevinConnection.swift in Sources */,
 				D185C0E68B4ABD32D0A500DB /* DevinProvider.swift in Sources */,
+				F78FE9E9A38308B2CDBB8B53 /* DevinTerminalScreen.swift in Sources */,
 				3A63C47365305EA3CC0C7813 /* DevinUsageCLIProbe.swift in Sources */,
 				1EAB1D1B8BA2B52FAC2F5C27 /* DevinUsageParser.swift in Sources */,
 				80E3AF625867DF9162113562 /* DirectSyncAuthStore.swift in Sources */,

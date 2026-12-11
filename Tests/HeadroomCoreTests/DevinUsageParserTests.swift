@@ -151,7 +151,7 @@ struct DevinUsageParserTests {
         #expect(!DevinUsageCLIProbe.isReadyPrompt("Devin CLI v3000.14.30821"))
         #expect(!DevinUsageCLIProbe.isReadyPrompt("Devin CLI\nAsk Devin\nNot logged in."))
         #expect(DevinUsageCLIProbe.isLoginPrompt("Not logged in.\nRun `devin auth login` to authenticate."))
-        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected("○ /usage Show session usage of credits / ACUs"))
+        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected("\u{1B}[38;5;231m│\u{1B}[48;5;234m /usage Show session usage of credits / ACUs\u{1B}[0m"))
         #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected("/usage"))
         #expect(DevinUsageCLIProbe.isUsagePanel("Usage\nWeekly 11% used · resets in 5d 10h\nNo usage yet in this session."))
         #expect(DevinUsageCLIProbe.isUsagePanel("Usage\nNo quota data available."))

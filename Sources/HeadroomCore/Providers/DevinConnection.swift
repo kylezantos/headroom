@@ -36,8 +36,8 @@ public enum DevinCLI {
     /// Set for an extra account, unset for the built-in one.
     public static let xdgVariables = ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]
 
-    static let loginArguments = ["auth", "login"]
-    static let logoutArguments = ["auth", "logout"]
+    static let loginArguments = ["auth", "login", "--process-model", "in-process"]
+    static let logoutArguments = ["auth", "logout", "--process-model", "in-process"]
 
     public static func resolveExecutable() -> String? {
         CLIExecutableResolver.resolve(named: executableName, fallbackPaths: fallbackPaths)

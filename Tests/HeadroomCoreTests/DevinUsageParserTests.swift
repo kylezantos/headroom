@@ -114,6 +114,32 @@ struct DevinUsageParserTests {
         #expect(rolled.windows.first?.resetsAt == expectedNextYear)
     }
 
+    @Test func marksCountdownDerivedResetsButNotAbsoluteOnes() throws {
+        // Countdown rows (Daily + Weekly) are flagged; the parser still computes `now + countdown`.
+        let pro = try Self.fixture("devin-usage-pro")
+        guard case .usage(let parsed) = DevinUsageParser.parse(pro, now: Self.anchor) else {
+            Issue.record("expected live usage parse"); return
+        }
+        #expect(parsed.windows.allSatisfy { $0.resetIsCountdownDerived })
+
+        // An absolute UTC timestamp is a fixed reset and must never be flagged (never held).
+        let absolute = """
+        Usage
+        Weekly 19% used · resets Nov 8, 8:00 AM UTC
+        No usage yet in this session.
+        """
+        guard case .usage(let abs) = DevinUsageParser.parse(absolute, now: Self.anchor) else {
+            Issue.record("expected absolute timestamp parse"); return
+        }
+        #expect(abs.windows.first?.resetIsCountdownDerived == false)
+        #expect(abs.windows.first?.resetsAt != nil)
+
+        // Branch-level: parseReset tags the countdown branch true and the absolute branch false.
+        #expect(DevinUsageParser.parseReset("in 5d 10h", now: Self.anchor).isCountdownDerived)
+        #expect(DevinUsageParser.parseReset("Nov 8, 8:00 AM UTC", now: Self.anchor).isCountdownDerived == false)
+        #expect(DevinUsageParser.parseReset("in gibberish", now: Self.anchor).isCountdownDerived == false)
+    }
+
     @Test func failsSafeOnMalformedOrEmptyOutput() {
         #expect(DevinUsageParser.parse("", now: Self.anchor) == .unparseable)
         #expect(DevinUsageParser.parse("Usage\nNo usage yet in this session.", now: Self.anchor) == .unparseable)

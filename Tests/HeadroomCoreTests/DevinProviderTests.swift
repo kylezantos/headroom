@@ -42,6 +42,36 @@ struct DevinProviderTests {
         #expect(snapshot.windows[0].resetSchedule == .scheduled(resetDate))
     }
 
+    @Test func carriesCountdownProvenanceOntoTheWindowForContinuity() async {
+        let resetDate = Self.anchor.addingTimeInterval(5 * 86_400 + 10 * 3_600)
+        let parsed = ParsedDevinUsage(
+            windows: [
+                ParsedDevinWindow(
+                    kind: .weekly, percentUsed: 11, resetsAt: resetDate,
+                    resetLabel: "Resets in 5d 10h", resetIsCountdownDerived: true
+                ),
+            ],
+            planLabel: "Max"
+        )
+        let provider = DevinProvider(
+            source: StubDevinUsageSource(result: .usage(parsed, authPlanLabel: "Max", email: nil)),
+            home: .builtIn,
+            now: { Self.anchor }
+        )
+        let snapshot = await provider.fetchSnapshot()
+        #expect(snapshot.windows[0].resetIsCountdownDerived)
+
+        // An absolute reset (provenance false) is carried through unflagged.
+        let absolute = ParsedDevinUsage(windows: [
+            ParsedDevinWindow(kind: .weekly, percentUsed: 11, resetsAt: resetDate, resetLabel: nil),
+        ])
+        let absProvider = DevinProvider(
+            source: StubDevinUsageSource(result: .usage(absolute, authPlanLabel: nil, email: nil)),
+            home: .builtIn, now: { Self.anchor }
+        )
+        #expect(await absProvider.fetchSnapshot().windows[0].resetIsCountdownDerived == false)
+    }
+
     @Test func mapsNoQuotaDataToLiveUnavailablePlaceholderWithoutFakingZero() async {
         let provider = DevinProvider(
             source: StubDevinUsageSource(result: .noQuotaData(authPlanLabel: "Teams", email: "team@example.com")),

@@ -69,12 +69,24 @@ public struct ParsedDevinWindow: Sendable, Equatable {
     public let percentUsed: Double
     public let resetsAt: Date?
     public let resetLabel: String?
+    /// DV-KTD2: `resetsAt` came from a relative countdown (`resets in 5d 10h`), so it is an
+    /// estimate `now + countdown` that drifts by up to one hour between polls, not a fixed
+    /// instant. An absolute UTC timestamp sets this false and must never be held. Set at parse
+    /// time from which branch produced the date — never re-derived from display strings.
+    public let resetIsCountdownDerived: Bool
 
-    public init(kind: WindowKind, percentUsed: Double, resetsAt: Date?, resetLabel: String?) {
+    public init(
+        kind: WindowKind,
+        percentUsed: Double,
+        resetsAt: Date?,
+        resetLabel: String?,
+        resetIsCountdownDerived: Bool = false
+    ) {
         self.kind = kind
         self.percentUsed = percentUsed
         self.resetsAt = resetsAt
         self.resetLabel = resetLabel
+        self.resetIsCountdownDerived = resetIsCountdownDerived
     }
 }
 
@@ -195,37 +207,43 @@ public enum DevinUsageParser {
         let percent = min(100, max(0, rawPercent))
 
         let resetFragment = match.3.map { String($0).trimmingCharacters(in: .whitespaces) }
-        let (resetsAt, resetLabel) = parseReset(resetFragment, now: now)
+        let reset = parseReset(resetFragment, now: now)
 
         return ParsedDevinWindow(
             kind: kind,
             percentUsed: percent,
-            resetsAt: resetsAt,
-            resetLabel: resetLabel
+            resetsAt: reset.deadline,
+            resetLabel: reset.label,
+            resetIsCountdownDerived: reset.isCountdownDerived
         )
     }
 
     /// Parses relative countdowns (`in 5d 10h`, `in 14h 30m`, `in 45m`, `in 30s`) and absolute
-    /// UTC timestamps (`Nov 8, 8:00 AM UTC`) when present.
-    static func parseReset(_ fragment: String?, now: Date) -> (Date?, String?) {
-        guard let fragment, !fragment.isEmpty else { return (nil, nil) }
+    /// UTC timestamps (`Nov 8, 8:00 AM UTC`) when present. `isCountdownDerived` is true only for
+    /// a date produced by the relative-countdown branch (DV-KTD2); an absolute timestamp or a
+    /// missing date is false, so the continuity hold never touches a real fixed reset.
+    static func parseReset(
+        _ fragment: String?,
+        now: Date
+    ) -> (deadline: Date?, label: String?, isCountdownDerived: Bool) {
+        guard let fragment, !fragment.isEmpty else { return (nil, nil, false) }
 
         let cleaned = fragment.trimmingCharacters(in: CharacterSet.whitespaces.union(.init(charactersIn: ".)")))
-        guard !cleaned.isEmpty else { return (nil, nil) }
+        guard !cleaned.isEmpty else { return (nil, nil, false) }
 
         if cleaned.lowercased().hasPrefix("in ") {
             let durationText = String(cleaned.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             if let interval = parseCountdownSeconds(durationText), interval > 0 {
-                return (now.addingTimeInterval(interval), "Resets in \(durationText)")
+                return (now.addingTimeInterval(interval), "Resets in \(durationText)", true)
             }
-            return (nil, "Resets \(cleaned)")
+            return (nil, "Resets \(cleaned)", false)
         }
 
         if let absolute = parseAbsoluteResetDate(cleaned, now: now) {
-            return (absolute, "Resets \(cleaned)")
+            return (absolute, "Resets \(cleaned)", false)
         }
 
-        return (nil, "Resets \(cleaned)")
+        return (nil, "Resets \(cleaned)", false)
     }
 
     /// Parses compound durations like `5d 10h`, `14h 30m`, `2d 3h 15m`, `45m`, `30s`, or `< 1m`.

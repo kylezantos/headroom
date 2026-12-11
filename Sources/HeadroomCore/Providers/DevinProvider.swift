@@ -39,7 +39,10 @@ public struct DevinProvider: UsageProvider {
                     kind: window.kind,
                     utilization: window.percentUsed,
                     resetSchedule: window.resetsAt.map(ResetSchedule.scheduled) ?? .unresolved(.absent),
-                    resetLabel: window.resetLabel
+                    resetLabel: window.resetLabel,
+                    // DV-KTD2: `DevinProvider` is stateless, so it only records that the
+                    // deadline is a countdown estimate; `UsageContinuityPolicy` does the hold.
+                    resetIsCountdownDerived: window.resetIsCountdownDerived
                 )
             }
             return UsageSnapshot(

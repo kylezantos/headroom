@@ -75,6 +75,8 @@ struct AntigravityCompositionTests {
 
     @Test func signInAndInstallRouteThroughTheSharedHandoff() {
         #expect(SetupSessions.recoveryRoute(for: .connectAntigravity) == .setup(.standard))
+        #expect(AntigravityCLI.installationURL.absoluteString
+            == "https://antigravity.google/docs/getting-started/")
         #expect(SetupSessions.recoveryRoute(for: .installAntigravityCLI)
             == .documentation(AntigravityCLI.installationURL))
         #expect(neverSignedInOutcome(for: .antigravity) == .antigravitySignedOut)

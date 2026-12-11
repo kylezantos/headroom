@@ -574,9 +574,9 @@ enum SetupSessions {
         case .connectCodexDeviceCode, .connectGrokDeviceCode:
             .setup(.deviceCode)
         case .installGrokCLI:
-            .documentation(URL(string: "https://x.ai/news/grok-build")!)
+            .documentation(URL(string: "https://docs.grok.com/build/overview#install")!)
         case .installCursorAgent:
-            .documentation(URL(string: "https://docs.cursor.com/en/cli/installation")!)
+            .documentation(URL(string: "https://docs.grok.com/build/overview#install")!)
         case .installCopilotCLI:
             .documentation(CopilotCLI.installationURL)
         case .installOpenCodeCLI:

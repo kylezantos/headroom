@@ -69,6 +69,18 @@ import Testing
         #expect(coordinator.state(for: account.key) == .failed(.provider(.opencodeCLIMissing)))
     }
 
+    @Test func devinMissingCLIFailsAnOpenHandoffAtOnce() async {
+        let harness = SetupCoordinatorHarness()
+        let coordinator = harness.makeCoordinator()
+        let account = ProviderAccount.builtIn(for: .devin)
+
+        coordinator.begin(for: account)
+        await settleTasks()
+        coordinator.receive(.stale(for: .devin, reason: .providerSetup(.devinCLIMissing)), for: account.key)
+
+        #expect(coordinator.state(for: account.key) == .failed(.provider(.devinCLIMissing)))
+    }
+
     @Test func cursorLoginThenWorkspaceTrustRefreshesIntoLiveUsage() async {
         let harness = SetupCoordinatorHarness()
         let coordinator = harness.makeCoordinator()
@@ -1596,10 +1608,29 @@ import Testing
             #expect(SetupWaitingPolicy.staged(providerID: .opencode, purpose: purpose, claudeScriptKind: nil)
                 == .exitSignalled)
             #expect(SetupWaitingPolicy.restored(providerID: .opencode, purpose: purpose) == .exitSignalled)
+            #expect(SetupWaitingPolicy.staged(providerID: .devin, purpose: purpose, claudeScriptKind: nil)
+                == .exitSignalled)
+            #expect(SetupWaitingPolicy.restored(providerID: .devin, purpose: purpose) == .exitSignalled)
         }
         // Unchanged for the ladder providers.
         #expect(SetupWaitingPolicy.staged(providerID: .grok, purpose: .setup, claudeScriptKind: nil) == .retryLadder)
         #expect(SetupWaitingPolicy.restored(providerID: .copilot, purpose: .setup) == .retryLadder)
+    }
+
+    @Test(arguments: [SetupHandoffCompletion.succeeded, .failed])
+    func devinFinalRefreshStillSignedOutIsClosedBeforeSignIn(_ completion: SetupHandoffCompletion) async {
+        let harness = SetupCoordinatorHarness()
+        let coordinator = harness.makeCoordinator()
+        let account = ProviderAccount.builtIn(for: .devin)
+
+        coordinator.begin(for: account)
+        await settleTasks()
+        #expect(coordinator.waitingPolicy(for: account.key) == .exitSignalled)
+        coordinator.handoffDidEnd(account.key, completion: completion)
+        #expect(coordinator.state(for: account.key) == .verifying)
+
+        coordinator.receive(.stale(for: .devin, reason: .providerSetup(.devinSignedOut)), for: account.key)
+        #expect(coordinator.state(for: account.key) == .failed(.closedBeforeSignIn))
     }
 
     /// A device login in the browser can take minutes. Nothing but the five-minute timeout

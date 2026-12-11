@@ -70,6 +70,7 @@ public enum SetupWaitingPolicy: String, Sendable, Equatable, CaseIterable {
     ) -> Self {
         if let policy = exitSignalledOpenCode(providerID: providerID, purpose: purpose) { return policy }
         if let policy = exitSignalledAntigravity(providerID: providerID, purpose: purpose) { return policy }
+        if let policy = exitSignalledDevin(providerID: providerID, purpose: purpose) { return policy }
         guard providerID == .claude else { return .retryLadder }
         if purpose == .reset { return .exitSignalled }
         return claudeScriptKind == .signIn ? .exitSignalled : .polled
@@ -81,6 +82,7 @@ public enum SetupWaitingPolicy: String, Sendable, Equatable, CaseIterable {
     public static func restored(providerID: ProviderID, purpose: SetupHandoffPurpose) -> Self {
         if let policy = exitSignalledOpenCode(providerID: providerID, purpose: purpose) { return policy }
         if let policy = exitSignalledAntigravity(providerID: providerID, purpose: purpose) { return policy }
+        if let policy = exitSignalledDevin(providerID: providerID, purpose: purpose) { return policy }
         guard providerID == .claude else { return .retryLadder }
         return purpose == .setup || purpose == .reset ? .exitSignalled : .polled
     }
@@ -103,6 +105,16 @@ public enum SetupWaitingPolicy: String, Sendable, Equatable, CaseIterable {
         purpose: SetupHandoffPurpose
     ) -> Self? {
         guard providerID == .antigravity, purpose == .setup || purpose == .reset else { return nil }
+        return .exitSignalled
+    }
+
+    /// `devin auth login` owns the Terminal window until browser auth finishes, so sign-in and
+    /// reset wait on process exit with the five-minute timeout rather than polling while open.
+    private static func exitSignalledDevin(
+        providerID: ProviderID,
+        purpose: SetupHandoffPurpose
+    ) -> Self? {
+        guard providerID == .devin, purpose == .setup || purpose == .reset else { return nil }
         return .exitSignalled
     }
 }
@@ -784,7 +796,8 @@ public final class SetupSessionCoordinator {
             let failure: SetupSessionFailure
             if let outcome = reason.providerSetupOutcome {
                 if outcome == .claudeLoginRequired || outcome == .opencodeSignedOut
-                    || outcome == .opencodeConsoleSignInRequired || outcome == .antigravitySignedOut {
+                    || outcome == .opencodeConsoleSignInRequired || outcome == .antigravitySignedOut
+                    || outcome == .devinSignedOut {
                     // KTD10: whatever status the wrapper recorded, the account is still
                     // signed out, so the window closed before sign-in finished (R11).
                     failure = .closedBeforeSignIn
@@ -817,7 +830,7 @@ public final class SetupSessionCoordinator {
              .codexCallbackIncomplete, .codexCLIMissing, .claudeCLIMissing,
              .grokCLIMissing, .grokPermissionDenied, .grokUnsafePermissions,
              .grokMalformedAuth, .cursorCLIMissing, .copilotCLIMissing, .opencodeCLIMissing,
-             .antigravityCLIMissing:
+             .antigravityCLIMissing, .devinCLIMissing:
             invalidateWork(for: key, finalState: .failed(.provider(outcome)), releaseLoginSlot: true)
         default:
             break

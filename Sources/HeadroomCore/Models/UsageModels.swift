@@ -279,6 +279,13 @@ public struct UsageWindow: Sendable, Equatable {
     /// that merely reads 100% is not. False for every other provider. Mac-local: never
     /// persisted or synced, because the sentence shows only on a live window.
     public let isLimited: Bool
+    /// DV-KTD2: this window's `resetSchedule` deadline came from a relative countdown
+    /// (`resets in 5d 10h`), so it is an estimate `capture + countdown` that drifts by up to
+    /// one hour between polls. `UsageContinuityPolicy` holds such a deadline for the whole
+    /// cycle (`CountdownResetDeadline`); an absolute reset stays false and is never held.
+    /// Mac-local, default false: never persisted (a restored prior needs only the date) or
+    /// synced, exactly like `isLimited`.
+    public let resetIsCountdownDerived: Bool
 
     public init(
         kind: WindowKind,
@@ -288,7 +295,8 @@ public struct UsageWindow: Sendable, Equatable {
         resetTimeZoneIdentifier: String? = nil,
         freshness: UsageWindowFreshness = .live,
         observedAt: Date? = nil,
-        isLimited: Bool = false
+        isLimited: Bool = false,
+        resetIsCountdownDerived: Bool = false
     ) {
         self.kind = kind
         self.utilization = utilization
@@ -298,6 +306,7 @@ public struct UsageWindow: Sendable, Equatable {
         self.freshness = freshness
         self.observedAt = observedAt ?? freshness.observedAt
         self.isLimited = isLimited
+        self.resetIsCountdownDerived = resetIsCountdownDerived
     }
 
     /// Convenience for providers that receive an exact machine deadline.
@@ -353,7 +362,25 @@ public struct UsageWindow: Sendable, Equatable {
             resetTimeZoneIdentifier: resetTimeZoneIdentifier,
             freshness: freshness,
             observedAt: observedAt ?? anchor,
-            isLimited: isLimited
+            isLimited: isLimited,
+            resetIsCountdownDerived: resetIsCountdownDerived
+        )
+    }
+
+    /// DV-KTD2: swap only the reset schedule (used when the continuity merge holds a
+    /// countdown-derived deadline for the cycle), keeping every other field including the
+    /// freshest countdown label and observation anchor.
+    public func withResetSchedule(_ schedule: ResetSchedule) -> UsageWindow {
+        UsageWindow(
+            kind: kind,
+            utilization: utilization,
+            resetSchedule: schedule,
+            resetLabel: resetLabel,
+            resetTimeZoneIdentifier: resetTimeZoneIdentifier,
+            freshness: freshness,
+            observedAt: observedAt,
+            isLimited: isLimited,
+            resetIsCountdownDerived: resetIsCountdownDerived
         )
     }
 }
@@ -737,6 +764,7 @@ public enum UsageSurface: String, CaseIterable, Sendable, Codable, Equatable {
     /// subscriptions, so no stored raw value or `allCases` position moves.
     case opencodeSubscription
     case antigravitySubscription
+    case devinSubscription
 
     public var providerID: ProviderID {
         switch self {
@@ -747,6 +775,7 @@ public enum UsageSurface: String, CaseIterable, Sendable, Codable, Equatable {
         case .copilotSubscription: return .copilot
         case .opencodeSubscription: return .opencode
         case .antigravitySubscription: return .antigravity
+        case .devinSubscription: return .devin
         }
     }
 
@@ -763,13 +792,14 @@ public enum UsageSurface: String, CaseIterable, Sendable, Codable, Equatable {
         case .cursorAPI: return "Cursor on-demand spend"
         case .opencodeSubscription: return "OpenCode subscription"
         case .antigravitySubscription: return "Antigravity subscription"
+        case .devinSubscription: return "Devin subscription"
         }
     }
 
     public var isSubscription: Bool {
         switch self {
         case .claudeSubscription, .codexSubscription, .grokSubscription, .cursorSubscription, .copilotSubscription,
-             .opencodeSubscription, .antigravitySubscription:
+             .opencodeSubscription, .antigravitySubscription, .devinSubscription:
             return true
         case .anthropicAPI, .openAIAPI, .xaiAPI, .cursorAPI:
             return false
@@ -781,9 +811,9 @@ public enum UsageSurface: String, CaseIterable, Sendable, Codable, Equatable {
         case .claudeSubscription, .codexSubscription:
             return true
         // R11: OpenCode is off for fresh installs and upgrades alike, like Grok, Cursor and
-        // Copilot before it, and Antigravity after it.
+        // Copilot before it, and Antigravity and Devin after it.
         case .grokSubscription, .cursorSubscription, .copilotSubscription, .opencodeSubscription,
-             .antigravitySubscription, .anthropicAPI, .openAIAPI, .xaiAPI, .cursorAPI:
+             .antigravitySubscription, .devinSubscription, .anthropicAPI, .openAIAPI, .xaiAPI, .cursorAPI:
             return false
         }
     }

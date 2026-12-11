@@ -116,6 +116,21 @@ struct CompanionPayloadBudgetTests {
                         row(.other, "Gemini 5h", 0), row(.other, "Gemini weekly", 1),
                         row(.other, "Other weekly", 2), row(.other, "Other 5h", 3),
                     ])))
+        // Devin carries the full envelope here (U4): Daily + Weekly, the worst supported
+        // window set (Free/Pro plans show both; Max shows Weekly only), a plan label and no
+        // spend row (Devin parity exception D1: no API-spend entry). Daily is a billing-period
+        // window, not a model row, so ladder level 1 keeps it, like OpenCode's Monthly.
+        let devin = try (0..<accountsPerProvider).map { i -> CompanionAccountSummary in
+            try CompanionAccountSummary(
+                id: i == 0 ? "primary" : id(7, i), title: title?("devin", i) ?? label(i),
+                planName: "Pro",
+                capturedAt: F.date(-Int64(i) * 13),
+                windows: [row(.billingPeriod, "Daily", i, duration: 86_400), row(.weekly, nil, i)])
+        }
+        payloads.append(
+            try CompanionProviderPayload(
+                sourceID: F.macA, providerID: "devin", payloadGeneration: 4_000_000_007,
+                mode: .subscription, mainAccount: devin[0], accounts: Array(devin.dropFirst())))
         return payloads
     }
 
@@ -157,7 +172,7 @@ struct CompanionPayloadBudgetTests {
                 try CompanionActiveManifest(
                     sourceID: F.macA, generation: 4_000_000_123, generatedAt: F.date(),
                     macAppVersion: "1.5 (40)",
-                    providerOrder: ["claude", "codex", "grok", "cursor", "antigravity", "copilot", "opencode"],
+                    providerOrder: ["claude", "codex", "grok", "cursor", "antigravity", "copilot", "opencode", "devin"],
                     providers: entries, spendOrder: ["claude", "codex", "grok", "cursor"],
                     chosenIntervalSeconds: 300,
                     display: CompanionDisplayBlock(
@@ -173,7 +188,7 @@ struct CompanionPayloadBudgetTests {
     /// V9 and the KTD7 stop condition: at the envelope every account reaches the phone.
     @Test func multiTwentyWithSparkRowsFitsWithoutCappingAnyAccount() throws {
         let payloads = try Self.envelopeFixture()
-        #expect(payloads.map(\.allAccounts.count) == [20, 20, 20, 1, 1, 20, 1])
+        #expect(payloads.map(\.allAccounts.count) == [20, 20, 20, 1, 1, 20, 1, 20])
         let protocolValues = try Self.protocolValues(devices: 5)
         var levels: [Int: CompanionBudgetMeasurement] = [:]
         for level in 0...1 {
@@ -181,7 +196,7 @@ struct CompanionPayloadBudgetTests {
                 payloads: payloads, protocolValues: protocolValues, minimumLevel: level,
                 manifest: Self.manifest)
             levels[fit.ladderLevel] = fit.measurement
-            #expect(fit.payloads.map(\.allAccounts.count) == [20, 20, 20, 1, 1, 20, 1])
+            #expect(fit.payloads.map(\.allAccounts.count) == [20, 20, 20, 1, 1, 20, 1, 20])
             #expect(fit.payloads.allSatisfy { $0.omittedAccountCount == 0 })
             for (key, bytes) in fit.measurement.valueBytes.sorted(by: { $0.key < $1.key }) {
                 print("U4-BUDGET level=\(fit.ladderLevel) key=\(key) bytes=\(bytes)")
@@ -207,7 +222,7 @@ struct CompanionPayloadBudgetTests {
             "alexandra.rivera-\(provider)\(index + 1)@northwind-research.example.com"
         }
         let payloads = try Self.envelopeFixture(title: email)
-        #expect(payloads.map(\.allAccounts.count) == [20, 20, 20, 1, 1, 20, 1])
+        #expect(payloads.map(\.allAccounts.count) == [20, 20, 20, 1, 1, 20, 1, 20])
         #expect(payloads[0].allAccounts.allSatisfy { $0.title.count >= 50 })
         let fit = try CompanionPayloadBudget.fit(
             payloads: payloads, protocolValues: try Self.protocolValues(devices: 5), manifest: Self.manifest)
@@ -256,7 +271,7 @@ struct CompanionPayloadBudgetTests {
                 accounts: base.accounts + (0..<20).map { try remembered(base.providerID, $0) },
                 apiSpend: base.apiSpend)
         }
-        #expect(payloads.map(\.allAccounts.count) == [40, 40, 20, 1, 1, 20, 1])
+        #expect(payloads.map(\.allAccounts.count) == [40, 40, 20, 1, 1, 20, 1, 20])
         let protocolValues = try Self.protocolValues(devices: 5)
 
         let fit = try CompanionPayloadBudget.fit(
@@ -386,6 +401,9 @@ struct CompanionPayloadBudgetTests {
         #expect(fit.payloads.first { $0.providerID == "opencode" }
             .map { $0.allAccounts.count == 20 && $0.omittedAccountCount == 100 } == true)
         #expect(fit.payloads.first { $0.providerID == "antigravity" }?.allAccounts.count == 1)
+        // U4: Devin is multi-account too, so it caps at 20 and reports the overflow.
+        #expect(fit.payloads.first { $0.providerID == "devin" }
+            .map { $0.allAccounts.count == 20 && $0.omittedAccountCount == 100 } == true)
     }
 
     /// Decision 3: protocol overflow stops the write; it never caps accounts at or below 20.
@@ -430,6 +448,8 @@ struct CompanionPayloadBudgetTests {
             // KTD10/KTD19 (OpenCode plan): no XDG home, OpenCode path, workspace or Console URL.
             "XDG_", ".local/share/opencode", ".config/opencode", "Accounts/opencode", "wrk_",
             "usageURL", "/console/", "opencode.ai",
+            // Devin CLI isolation: no Devin XDG paths, credentials file, or DEVIN_* variables.
+            ".local/share/devin", "Accounts/devin", "credentials.toml", "DEVIN_",
             "access_token", "refresh_token", "auth.json", "Claude Code-credentials", "Authorization",
             "x-api-key", "email",
         ] {

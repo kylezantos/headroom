@@ -30,6 +30,8 @@ public enum DemoFixture {
             windows = [UsageWindow(kind: .fiveHour, utilization: 18, resetsAt: date.addingTimeInterval(9_600)),
                        UsageWindow(kind: .weekly, utilization: 47, resetsAt: date.addingTimeInterval(281_000)),
                        UsageWindow(kind: OpenCodeProvider.monthlyKind, utilization: 71, resetsAt: date.addingTimeInterval(1_641_600))]
+        case .devin:
+            windows = [UsageWindow(kind: .weekly, utilization: 22, resetsAt: date.addingTimeInterval(432_000))]
         default:
             windows = [UsageWindow(kind: .billingPeriod(label: "Monthly", duration: 2_592_000),
                                    utilization: 44, resetsAt: date.addingTimeInterval(1_036_800))]
@@ -178,6 +180,20 @@ public enum DemoFixture {
                 UsageWindow(kind: OpenCodeProvider.monthlyKind, utilization: 71, resetsAt: soon(days: 19, minutes: 30), resetLabel: "Resets Dec 1"),
             ],
             planLabel: nil,
+            capturedAt: Date().addingTimeInterval(-135),
+            freshness: .live
+        )
+    }
+
+    /// Devin Max subscription: weekly quota with reset countdown and plan label.
+    public static var devinSnapshot: UsageSnapshot {
+        UsageSnapshot(
+            providerID: .devin,
+            windows: [
+                UsageWindow(kind: .weekly, utilization: 22, resetsAt: soon(days: 5, hours: 4, minutes: 30), resetLabel: "Resets in 5d 4h"),
+            ],
+            planLabel: "Max",
+            accountEmail: "personal@example.com",
             capturedAt: Date().addingTimeInterval(-135),
             freshness: .live
         )
@@ -584,7 +600,7 @@ extension DemoFixture {
     /// Canonical demo provider order, mirroring `AppComposition`'s subscription registry.
     /// Parity checks derive their expected provider list from this instead of hardcoding a
     /// Claude/Codex literal (KTD9 switch-site inventory).
-    public static let registeredProviderOrder: [ProviderID] = [.claude, .codex, .grok, .cursor, .antigravity, .copilot, .opencode]
+    public static let registeredProviderOrder: [ProviderID] = [.claude, .codex, .grok, .cursor, .antigravity, .copilot, .opencode, .devin]
 
     /// One scenario resolved to its accounts + one fixture provider per account.
     public struct MultiAccountFixture: Sendable {
@@ -866,6 +882,7 @@ extension DemoFixture {
                 builtInProviderPair(provider: .antigravity, snapshot: antigravityColabSnapshot()),
                 builtInProviderPair(provider: .copilot, snapshot: copilotSnapshot),
                 builtInProviderPair(provider: .opencode, snapshot: opencodeSnapshot),
+                builtInProviderPair(provider: .devin, snapshot: devinSnapshot),
             ]
         case .opencodeNoGo:
             pairs = [

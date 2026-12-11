@@ -439,6 +439,8 @@ enum SetupSessions {
         case .cursor: assertionFailure("Cursor setup requires the configured coordinator")
         case .copilot: assertionFailure("Copilot setup requires the configured coordinator")
         case .opencode: assertionFailure("OpenCode setup requires the configured coordinator")
+        case .antigravity: assertionFailure("Antigravity setup requires the configured coordinator")
+        case .devin: assertionFailure("Devin setup requires the configured coordinator")
         default: assertionFailure("No setup session registered for \(account.providerID)")
         }
     }
@@ -567,7 +569,7 @@ enum SetupSessions {
             .documentation(URL(string: "https://code.claude.com/docs/en/installation")!)
         case .openClaudeSetup, .connectCodex, .reconnectCodex, .resolveCodexStorage,
              .connectGrok, .reconnectGrok, .connectCursor, .connectCopilot, .connectOpenCode,
-             .connectAntigravity:
+             .connectAntigravity, .connectDevin:
             .setup(.standard)
         case .installCodexCLI:
             .documentation(URL(string: "https://developers.openai.com/codex/cli/")!)
@@ -587,6 +589,8 @@ enum SetupSessions {
             .documentation(URL(string: "https://opencode.ai/go")!)
         case .installAntigravityCLI:
             .documentation(AntigravityCLI.installationURL)
+        case .installDevinCLI:
+            .documentation(DevinCLI.installationURL)
         case .contactSupport:
             .feedbackEmail
         // A startup question is answered in the same interactive launch an approval uses;
@@ -836,6 +840,7 @@ enum SetupSessions {
         case .copilot: "GitHub Copilot"
         case .opencode: "OpenCode"
         case .antigravity: "Antigravity"
+        case .devin: "Devin"
         default: account.providerID.raw.capitalized
         }
     }
@@ -1232,6 +1237,24 @@ enum SetupSessions {
                         completionMarker: completionMarker
                     )
                     manualCommand = AntigravityCLI.manualLoginCommand(executablePath: executable, home: home)
+                case .devin:
+                    guard let home = ProviderAccountConfiguration.make(for: account).devinHome else {
+                        return .failure(.stagingFailed)
+                    }
+                    guard let executable = DevinCLI.resolveExecutable() else {
+                        return .failure(.executableMissing)
+                    }
+                    script = DevinCLI.loginScript(
+                        executablePath: executable,
+                        home: home,
+                        purpose: purpose,
+                        completionMarker: completionMarker
+                    )
+                    manualCommand = DevinCLI.manualLoginCommand(
+                        executablePath: executable,
+                        home: home,
+                        purpose: purpose
+                    )
                 default:
                     return .failure(.stagingFailed)
                 }

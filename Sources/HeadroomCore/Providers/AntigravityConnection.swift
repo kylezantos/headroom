@@ -13,7 +13,7 @@ import Foundation
 public extension AntigravityCLI {
     static let loginArguments = ["acp", "--login"]
     static let loginCommand = "agy acp --login"
-    static let installationURL = URL(string: "https://antigravity.google/")!
+    static let installationURL = URL(string: "https://antigravity.google/docs/getting-started/")!
 
     /// The sign-in arguments for one account. The built-in account keeps the plain login.
     static func loginArguments(for home: AntigravityAccountHome) -> [String] {

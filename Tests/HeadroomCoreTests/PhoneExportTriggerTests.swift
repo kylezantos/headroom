@@ -160,6 +160,35 @@ struct PhoneExportTriggerTests {
         #expect(f.phone.last?.v3.widgetProviderSelection == ["claude"])
     }
 
+    @Test func reorderingServicesExportsTheNewOrderOnce() async throws {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let widgets = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [
+                DemoUsageProvider(id: .claude, displayName: "Claude", snapshot: live(.claude, used: 30)),
+                DemoUsageProvider(id: .codex, displayName: "Codex", snapshot: live(.codex, used: 40)),
+            ],
+            preferences: preferences, accountRegistry: AccountRegistry(defaults: defaults),
+            accountStorage: DemoAccountStorage(), widgetExporter: widgets, phoneSyncExporter: phone)
+        await store.refreshAll()
+        #expect(store.providerOrder == [.claude, .codex])
+
+        let captures = phone.captures.count
+        let exports = widgets.exports.count
+        store.moveService(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+        #expect(phone.last?.providerOrder == ["codex", "claude"])
+
+        // A drop that leaves the order as it was writes nothing.
+        store.moveService(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+    }
+
     @Test func displaySettersExportANewDisplayBlock() async throws {
         let (f, _) = fixture()
         await f.store.refreshAll()

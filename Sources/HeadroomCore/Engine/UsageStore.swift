@@ -134,6 +134,7 @@ public final class UsageStore {
     public private(set) var meterStyle: MeterStyle
     public private(set) var menuBarFillSource: MenuBarFillSource
     private var savedMenuBarProviderOrder: [ProviderID]
+    private var savedServiceOrder: [ProviderID]
     public private(set) var widgetPrioritySource: MenuBarFillSource
     public private(set) var menuBarWindowChoices: [ProviderID: MenuBarWindowChoice]
     private var chosenMenuBarWindowProviders: Set<ProviderID>
@@ -390,6 +391,7 @@ public final class UsageStore {
         self.composedProviderOrder = registeredProviderIDs
         self.menuBarFillSource = preferences.menuBarFillSource.filtered(to: registeredProviderIDs)
         self.savedMenuBarProviderOrder = preferences.menuBarProviderOrder
+        self.savedServiceOrder = preferences.serviceOrder
         if let saved = preferences.widgetPriorityProviders {
             self.widgetPrioritySource = saved.isEmpty ? .auto : .providers(Set(saved))
         } else {
@@ -481,8 +483,28 @@ public final class UsageStore {
     public var registeredProviderOrder: [ProviderID] {
         let live = providers.map(\.id).uniqued()
         let liveSet = Set(live)
-        return composedProviderOrder.filter(liveSet.contains)
+        let builtIn = composedProviderOrder.filter(liveSet.contains)
             + live.filter { !composedProviderOrder.contains($0) }
+        // The user's saved order leads; services it has never seen keep their built-in order after it.
+        let saved = savedServiceOrder.filter(liveSet.contains).uniqued()
+        return saved + builtIn.filter { !saved.contains($0) }
+    }
+
+    /// Moves a service before `target`, or to the end when `target` is nil. Persists the order
+    /// that Settings > Accounts and the Usage popover both follow.
+    public func moveService(_ id: ProviderID, before target: ProviderID?) {
+        let current = registeredProviderOrder
+        guard current.contains(id), target != id, target.map(current.contains) ?? true else { return }
+        var order = current.filter { $0 != id }
+        let index = target.flatMap { order.firstIndex(of: $0) } ?? order.endIndex
+        order.insert(id, at: index)
+        guard order != current else { return }
+        // Preserve temporarily unregistered IDs rather than forgetting their preference.
+        savedServiceOrder = (order + savedServiceOrder.filter { !order.contains($0) }).uniqued()
+        preferences.serviceOrder = savedServiceOrder
+        // The Mac widget, the v3 key and the phone manifest all carry this order.
+        exportWidgetSnapshot()
+        exportPhoneSyncSnapshot()
     }
 
     public var apiSpendProviderOrder: [ProviderID] {

@@ -1421,6 +1421,28 @@ struct UsageStoreTests {
         #expect(reloaded.menuBarWindowChoice(for: .codex) == .fiveHour)
     }
 
+    @Test func serviceOrderPersistsAndDrivesPopoverOrder() {
+        let preferences = freshPreferences()
+        let ids: [ProviderID] = [.claude, .codex, .grok]
+        let providers: [any UsageProvider] = ids.map {
+            StubProvider(id: $0, displayName: $0.raw, snapshot: .pending(for: $0))
+        }
+        let store = UsageStore(providers: providers, preferences: preferences)
+        let initial = store.registeredProviderOrder
+        #expect(Set(initial) == Set(ids))
+        let moved = initial.last!
+        store.moveService(moved, before: initial.first)
+        #expect(store.registeredProviderOrder.first == moved)
+        #expect(store.providerOrder.first == moved || !store.providerOrder.contains(moved))
+        store.moveService(ProviderID("unknown"), before: moved)
+        store.moveService(moved, before: moved)
+        #expect(store.registeredProviderOrder.first == moved)
+        let reloaded = UsageStore(providers: providers, preferences: preferences)
+        #expect(reloaded.registeredProviderOrder == store.registeredProviderOrder)
+        reloaded.moveService(moved, before: nil)
+        #expect(reloaded.registeredProviderOrder.last == moved)
+    }
+
     /// The menu bar holds six pills. A seventh add does nothing, and a seventh selected
     /// provider switched back on waits on the shelf instead of adding a pill.
     @Test func theMenuBarHoldsAtMostSixPills() {

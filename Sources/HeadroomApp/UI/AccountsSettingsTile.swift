@@ -87,6 +87,8 @@ struct AccountsSettingsTile: View {
     @State private var removalOrigin: AccountKey?
     @State private var removalInProgress: AccountKey?
     @State private var hoveredLabel: AccountKey?
+    /// The service group a dragged service would land above, for the drop line.
+    @State private var serviceDropTarget: ProviderID?
     /// CA-S3: the row whose name is showing its rename field; at rest a name is a label
     /// that truncates with an ellipsis.
     @State private var editingLabel: AccountKey?
@@ -112,6 +114,36 @@ struct AccountsSettingsTile: View {
         SettingsTile {
             ForEach(store.registeredProviderOrder, id: \.self) { providerID in
                 providerGroup(providerID)
+                    .overlay(alignment: .top) {
+                        // Where a dragged service will land: a line in the gap above this group.
+                        if serviceDropTarget == providerID {
+                            Capsule()
+                                .fill(.primary.opacity(0.55))
+                                .frame(height: 2)
+                                .offset(y: -SettingsMetrics.groupToGroup / 2 - 1)
+                                .transition(HeadroomMotion.fade(HeadroomMotion.quickSettle, reduceMotion: reduceMotion))
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .dropDestination(for: String.self) { items, _ in
+                        serviceDropTarget = nil
+                        guard let raw = items.first,
+                              store.registeredProviderOrder.contains(ProviderID(raw)) else { return false }
+                        withAnimation(
+                            HeadroomMotion.resolved(HeadroomMotion.reorder, .movement, reduceMotion: reduceMotion)
+                        ) {
+                            store.moveService(ProviderID(raw), before: providerID)
+                        }
+                        return true
+                    } isTargeted: { targeted in
+                        withAnimation(HeadroomMotion.resolved(HeadroomMotion.quickSettle, .crossfade, reduceMotion: reduceMotion)) {
+                            if targeted {
+                                serviceDropTarget = providerID
+                            } else if serviceDropTarget == providerID {
+                                serviceDropTarget = nil
+                            }
+                        }
+                    }
             }
 
             VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
@@ -282,6 +314,17 @@ struct AccountsSettingsTile: View {
         VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
             HStack(spacing: 12) {
                 HStack(spacing: 7) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(SettingsType.help)
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 14, height: 18)
+                        .contentShape(Rectangle())
+                        .pointerStyle(.grabIdle)
+                        .help("Drag to reorder \(displayName)")
+                        .accessibilityLabel("Reorder \(displayName)")
+                        .draggable(providerID.raw) {
+                            ServiceDragPreview(providerID: providerID, name: displayName)
+                        }
                     ProviderLogoView(providerID: providerID, size: 15)
                     SettingsGroupLabel(displayName)
                 }
@@ -1415,5 +1458,32 @@ private extension View {
             .foregroundStyle(.secondary)
             .menuIndicator(.hidden)
             .fixedSize()
+    }
+}
+
+/// What the pointer carries while a service is dragged in Settings › Accounts: the
+/// service's mark and name on a small raised chip, so the drag reads as moving that group.
+private struct ServiceDragPreview: View {
+    let providerID: ProviderID
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "line.3.horizontal")
+                .font(SettingsType.help)
+                .foregroundStyle(.tertiary)
+            ProviderLogoView(providerID: providerID, size: 15)
+            SettingsGroupLabel(name)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
+        )
     }
 }

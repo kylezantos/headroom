@@ -18,6 +18,9 @@ public struct ProviderAccountConfiguration: Sendable, Equatable {
     /// `.builtIn` for the built-in Antigravity account (`agy`'s Keychain login), `.isolated`
     /// for an extra, nil for every other provider.
     public private(set) var antigravityHome: AntigravityAccountHome? = nil
+    /// `.builtIn` for the built-in Devin account (its four XDG variables are unset), `.isolated`
+    /// for an extra, nil for every other provider.
+    public private(set) var devinHome: DevinAccountHome? = nil
 
     /// The four XDG folders an extra OpenCode account exports; nil for the built-in account.
     public var opencodeDataHome: URL? { opencodeXDGDirectory("XDG_DATA_HOME") }
@@ -123,6 +126,17 @@ public struct ProviderAccountConfiguration: Sendable, Equatable {
                 grokHomeDirectory: nil,
                 grokAuthFile: nil,
                 antigravityHome: AccountStorage.antigravityAccountHome(for: account, baseDirectoryURL: accountsBase)
+            )
+        case .devin:
+            return .init(
+                accountKey: account.key,
+                claudeConfigDirectory: nil,
+                claudeWorkspaceDirectory: nil,
+                codexHomeDirectory: nil,
+                codexAuthFile: nil,
+                grokHomeDirectory: nil,
+                grokAuthFile: nil,
+                devinHome: AccountStorage.devinAccountHome(for: account, baseDirectoryURL: accountsBase)
             )
         default:
             return .init(

@@ -85,6 +85,11 @@ import Testing
             (.antigravitySignedOut, .connectAntigravity, .checkNow, .boundedChecksAfterHandoff),
             (.antigravityFormatChanged, .contactSupport, .checkNow, .none),
             (.antigravityTransientCapture, .checkNow, nil, .none),
+            (.devinCLIMissing, .installDevinCLI, .checkNow, .none),
+            (.devinSignedOut, .connectDevin, .checkNow, .boundedChecksAfterHandoff),
+            (.devinUnknownUI, .checkNow, .connectDevin, .none),
+            (.devinFormatChanged, .contactSupport, .checkNow, .none),
+            (.devinTransientCapture, .checkNow, .connectDevin, .none),
         ]
         #expect(Set(expectations.map(\.0)) == Set(allSetupOutcomes))
 
@@ -849,7 +854,7 @@ private var allSetupCardStrings: [String] {
     [ProviderSignInCopy.comeBackStep, ProviderSignInCopy.codexDeviceCodeWaitingBody,
      ProviderSignInCopy.codexBrowserWaitingBody, ProviderSignInCopy.codexSignedOutBody,
      ProviderSignInCopy.accountsTrustFooter]
-        + [ProviderID.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity].flatMap { provider in
+        + [ProviderID.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity, .devin].flatMap { provider in
             [ProviderSignInCopy.privacyNote(for: provider), ProviderSignInCopy.defaultLoginHelp(for: provider),
              ProviderSignInCopy.status(for: provider), ProviderSignInCopy.shortStatus(for: provider)]
                 .compactMap { $0 }
@@ -914,4 +919,5 @@ private let allSetupOutcomes: [ProviderSetupOutcome] = [
     .opencodeSignInExpired, .opencodeFormatChanged, .opencodeTransientCapture,
     .antigravityCLIMissing, .antigravityUpdateRequired, .antigravityAddAccountUpdateRequired,
     .antigravityUnsupportedClient, .antigravitySignedOut, .antigravityFormatChanged, .antigravityTransientCapture,
+    .devinCLIMissing, .devinSignedOut, .devinUnknownUI, .devinFormatChanged, .devinTransientCapture,
 ]

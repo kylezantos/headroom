@@ -1717,7 +1717,7 @@ private final class GrokDeviceCodeSetupHarness {
 /// in both color schemes, rather than hitting the `default:` identity arm.
 @Suite(.sharedAppState) struct ProviderStyleIdentityTests {
     @Test func everyRegisteredProviderHasABrandIdentity() {
-        for id in [ProviderID.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity] {
+        for id in [ProviderID.claude, .codex, .grok, .cursor, .copilot, .opencode, .antigravity, .devin] {
             #expect(ProviderStyle.svgResourceName(for: id, scheme: .light) != nil, "\(id.raw) light mark")
             #expect(ProviderStyle.svgResourceName(for: id, scheme: .dark) != nil, "\(id.raw) dark mark")
             #expect(ProviderStyle.accent(for: id) != Color.secondary, "\(id.raw) accent")
@@ -1736,6 +1736,8 @@ private final class GrokDeviceCodeSetupHarness {
         #expect(ProviderStyle.svgResourceName(for: .opencode, scheme: .dark) == "opencode-dark")
         #expect(ProviderStyle.svgResourceName(for: .antigravity, scheme: .light) == "antigravity-light")
         #expect(ProviderStyle.svgResourceName(for: .antigravity, scheme: .dark) == "antigravity-dark")
+        #expect(ProviderStyle.svgResourceName(for: .devin, scheme: .light) == "devin-light")
+        #expect(ProviderStyle.svgResourceName(for: .devin, scheme: .dark) == "devin-dark")
     }
 
     /// U6 (OpenCode plan): the widget families and the Lock Screen read the asset catalog
@@ -1745,7 +1747,7 @@ private final class GrokDeviceCodeSetupHarness {
         let expected: [(ProviderID, String)] = [
             (.claude, "ClaudeBrandIcon"), (.codex, "CodexBrandIcon"), (.grok, "GrokBrandIcon"),
             (.cursor, "CursorBrandIcon"), (.copilot, "CopilotBrandIcon"), (.opencode, "OpenCodeBrandIcon"),
-            (.antigravity, "AntigravityBrandIcon"),
+            (.antigravity, "AntigravityBrandIcon"), (.devin, "DevinBrandIcon"),
         ]
         for (id, asset) in expected {
             #expect(HeadroomWidgetStyle.assetName(for: id.raw) == asset, "\(id.raw) asset")

@@ -431,10 +431,21 @@ public enum DemoScreenshotData {
             ],
             renewalDate: nil
         )
+        // Mirrors `DemoFixture.devinSnapshot`.
+        let devin = WidgetProviderSummary(
+            id: ProviderID.devin.raw,
+            displayName: "Devin",
+            planLabel: "Max",
+            freshness: .live,
+            windows: [
+                window(.weekly, label: "Weekly", percent: 78, reset: "Resets in 5d 4h", severity: .healthy),
+            ],
+            renewalDate: nil
+        )
         return WidgetSnapshotEnvelope(
             generatedAt: five.generatedAt,
             status: five.status,
-            providers: five.providers.flatMap { $0.id == ProviderID.copilot.raw ? [antigravity, $0] : [$0] } + [opencode],
+            providers: five.providers.flatMap { $0.id == ProviderID.copilot.raw ? [antigravity, $0] : [$0] } + [opencode, devin],
             apiSpendProviders: five.apiSpendProviders
         )
     }

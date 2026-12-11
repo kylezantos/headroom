@@ -7,7 +7,7 @@ changes.
 
 A native macOS 15+ menu bar app (Swift 6 / SwiftUI) showing remaining AI-subscription
 usage — 5-hour and weekly windows, reset times, manual renewal dates — for **Claude**,
-**ChatGPT/Codex**, Grok, Cursor, Antigravity, GitHub Copilot and OpenCode (Go), behind one provider
+**ChatGPT/Codex**, Grok, Cursor, Antigravity, GitHub Copilot, OpenCode (Go) and Devin, behind one provider
 abstraction so more can be added. Tahoe uses Liquid
 Glass; Sequoia uses a native material popover surface.
 
@@ -22,7 +22,7 @@ no in-repo definition.
   reliably, and solidly as possible.** A growing number of people rely on Headroom to manage
   their usage; reliability and honesty of the numbers come before new surface area.
 - **Provider parity by default.** Any feature, enhancement, or behavior change applies to all
-  providers (Claude, Codex, Grok, Cursor, Antigravity, Copilot, OpenCode) and to every account of each, unless a provider's
+  providers (Claude, Codex, Grok, Cursor, Antigravity, Copilot, OpenCode, Devin) and to every account of each, unless a provider's
   transport or official-client boundary genuinely prevents it. When parity is not possible,
   say so explicitly in the plan, PR, or reply, with the reason, rather than silently scoping
   the change to one provider. "Cheap for this provider" is never a reason to leave it out.
@@ -67,7 +67,8 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     (openpty + posix_spawn), `ClaudeUsageParser`, `CodexProvider` (+ `UsageHTTPClient`,
     DTOs), `CodexConnection`, the Grok, Cursor and Copilot sources, `OpenCodeProvider` (via
     `OpenCodeUsageSource`, `OpenCodeConnection`), `AntigravityProvider` (via
-    `AntigravityUsageSource`, `AntigravityConnection`), shared login-shell `CLIExecutableResolver`,
+    `AntigravityUsageSource`, `AntigravityConnection`), `DevinProvider` (via
+    `DevinUsageCLIProbe`, `DevinUsageParser`, `DevinConnection`), shared login-shell `CLIExecutableResolver`,
     `RedirectBlocker`, `AccountStorage` (per-account config homes).
   - `Credentials/` — `CredentialStore` (Codex-only), `CodexAuthReader`, `Redaction`.
   - `Engine/` — `PollingEngine` (wake timer), `LaneSchedule` (pure cadence decisions),
@@ -978,6 +979,22 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   - No plan label: `agy` reports no plan or tier name, and an AI-credits balance is not a plan.
   - No default-login identity (see the table above).
   - A sign-out shows once per user request rather than being re-checked on every poll.
+- **Devin reads the official `devin` CLI's `auth status` and `/usage` panel and never reads
+  `credentials.toml` (Dec 2026).** `DevinUsageCLIProbe` runs `devin auth status` via
+  `StdioChildProcess` first so signed-out accounts short-circuit to `.devinSignedOut` without
+  spawning the TUI; signed-in accounts then drive `devin --process-model in-process
+  --respect-workspace-trust false` in a `40 × 120` PTY inside Headroom's empty, owner-only
+  `DevinProbe` folder, positively gating on the ready prompt (`Devin CLI` + `Ask Devin`) and
+  the `/usage Show session usage` autocomplete row before sending a single CR. The CLI calls
+  `SeatManagementService/GetUserStatus` directly with zero model turns or quota spent.
+  `Weekly` maps to `.weekly`, `Daily` (Free/Pro plans) to `.billingPeriod("Daily", 86_400)`,
+  and `No quota data available.` returns a `.live` snapshot with one `.unavailable` Weekly row.
+  Extra accounts isolate cleanly via `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and
+  `XDG_STATE_HOME` (`DevinCLI.environment` strips all inherited `DEVIN_*` and `XDG_*` vars).
+  Sign-in is `devin auth login` in Terminal (`.exitSignalled` waiting policy). Opt-in/off by
+  default; appended after OpenCode in registry order (`ProviderID.devin`, `UsageSurface.devinSubscription`,
+  `LockScreenProviderChoice.devin`). `HalftonePillRow.Layout.maximumCount` is 8. Re-diagnose
+  with `--probe-devin`; see `docs/solutions/devin-cli-usage-feasibility.md`.
 - **The menu bar sloshes and prints its first live reading (Oct 2026).** A pill's liquid surface travels
   while its provider's main account is being probed, timer polls included
   (`UsageStore.menuBarUpdatingProviders` → `MenuBarSlosh` → `VesselGlyph` wave frames). The

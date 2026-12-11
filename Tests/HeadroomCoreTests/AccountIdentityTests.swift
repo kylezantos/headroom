@@ -21,6 +21,9 @@ struct AccountIdentityTests {
             == "f216692e06878976abbc04917870243fb4d4da671bf95d7e95b9aa384ff03cde")
         #expect(AccountIdentity.copilot(login: "octo-user")?.digest
             == "5af2d8cdd7b420d76e14e8d910be37b267ff6046fef2350495aa24f97a75ae00")
+        #expect(AccountIdentity.devin(email: "work@example.com")?.digest
+            == AccountIdentity.devin(email: "  WORK@Example.COM\n")?.digest)
+        #expect(AccountIdentity.devin(email: "work@example.com") != nil)
     }
 
     @Test func caseAndSurroundingWhitespaceDoNotChangeTheDigest() {
@@ -34,16 +37,20 @@ struct AccountIdentityTests {
         #expect(AccountIdentity.grok(email: "a@example.com")?.strength == .weak)
         #expect(AccountIdentity.cursor(email: "a@example.com")?.strength == .weak)
         #expect(AccountIdentity.copilot(login: "octo")?.strength == .weak)
+        #expect(AccountIdentity.devin(email: "a@example.com")?.strength == .weak)
     }
 
     @Test func aMissingOrEmptyValueYieldsNoIdentity() {
         #expect(AccountIdentity.codex(accountID: nil) == nil)
         #expect(AccountIdentity.codex(accountID: "   ") == nil)
         #expect(AccountIdentity.grok(email: nil) == nil)
+        #expect(AccountIdentity.devin(email: nil) == nil)
+        #expect(AccountIdentity.devin(email: "   ") == nil)
     }
 
     @Test func theSameValueUnderTwoProvidersIsTwoIdentities() {
         #expect(AccountIdentity.grok(email: "a@example.com") != AccountIdentity.cursor(email: "a@example.com"))
+        #expect(AccountIdentity.devin(email: "a@example.com") != AccountIdentity.cursor(email: "a@example.com"))
     }
 
     @Test func theDigestNeverContainsTheRawIdOrEmail() throws {

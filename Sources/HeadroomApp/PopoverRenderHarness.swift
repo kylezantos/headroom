@@ -65,6 +65,22 @@ enum PopoverRenderHarness {
                 for path in failedPaths { print("✗ Failed to render \(path)") }
                 exit(failedPaths.isEmpty ? 0 : 1)
             }
+            // DV-U5: render-only fixtures; no new launch/demo scenario or live client access.
+            if CommandLine.arguments.contains("--devin-only") {
+                for dark in [false, true] {
+                    for noQuota in [false, true] {
+                        for layout in [AccountLayout.standard, .compact] {
+                            let url = outDir.appendingPathComponent(
+                                "devin-\(noQuota ? "no-quota" : "live")-\(layout.rawValue)-\(dark ? "dark" : "light").png")
+                            if await renderDevin(noQuota: noQuota, layout: layout, dark: dark, to: url) {
+                                print("✓ \(url.path)")
+                            } else { failedPaths.append(url.path) }
+                        }
+                    }
+                }
+                for path in failedPaths { print("✗ Failed to render \(path)") }
+                exit(failedPaths.isEmpty ? 0 : 1)
+            }
             if CommandLine.arguments.contains("--loading-only") {
                 do {
                     try await PopoverLoadingRenderHarness.run(to: outDir)
@@ -381,6 +397,36 @@ enum PopoverRenderHarness {
             // remembered rows from them); never the user's `defaultLoginRecords.v1`.
             defaultLoginRecords: multiFixture(for: scenario).makeDefaultLoginRecordStore()
         )
+    }
+
+    private static func renderDevin(noQuota: Bool, layout: AccountLayout, dark: Bool, to url: URL) async -> Bool {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let preferences = renderPreferences(mode: .remaining)
+        preferences.accountLayout = layout
+        preferences.setSurfaceEnabled(true, for: .devinSubscription)
+        let anchor = Date()
+        let capture: DevinCaptureResult
+        if noQuota {
+            capture = .noQuotaData(authPlanLabel: nil, email: nil)
+        } else {
+            // Sanitized 3000.17.16 Free panel from U1; no identity or balance.
+            let panel = """
+            Usage
+            Daily 0% used · resets in 14h 39m
+            Weekly 0% used · resets in 1d 14h
+            No usage yet in this session.
+            """
+            guard case .usage(let parsed) = DevinUsageParser.parse(panel, now: anchor) else {
+                preconditionFailure("Invalid Devin render fixture")
+            }
+            capture = .usage(parsed, authPlanLabel: "Free", email: nil)
+        }
+        let store = UsageStore(
+            providers: [DevinProvider(source: CapturedDevinUsageSource(capture: capture), home: .builtIn, now: { anchor })],
+            preferences: preferences, accountStorage: DemoAccountStorage(), now: { anchor })
+        store.refreshNow()
+        await awaitSettledRefresh(store)
+        return await snapshotPopover(store: store, dark: dark, to: url)
     }
 
     private static func render(state: State, percentageMode: UsagePercentageMode, dark: Bool, to url: URL) async -> Bool {

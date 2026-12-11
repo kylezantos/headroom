@@ -668,12 +668,21 @@ public enum DemoScreenshotData {
         }
         switch name {
         case "full", "empty":
-            return envelope(["claude", "codex", "grok", "cursor", "antigravity", "copilot", "opencode"].map { id in
-                WidgetProviderSummary(id: id, displayName: ProviderID(id).displayName, planLabel: nil,
-                    freshness: .live, windows: [WidgetWindowSummary(kind: .weekly, label: "Weekly",
-                        percentRemaining: name == "full" ? 100 : 0,
+            return envelope(CompanionSyncKeys.knownProviderIDs.map { id in
+                let percent = name == "full" ? 100.0 : 0.0
+                var windows = [WidgetWindowSummary(kind: .weekly, label: "Weekly",
+                    percentRemaining: percent,
+                    resetSchedule: .scheduled(now.addingTimeInterval(86_400)), resetLabel: nil,
+                    severity: WidgetUsageSeverity(UsageSeverity(percentRemaining: percent)))]
+                if id == ProviderID.devin.raw {
+                    windows.insert(WidgetWindowSummary(kind: .other("Daily"), label: "Daily",
+                        percentRemaining: percent,
                         resetSchedule: .scheduled(now.addingTimeInterval(86_400)), resetLabel: nil,
-                        severity: WidgetUsageSeverity(UsageSeverity(percentRemaining: name == "full" ? 100 : 0)))], renewalDate: nil)
+                        severity: WidgetUsageSeverity(UsageSeverity(percentRemaining: percent)),
+                        billingPeriodDuration: 86_400), at: 0)
+                }
+                return WidgetProviderSummary(id: id, displayName: ProviderID(id).displayName, planLabel: nil,
+                    freshness: .live, windows: windows, renewalDate: nil)
             })
         case "thirdProviderTightest":
             guard let base = styleFixture("claudeCodex", now: now) else { return nil }

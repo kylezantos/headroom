@@ -2014,7 +2014,7 @@ struct InertDevinUsageSource: DevinUsageSource {
     func capture(home _: DevinAccountHome) async -> DevinCaptureResult { .failed(.transient) }
 }
 
-private struct CapturedDevinUsageSource: DevinUsageSource {
+struct CapturedDevinUsageSource: DevinUsageSource {
     let capture: DevinCaptureResult
     func capture(home _: DevinAccountHome) async -> DevinCaptureResult { capture }
 }

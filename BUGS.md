@@ -111,7 +111,9 @@ Eight read-only audits (engine, setup, probes, sync, Mac UI, iOS and widgets, co
 - **A layout or meter-format change replans after the next open's first frame**, or not at all
   for Micro to Full: `PopoverPlanModel.setLayout` loads no saved heights.
 - **The continuity cache is decoded twice and rewritten on every merge**, and holds 64 records
-  where five multi-account providers at the tested envelope are 102 accounts.
+  where six multi-account providers at the tested envelope are 122 accounts with Devin.
+  Evicting a Devin prior also loses its held countdown deadline on relaunch; the new estimate
+  cannot be tied to that cycle without it. Raising/redesigning the cache bound is separate work.
 - **A switched-off provider's in-flight result still merges** and is evaluated for reminders
   (`acceptsResult` does not check the surface switch).
 - **A failed account removal can strand queued refresh work**, leaving "Refreshing…" up until
@@ -1637,6 +1639,42 @@ checklist: `docs/solutions/ui/swiftui-snappiness-offscreen-measurement-and-hot-s
 pane builds its rows from `APIKeyProvider.allCases`, which has no Cursor entry
 (`Sources/HeadroomApp/UI/SettingsPanes.swift`), so `CursorOnDemandSpendProvider` can't be enabled
 in the real app. Add a key-free row to that pane.
+
+## Devin: evidence gates and poll housekeeping (2026-12-11)
+
+- **Merge gate: signed-in isolation.** A fresh four-XDG home reports signed out with no default
+  fallback; actual browser sign-in plus an isolated `/usage` read and default-credential
+  metadata comparison are still pending. Do not call multi-account proven or merge it yet.
+- **Each poll leaves a lock and logs.** Ten faithful PTY reads on CLI 3000.17.16 left no saved
+  session/history/transcript entries, but added one stale six-byte `session_locks` file and
+  about three logs / 87 KB per poll. Rotation was not observed. Keep cleanup within the official
+  client's ownership; do not sweep user files as part of a usage read.
+- **Configured MCP/hooks are untested.** None were configured in the measured account. No
+  MCP process started there; that does not establish the behavior with configured plugins.
+- **Update checks remain unmeasured.** No version was downloaded during the ten reads. The
+  official `auto_update=false` option disables installs but still checks; no documented full
+  check-off switch was found. Headroom leaves the user's configuration alone.
+- **Reset shapes still needing live evidence:** below-hour countdowns and absolute UTC
+  timestamps. Above-day and below-day forms and Daily+Weekly are live-verified on Free;
+  no-quota and the Pro fixture's exact values remain source-derived/synthetic.
+- **No-quota placeholder drops after the 8th on relaunch.** The synthetic unavailable Weekly
+  row uses a month-start capture with no genuine reset, so continuity can age it out. Keep
+  the absent quota unavailable; do not invent a fresh percentage or reset to retain the row.
+- **Stated parity exceptions:** no extra-balance API-spend row, version floor or dedicated Devin
+  demo poses; email identity has no mid-change refusal, remembered row or strong display merge.
+  Current `auth status` exposes a stable user ID, but using it requires separate investigation.
+- **The loading render harness's every-provider checkpoint assumes more than the menu-bar cap.**
+  With eight registered providers it expects eight explicit source meters, but the shared menu-bar
+  selection exposes at most six. `--loading-only` stops there after its first four captures.
+  The eight-pill 4.5pt shared row was rendered directly at ghost/printing/full checkpoints;
+  repair the full-flow harness separately without changing the six-pill product limit.
+- **Capture buffers have time deadlines but no byte cap.** The bounded cell grid is rebuilt
+  from accumulated PTY bytes. Extremely noisy output can increase memory and replay work;
+  a streaming reducer or byte bound needs separate tests and measurement.
+- **Native visual acceptance is pending.** Headless Standard/Compact, reprint and shelf renders
+  are layout evidence; Kyle still accepts the live MenuBarExtra.
+
+See `docs/solutions/devin-cli-usage-feasibility.md` for versioned evidence and the current probe.
 
 ## OpenCode: live checks still open (updated 2026-11-13)
 

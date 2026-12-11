@@ -17,7 +17,8 @@ import SwiftUI
 /// Filters: `--widget-style <id>`, `--widget-fixture <name>`, `--widget-geometry mac|ios61|ios67`,
 /// `--widget-quick` (Claude + Codex only, both appearances, macOS and 6.1″),
 /// `--widget-family lock|home` (Lock Screen bodies only, or the unchanged home sweep),
-/// `--widget-transparent` (no harness backdrops, 4× scale).
+/// `--widget-transparent` (no harness backdrops, 4× scale),
+/// `--widget-providers <id,id>` (render-only home selection, useful with full/empty).
 /// Pose: `--hide-antigravity-other-weekly` ("Show Claude & GPT weekly row" off, R6).
 @MainActor
 enum WidgetRenderHarness {
@@ -134,6 +135,9 @@ enum WidgetRenderHarness {
         return CommandLine.arguments[index + 1]
     }
 
+    private static let requestedHomeProviders = argument("--widget-providers")
+        .map { $0.split(separator: ",").map(String.init) }
+
     static func buildJobs() -> [Job] {
         if let family = argument("--widget-family"), !["lock", "home"].contains(family) {
             print("Unknown family \(family). Families: lock, home")
@@ -149,7 +153,15 @@ enum WidgetRenderHarness {
         }
         let styles = argument("--widget-style").flatMap { WidgetLayoutStyle(rawValue: $0) }.map { [$0] } ?? WidgetLayoutStyle.allCases
         let statusFixtures = Dictionary(uniqueKeysWithValues: WidgetStatusState.allCases.map { ("status-\($0)", $0) })
-        let styleFixtureNames = DemoScreenshotData.styleFixtureNames + freshnessFixtureNames
+        // Existing all-provider Lock Screen extremes also exercise live home projections.
+        let styleFixtureNames = DemoScreenshotData.styleFixtureNames + freshnessFixtureNames + ["full", "empty"]
+        if let ids = requestedHomeProviders {
+            guard (1...2).contains(ids.count), Set(ids).count == ids.count,
+                  ids.allSatisfy(CompanionSyncKeys.knownProviderIDs.contains) else {
+                print("Invalid home provider selection; choose one or two known provider IDs")
+                exit(2)
+            }
+        }
         if let requested = argument("--widget-fixture"), !styleFixtureNames.contains(requested), statusFixtures[requested] == nil {
             print("Unknown fixture \(requested). Fixtures: \((styleFixtureNames + statusFixtures.keys.sorted()).joined(separator: ", "))")
             exit(2)
@@ -231,8 +243,20 @@ enum WidgetRenderHarness {
     }
 
     static func render(_ job: Job) -> (CGImage?, [String]) {
-        let envelope = (freshnessFixture(job.fixture) ?? DemoScreenshotData.styleFixture(job.fixture, now: now))
+        let extreme = ["full", "empty"].contains(job.fixture)
+            ? DemoScreenshotData.lockScreenFixture(job.fixture, now: now) : nil
+        var envelope = (freshnessFixture(job.fixture) ?? DemoScreenshotData.styleFixture(job.fixture, now: now) ?? extreme)
             .map(applyingAntigravityRows)
+        if let selection = requestedHomeProviders, let base = envelope {
+            guard Set(selection).isSubset(of: Set(base.providers.map(\.id))) else {
+                print("Requested home provider is absent from this fixture")
+                exit(2)
+            }
+            envelope = WidgetSnapshotEnvelope(
+                schemaVersion: base.schemaVersion,
+                generatedAt: base.generatedAt, status: base.status, providers: base.providers,
+                apiSpendProviders: base.apiSpendProviders, widgetProviderSelection: selection)
+        }
         guard job.status != nil || envelope != nil,
               let base = job.geometry.sizes[job.family],
               let margin = job.geometry.margins[job.family]

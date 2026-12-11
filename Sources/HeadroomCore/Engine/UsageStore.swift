@@ -134,7 +134,8 @@ public final class UsageStore {
     public private(set) var meterStyle: MeterStyle
     public private(set) var menuBarFillSource: MenuBarFillSource
     private var savedMenuBarProviderOrder: [ProviderID]
-    private var savedServiceOrder: [ProviderID]
+    private var savedProviderOrder: [ProviderID]
+    @ObservationIgnored private let persistsProviderOrder: Bool
     public private(set) var widgetPrioritySource: MenuBarFillSource
     public private(set) var menuBarWindowChoices: [ProviderID: MenuBarWindowChoice]
     private var chosenMenuBarWindowProviders: Set<ProviderID>
@@ -318,6 +319,7 @@ public final class UsageStore {
         providers: [any UsageProvider],
         apiSpendProviders: [any APISpendProvider] = [],
         preferences: Preferences = Preferences(),
+        persistsProviderOrder: Bool = true,
         accounts: [ProviderAccount]? = nil,
         accountRegistry: AccountRegistry? = nil,
         accountStorage: any AccountStorageManaging = DefaultAccountStorage(),
@@ -391,7 +393,8 @@ public final class UsageStore {
         self.composedProviderOrder = registeredProviderIDs
         self.menuBarFillSource = preferences.menuBarFillSource.filtered(to: registeredProviderIDs)
         self.savedMenuBarProviderOrder = preferences.menuBarProviderOrder
-        self.savedServiceOrder = preferences.serviceOrder
+        self.persistsProviderOrder = persistsProviderOrder
+        self.savedProviderOrder = persistsProviderOrder ? preferences.providerOrder : []
         if let saved = preferences.widgetPriorityProviders {
             self.widgetPrioritySource = saved.isEmpty ? .auto : .providers(Set(saved))
         } else {
@@ -481,28 +484,40 @@ public final class UsageStore {
     /// Settings/account management use this registry order; display surfaces use
     /// `providerOrder`, which additionally applies the user's surface toggles.
     public var registeredProviderOrder: [ProviderID] {
-        let live = providers.map(\.id).uniqued()
-        let liveSet = Set(live)
-        let builtIn = composedProviderOrder.filter(liveSet.contains)
-            + live.filter { !composedProviderOrder.contains($0) }
-        // The user's saved order leads; services it has never seen keep their built-in order after it.
-        let saved = savedServiceOrder.filter(liveSet.contains).uniqued()
-        return saved + builtIn.filter { !saved.contains($0) }
+        ProviderOrder(builtIn: builtInProviderOrder, saved: savedProviderOrder).resolved
     }
 
-    /// Moves a service before `target`, or to the end when `target` is nil. Persists the order
-    /// that Settings > Accounts and the Usage popover both follow.
-    public func moveService(_ id: ProviderID, before target: ProviderID?) {
-        let current = registeredProviderOrder
-        guard current.contains(id), target != id, target.map(current.contains) ?? true else { return }
-        var order = current.filter { $0 != id }
-        let index = target.flatMap { order.firstIndex(of: $0) } ?? order.endIndex
-        order.insert(id, at: index)
-        guard order != current else { return }
-        // Preserve temporarily unregistered IDs rather than forgetting their preference.
-        savedServiceOrder = (order + savedServiceOrder.filter { !order.contains($0) }).uniqued()
-        preferences.serviceOrder = savedServiceOrder
-        // The Mac widget, the v3 key and the phone manifest all carry this order.
+    public var hasCustomProviderOrder: Bool {
+        registeredProviderOrder != builtInProviderOrder
+    }
+
+    private var builtInProviderOrder: [ProviderID] {
+        let live = providers.map(\.id).uniqued()
+        let liveSet = Set(live)
+        return composedProviderOrder.filter(liveSet.contains)
+            + live.filter { !composedProviderOrder.contains($0) }
+    }
+
+    public func moveProvider(_ id: ProviderID, before target: ProviderID?) {
+        moveProvider(id, to: target.map(ProviderOrder.Placement.before) ?? .end)
+    }
+
+    public func moveProvider(
+        _ id: ProviderID, to placement: ProviderOrder.Placement, among visible: [ProviderID]? = nil
+    ) {
+        var order = ProviderOrder(builtIn: builtInProviderOrder, saved: savedProviderOrder)
+        guard order.move(id, to: placement, among: visible) else { return }
+        commitProviderOrder(order.saved)
+    }
+
+    public func resetProviderOrder() {
+        guard !savedProviderOrder.isEmpty else { return }
+        commitProviderOrder([])
+    }
+
+    private func commitProviderOrder(_ order: [ProviderID]) {
+        savedProviderOrder = order
+        if persistsProviderOrder { preferences.providerOrder = order }
         exportWidgetSnapshot()
         exportPhoneSyncSnapshot()
     }

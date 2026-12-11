@@ -299,6 +299,7 @@
 		60C26D7C155F96DDC45CA804 /* WidgetSnapshotExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 099143282D2BCC6C705427BC /* WidgetSnapshotExporter.swift */; };
 		61AEE4C12CA5652095E6559A /* SetupCompletionCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35FDD3E9954F1D0C7FE0BC7B /* SetupCompletionCommand.swift */; };
 		61E201D44AE0B93B6C1D160B /* GrokAccountEmailReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B371EDE73E7D7D689ADFED6 /* GrokAccountEmailReader.swift */; };
+		62B21917D1E85812A16FEBDF /* ProviderOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487B9F8944A6744FFFDD4FC /* ProviderOrder.swift */; };
 		63BAF6C50AD544D079ED4CC3 /* BankedResetNotificationBaseline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F20CCF51B5304F622A8D2C4 /* BankedResetNotificationBaseline.swift */; };
 		6413B5DB6069379CDB583B80 /* CompactAccountRowRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9501B828B59C64F77A8A184A /* CompactAccountRowRecipe.swift */; };
 		642756141F309A75FF31D15E /* WidgetVesselGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1403220889349066990732C4 /* WidgetVesselGeometry.swift */; };
@@ -515,6 +516,7 @@
 		ADDC9519FCB2515D9550ADC6 /* PopoverRenderHarnessStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A274F08234DBDDC8741BE8 /* PopoverRenderHarnessStoreTests.swift */; };
 		ADEFB16F5E7CF386F72C58D8 /* HoverButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F1D113EA821D9280207C071 /* HoverButtonStyle.swift */; };
 		ADFC8AC3DA7A164554421F54 /* CompanionAccountScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5493786BF2891E1B61D670A /* CompanionAccountScope.swift */; };
+		AE4B0DB05A0A3B531B6504FD /* ProviderOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487B9F8944A6744FFFDD4FC /* ProviderOrder.swift */; };
 		AE5CCFEE830D55259FE63D46 /* APISpendRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89A8D7ADC6788BF978502FDD /* APISpendRow.swift */; };
 		AE66818AEB1925E9CCC2C349 /* SessionReliabilityRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61109A4CD2AA6730B095FD79 /* SessionReliabilityRecord.swift */; };
 		AF05E4A5387581FF941015A5 /* UsageStoreDefaultLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02ABF2A7E97A45F1516829AD /* UsageStoreDefaultLogin.swift */; };
@@ -629,6 +631,7 @@
 		D7CAC892DFB775932331FFBA /* GrokUsageSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CFDB70D92C7145AFEEAF520 /* GrokUsageSource.swift */; };
 		D822EAD7935AE1B246856F7A /* HeadroomTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214817D383333A120DF2E306 /* HeadroomTuning.swift */; };
 		D8BA8083F4FA9BB05EC47FAC /* HeadroomWidgetLockScreenBody.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6363CD7CEF7AE42AD7A72544 /* HeadroomWidgetLockScreenBody.swift */; };
+		D9905C2A05FDAD8F84EE77AC /* ProviderOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487B9F8944A6744FFFDD4FC /* ProviderOrder.swift */; };
 		DA291C84DE7EE92F924B1887 /* WidgetLoadingRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2672C9213F046079E9B235EF /* WidgetLoadingRecipes.swift */; };
 		DA30561810A39DFEC429D36E /* ChildProcessReaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FB758A3E4FD901DBDC2AEA1 /* ChildProcessReaper.swift */; };
 		DA49BC07E69A75E3DFD5CBAF /* CompanionPhoneSnapshotSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234C84CD80D9C60D9F90CABF /* CompanionPhoneSnapshotSource.swift */; };
@@ -979,6 +982,7 @@
 		63F64121B635592107146CA3 /* WidgetsGallerySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetsGallerySection.swift; sourceTree = "<group>"; };
 		643CAAB84FE1664F464691AC /* opencode-dark.svg */ = {isa = PBXFileReference; path = "opencode-dark.svg"; sourceTree = "<group>"; };
 		647B97436A2026E1B0F66065 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		6487B9F8944A6744FFFDD4FC /* ProviderOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderOrder.swift; sourceTree = "<group>"; };
 		64DC1DD9F2C0942F7561C239 /* PopoverTuning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverTuning.swift; sourceTree = "<group>"; };
 		65084FF4FFAFB83B11B7601E /* DemoFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoFixture.swift; sourceTree = "<group>"; };
 		657FEAE9B8D5F5CBF51EBDC4 /* CLIExecutableLocator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIExecutableLocator.swift; sourceTree = "<group>"; };
@@ -1821,6 +1825,7 @@
 				45664468B476DAD05D8DA53A /* PlanLabelPresentation.swift */,
 				DDD8DCD377AF452F7E2D7A9D /* ProviderCapabilityPresentation.swift */,
 				2C5E07A3442A2D67471E6CF8 /* ProviderID.swift */,
+				6487B9F8944A6744FFFDD4FC /* ProviderOrder.swift */,
 				F42AEA52BDB76CEB404D7C9A /* ProviderSetup.swift */,
 				69193D80EC57DFD1C431841B /* RefreshReceiptPresentation.swift */,
 				6E017709D234A921E25999F2 /* ResetClockFormatter.swift */,
@@ -2404,6 +2409,7 @@
 				461264D34984B04423E2C1F1 /* ProviderAccountConfiguration.swift in Sources */,
 				C000604822EDE36CCB99D307 /* ProviderCapabilityPresentation.swift in Sources */,
 				AD98038B98D014D9ABB12124 /* ProviderID.swift in Sources */,
+				AE4B0DB05A0A3B531B6504FD /* ProviderOrder.swift in Sources */,
 				4590C3DC405F2F052A5EE7C8 /* ProviderSetup.swift in Sources */,
 				9A2E1DD1FDAA631A97E25F20 /* Redaction.swift in Sources */,
 				91A59FECE86346B0283823D6 /* RefreshReceiptPresentation.swift in Sources */,
@@ -2575,6 +2581,7 @@
 				3DD6B804FB72622C96A62C39 /* Preferences.swift in Sources */,
 				E9654D5DDED0DF587A024433 /* ProviderCapabilityPresentation.swift in Sources */,
 				3064B21F5FFC627E8F3ED6BE /* ProviderID.swift in Sources */,
+				62B21917D1E85812A16FEBDF /* ProviderOrder.swift in Sources */,
 				E41E57E19A4E079471F68C92 /* ProviderSetup.swift in Sources */,
 				5116532FC9BE6318359AE489 /* ProviderStyle.swift in Sources */,
 				EB61787A8DEC9D82564BBB68 /* RefreshReceiptPresentation.swift in Sources */,
@@ -2916,6 +2923,7 @@
 				FCC1EC4F444F6383D5212A30 /* ProviderCapabilityPresentation.swift in Sources */,
 				351C19F8454F736D4E3EFE06 /* ProviderID.swift in Sources */,
 				3A697334A73277ADE44CA811 /* ProviderLogoView.swift in Sources */,
+				D9905C2A05FDAD8F84EE77AC /* ProviderOrder.swift in Sources */,
 				9B189F289227E2BDD02849FA /* ProviderSetup.swift in Sources */,
 				D1C3E5C00AE4A34C313BCD99 /* ProviderStyle.swift in Sources */,
 				B4B6FABEF2B4FF3C81E0575D /* RefreshReceiptPresentation.swift in Sources */,

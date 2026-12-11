@@ -160,7 +160,7 @@ struct PhoneExportTriggerTests {
         #expect(f.phone.last?.v3.widgetProviderSelection == ["claude"])
     }
 
-    @Test func reorderingServicesExportsTheNewOrderOnce() async throws {
+    @Test func reorderingProvidersExportsTheNewOrderOnce() async throws {
         let defaults = freshDefaults()
         let preferences = Preferences(defaults: defaults)
         preferences.syncToIPhoneEnabled = true
@@ -178,15 +178,50 @@ struct PhoneExportTriggerTests {
 
         let captures = phone.captures.count
         let exports = widgets.exports.count
-        store.moveService(.codex, before: .claude)
+        store.moveProvider(.codex, before: .claude)
         #expect(phone.captures.count == captures + 1)
         #expect(widgets.exports.count == exports + 1)
         #expect(phone.last?.providerOrder == ["codex", "claude"])
 
         // A drop that leaves the order as it was writes nothing.
-        store.moveService(.codex, before: .claude)
+        store.moveProvider(.codex, before: .claude)
         #expect(phone.captures.count == captures + 1)
         #expect(widgets.exports.count == exports + 1)
+    }
+
+    @Test func movesAndResetWriteAndPublishExactlyOnce() async {
+        let defaults = OrderCountingDefaults(suiteName: "headroom.order-writes.\(UUID().uuidString)")!
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let widgets = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [ProviderID.claude, .codex].map {
+                DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+            }, preferences: preferences, accountStorage: DemoAccountStorage(),
+            widgetExporter: widgets, phoneSyncExporter: phone)
+        await store.refreshAll()
+        let captures = phone.captures.count
+        let exports = widgets.exports.count
+        let writes = defaults.orderWrites
+        store.moveProvider(.codex, to: .top)
+        #expect(defaults.orderWrites == writes + 1)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+        #expect(store.hasCustomProviderOrder)
+        store.moveProvider(.codex, to: .top)
+        #expect(defaults.orderWrites == writes + 1)
+        #expect(phone.captures.count == captures + 1)
+        store.resetProviderOrder()
+        #expect(defaults.orderWrites == writes + 2)
+        #expect(phone.captures.count == captures + 2)
+        #expect(widgets.exports.count == exports + 2)
+        #expect(phone.last?.providerOrder == ["claude", "codex"])
+        #expect(!store.hasCustomProviderOrder)
+        #expect(defaults.object(forKey: "providerOrder") == nil)
+        store.resetProviderOrder()
+        #expect(defaults.orderWrites == writes + 2)
+        #expect(phone.captures.count == captures + 2)
     }
 
     @Test func displaySettersExportANewDisplayBlock() async throws {
@@ -866,4 +901,22 @@ private final class EmailMutableProvider: UsageProvider, @unchecked Sendable {
 
     func set(_ snapshot: UsageSnapshot) { lock.withLock { self.snapshot = snapshot } }
     func fetchSnapshot() async -> UsageSnapshot { lock.withLock { snapshot } }
+}
+
+private final class OrderCountingDefaults: UserDefaults {
+    var orderWrites = 0
+    private var removing = false
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        if defaultName == "providerOrder", !removing { orderWrites += 1 }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        if defaultName == "providerOrder" { orderWrites += 1 }
+        // UserDefaults may route removal through set(nil); count that call only once.
+        removing = true
+        defer { removing = false }
+        super.removeObject(forKey: defaultName)
+    }
 }

@@ -23,7 +23,7 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         static let menuBarFillSource = "menuBarFillSource"
         static let menuBarFillProviders = "menuBarFillProviders"
         static let menuBarProviderOrder = "menuBarProviderOrder"
-        static let serviceOrder = "serviceOrder"
+        static let providerOrder = "providerOrder"
         static let widgetPriorityProviders = "widgetPriorityProviders"
         /// Kept as a read-through migration source for installs that saved one shared
         /// menu-bar window before providers became independently configurable.
@@ -221,11 +221,14 @@ public struct Preferences: @unchecked Sendable { // UserDefaults is thread-safe
         }
     }
 
-    /// The user's drag order for services in Settings > Accounts, which the Usage popover
+    /// The user's saved order for providers in Settings > Accounts, which the Usage popover
     /// follows. Empty means the built-in order. Unknown IDs survive missing providers.
-    public var serviceOrder: [ProviderID] {
-        get { (defaults.stringArray(forKey: Key.serviceOrder) ?? []).map(ProviderID.init) }
-        nonmutating set { defaults.set(newValue.map(\.raw), forKey: Key.serviceOrder) }
+    public var providerOrder: [ProviderID] {
+        get { (defaults.stringArray(forKey: Key.providerOrder) ?? []).map(ProviderID.init) }
+        nonmutating set {
+            if newValue.isEmpty { defaults.removeObject(forKey: Key.providerOrder) }
+            else { defaults.set(newValue.map(\.raw), forKey: Key.providerOrder) }
+        }
     }
 
     /// Independent from the app's provider order. Unknown IDs survive temporarily

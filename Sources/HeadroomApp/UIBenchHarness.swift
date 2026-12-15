@@ -94,6 +94,8 @@ enum UIBenchHarness {
             await benchPopover(scenario: scenario, runs: runs)
         case .scroll:
             await benchScroll(scenario: scenario, sweeps: runs)
+        case .drag:
+            await benchProviderDrag(scenario: scenario)
         case .settings:
             for pane in options.resolvedPanes {
                 await benchSettings(pane: pane, scenario: scenario, runs: runs)
@@ -268,8 +270,8 @@ enum UIBenchHarness {
 
     /// Hosts the popover at its fitted size, resizing once if the first layout changes it.
     /// Also returns the fitted height before and after that first layout.
-    private static func hostPopover(_ store: UsageStore) -> (Host, before: CGFloat, after: CGFloat) {
-        let hosting = NSHostingView(rootView: popoverRoot(store))
+    private static func hostPopover(_ store: UsageStore, driver: ProviderReorderDrag? = nil) -> (Host, before: CGFloat, after: CGFloat) {
+        let hosting = NSHostingView(rootView: popoverRoot(store, driver: driver))
         let fit = hosting.fittingSize
         hosting.frame = NSRect(origin: .zero, size: NSSize(width: max(fit.width, 1), height: max(fit.height, 1)))
         let window = makeWindow(hosting.frame, titled: false)
@@ -457,8 +459,8 @@ enum UIBenchHarness {
         return (store, preferences)
     }
 
-    private static func popoverRoot(_ store: UsageStore) -> some View {
-        PopoverView(store: store, onOpenSettings: {})
+    private static func popoverRoot(_ store: UsageStore, driver: ProviderReorderDrag? = nil) -> some View {
+        PopoverView(store: store, onOpenSettings: {}, reorderDriver: driver)
             .environment(\.colorScheme, .light)
     }
 
@@ -722,6 +724,74 @@ enum UIBenchHarness {
     }
 
     // MARK: - Scroll steps
+
+    /// PO-R17: model-driven pointer frames and the real edge-scroll clock, hosted
+    /// offscreen. Measures rendering cost; this does not claim native gesture latency.
+    private static func benchProviderDrag(scenario: UIBenchOptions.Scenario) async {
+        let (store, _) = await makeStore(scenario)
+        let driver = ProviderReorderDrag()
+        let host = hostPopover(store, driver: driver).0
+        defer { host.teardown() }
+        _ = await host.settle(maxTurns: 30)
+        guard let scroll = findScrollView(in: host.hosting) else { return }
+        let items = driver.frames.sorted { lhs, rhs in
+            lhs.value.minX == rhs.value.minX ? lhs.value.minY < rhs.value.minY : lhs.value.minX < rhs.value.minX
+        }.map { id, frame in
+            ProviderReorderItem(id: id, providerID: id == "spend#0" ? nil : ProviderID(String(id.split(separator: "#")[0])),
+                column: frame.minX > 0 ? 1 : 0)
+        }
+        guard let item = items.first(where: { $0.providerID != nil }),
+              let id = item.providerID, let frame = driver.frames[item.id] else { return }
+        let point = CGPoint(x: frame.minX + 12, y: frame.minY + 12)
+        driver.handles = [id: [CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)]]
+        driver.begin(at: point, items: items)
+        _ = await host.settle(maxTurns: 20)
+        let width = host.hosting.bounds.width
+        let columns = items.contains { $0.column == 1 } ? 2 : 1
+        let visible = driver.currentVisibleRect()
+        driver.updatePointer(point, items: items, columns: columns, width: width,
+            visibleRect: visible, reduceMotion: false)
+        _ = await host.settle(maxTurns: 20)
+        // Match the scroll bench: measure pointer work after opening/arrival clocks settle.
+        try? await Task.sleep(for: .milliseconds(1200))
+        host.renderPass()
+        _ = await host.settle(maxTurns: 20)
+        BenchCounters.reset()
+        let pointerCPU = cpuNow()
+        for index in 0..<120 {
+            driver.updatePointer(CGPoint(x: point.x + CGFloat(index % 40), y: max(point.y + 5, visible.minY + 40)),
+                items: items, columns: columns, width: width, visibleRect: visible, reduceMotion: false)
+            host.renderPass()
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        let pointerMilliseconds = cpuMs(since: pointerCPU)
+        let pointerCounts = BenchCounters.counts
+        BenchCounters.reset()
+        let before = scroll.contentView.bounds.origin.y
+        driver.lift?.pointer = CGPoint(x: point.x, y: driver.currentVisibleRect().maxY - 8)
+        let edgeCPU = cpuNow()
+        driver.edge = 1
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(16))
+            host.renderPass()
+        }
+        let edgeMilliseconds = cpuMs(since: edgeCPU)
+        let edgeCounts = BenchCounters.counts
+        let distance = scroll.contentView.bounds.origin.y - before
+        driver.cancel()
+        var result = UIBenchResult(id: "provider-drag/\(scenario.rawValue)", kind: "provider-drag", scenario: scenario.rawValue)
+        result.metrics["pointer120FramesCpuMs"] = .single(pointerMilliseconds)
+        result.metrics["edge60FramesCpuMs"] = .single(edgeMilliseconds)
+        result.metrics["edgeScrollDistance"] = .single(distance)
+        result.metrics["clipIsFlipped"] = .single(scroll.contentView.isFlipped ? 1 : 0)
+        result.metrics["visibleMinYBeforeEdge"] = .single(visible.minY)
+        result.metrics["visibleMaxYBeforeEdge"] = .single(visible.maxY)
+        result.metrics["visibleMinYAfterEdge"] = .single(driver.currentVisibleRect().minY)
+        result.bodies = bodies(["pointer": pointerCounts, "edge": edgeCounts])
+        result.note = "Offscreen model-driven drag; native gesture and motion acceptance remain separate."
+        say("provider-drag pointerCPU=\(f(pointerMilliseconds))ms counts=\(sortedCounts(pointerCounts)) edgeCPU=\(f(edgeMilliseconds))ms scroll=\(f(distance))pt counts=\(sortedCounts(edgeCounts))")
+        record(result)
+    }
 
     private static func benchScroll(scenario: UIBenchOptions.Scenario, sweeps: Int) async {
         say("\n## scroll scenario=\(scenario.rawValue) sweeps=\(sweeps)")

@@ -4,7 +4,7 @@ import HeadroomCore
 /// The `--bench-ui` command line, parsed without touching AppKit so it can be unit-tested.
 struct UIBenchOptions: Equatable {
     enum Section: String, CaseIterable {
-        case popover, scroll, settings, `switch`, counts, scene, all
+        case popover, scroll, drag, settings, `switch`, counts, scene, all
     }
 
     /// Store fixtures: the single-account demo, `multi-3`, `multi-5`, `multi-7` (7 Claude +
@@ -134,7 +134,7 @@ struct UIBenchOptions: Equatable {
     /// columns pass the cap; `multi7` fits one Compact column), so the scroll default holds
     /// for both layouts.
     var resolvedScenario: Scenario {
-        scenario ?? (section == .scroll || section == .scene ? .multi20 : .multi5)
+        scenario ?? (section == .scroll || section == .scene || section == .drag ? .multi20 : .multi5)
     }
 
     /// Popover and Settings: warm opens after the cold run 0. Scroll: sweeps of ten steps.

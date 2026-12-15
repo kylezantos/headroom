@@ -32,12 +32,12 @@ struct ProviderOrderTests {
 
     @Test func futureProvidersUseAnExplicitInsertionPolicy() {
         let saved: [ProviderID] = [.cursor, .claude, .codex]
-        #expect(ProviderOrder(builtIn: ids, saved: saved).resolved == [.cursor, .claude, .codex, .grok])
+        #expect(ProviderOrder(builtIn: ids, saved: saved, insertionPolicy: .afterBuiltInPredecessor).resolved == [.cursor, .claude, .codex, .grok])
         #expect(ProviderOrder(builtIn: ids, saved: [.cursor, .codex, .claude]).resolved
-                == [.cursor, .codex, .grok, .claude])
+                == [.cursor, .codex, .claude, .grok])
         #expect(ProviderOrder(builtIn: ids, saved: [.cursor, .codex, .claude], insertionPolicy: .last).resolved
                 == [.cursor, .codex, .claude, .grok])
-        #expect(ProviderOrder(builtIn: ids, saved: [.cursor]).resolved == ids)
+        #expect(ProviderOrder(builtIn: ids, saved: [.cursor]).resolved == [.cursor, .claude, .codex, .grok])
     }
 
     @Test func unknownIDsAreIgnoredForDisplayAndKeptWhenSaving() {

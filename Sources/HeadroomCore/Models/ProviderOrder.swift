@@ -20,7 +20,7 @@ public struct ProviderOrder: Sendable, Equatable {
 
     public init(
         builtIn: [ProviderID], saved: [ProviderID] = [],
-        insertionPolicy: InsertionPolicy = .afterBuiltInPredecessor
+        insertionPolicy: InsertionPolicy = .last
     ) {
         var seen = Set<ProviderID>()
         self.builtIn = builtIn.filter { seen.insert($0).inserted }

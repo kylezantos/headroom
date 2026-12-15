@@ -53,6 +53,25 @@ struct PhoneMenuBarStripModelTests {
         #expect(!pill(provider("grok", windows: [window(.weekly, remaining: 50)]), mode: .remaining).isStale)
     }
 
+    @Test func theStripFollowsMacPillOrderWhileCardsKeepProviderOrder() throws {
+        typealias F = CompanionFixtures
+        let keys = Dictionary(uniqueKeysWithValues: ["claude", "codex", "grok"].map { ($0, F.bytes(F.payload($0))) })
+        let entries = keys.mapValues { F.entry($0, generation: 1) }
+        for order: [String]? in [nil, ["grok", "claude"], ["future", "codex", "codex"]] {
+            let manifest = F.manifest(order: ["claude", "codex", "grok"], entries: entries,
+                display: CompanionDisplayBlock(menuBarProviderOrder: order))
+            let resolved = CompanionSnapshotResolver.resolve(CompanionResolverInput(
+                manifest: F.bytes(manifest), providerKeys: keys, v3: nil, now: F.date(60).date))
+            let content = try #require(resolved.snapshot.content)
+            #expect(content.providers.map(\.id) == ["claude", "codex", "grok"])
+            let pills = PhoneMenuBarStripModel.pills(from: content, percentageMode: .remaining,
+                showsSparkWindows: false, surfaceDimmed: false, now: F.date(60).date)
+            let expected = order == nil ? ["claude", "codex", "grok"]
+                : order?.first == "grok" ? ["grok", "claude", "codex"] : ["codex", "claude", "grok"]
+            #expect(pills.map(\.providerID) == expected)
+        }
+    }
+
     // MARK: Fixtures
 
     private func pill(_ provider: CompanionResolvedProvider, mode: UsagePercentageMode) -> PhoneMenuBarPill {

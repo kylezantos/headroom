@@ -110,3 +110,28 @@ and gives freshly inserted views their final geometry.
 - PR #139 (the shelf and this fix); PR #137 (the per-limit data model it builds on).
 - `docs/solutions/popover-scrollview-zero-height.md` — the other SwiftUI-in-AppKit layout trap in
   this app (scroll views with no useful ideal height).
+
+## Applying the pattern to provider cards (December 2026)
+
+A provider card can contain twenty accounts. Its pointer updates must not rebuild those rows.
+`ProviderReorderSurface` stores the built `Content` in its initializer (the same pattern as
+`SettingsTile`); its body passes pointer changes to the layout while the parent observes only
+changes of drop target. Calling a stored `@ViewBuilder` closure on every pointer frame rebuilt
+720 provider cards and 7,200 account sections in the 120-step Standard envelope probe. Storing
+its content reduced both counts to zero. These are invalidation counts, not a frame-rate claim.
+
+Keep the original lift geometry separate from current hit targets. When a tall card collapses
+to a chip, neighbors occupy its old space: hit-test the layout's current drawn frames, while
+keeping the lift's original height and pointer stable. Otherwise visible neighbors cannot be
+reached where they appear. With `scrollClipDisabled`, AppKit's `visibleRect` also extends under
+the header and footer; convert the enclosing clip view's bounds into the gesture space and
+intersect the surface bounds for drop and edge-scroll decisions.
+
+Keep nonmoving fragments in their original columns and account ranges during the pointer phase;
+re-fragment the destination plan only on release. On release, restore full-card geometry in the
+landing transaction. The hidden full card and
+chip share one pointer origin until then, so the full card can fade into the same flight.
+Neighbors must already occupy their committed slots before the delayed store write. A hosted
+test comparing the landing and resting frames caught a second movement after commit. Cancel
+on ordered source changes as well as disappearance and Escape, and recheck the source at the
+write: a queued animation completion must not overwrite a newer order.

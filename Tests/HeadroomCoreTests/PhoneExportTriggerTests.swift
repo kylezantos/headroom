@@ -189,6 +189,73 @@ struct PhoneExportTriggerTests {
         #expect(widgets.exports.count == exports + 1)
     }
 
+    @Test func addingAPillPublishesAChangedOrderOnce() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let before = phone.captures.count
+        store.addMenuBarProvider(.claude)
+        #expect(phone.captures.count == before + 1)
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+        store.addMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == before + 1) // Inclusion changes, order does not.
+        #expect(store.selectedMenuBarProviders == [.codex, .claude])
+    }
+
+    @Test func settingsChangesReplayOnceWithoutASecondCommitOrExport() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let before = phone.captures.count
+        store.moveProvider(.codex, to: .top, replayOnNextOpen: true)
+        #expect(store.providerOrderBeforeSettingsChange == [.claude, .codex])
+        #expect(phone.captures.count == before + 1)
+        #expect(store.consumeProviderOrderReplay() == [.claude, .codex])
+        #expect(store.consumeProviderOrderReplay() == nil)
+        #expect(phone.captures.count == before + 1)
+        store.resetProviderOrder(replayOnNextOpen: true)
+        store.moveProvider(.codex, to: .top, replayOnNextOpen: true)
+        #expect(store.providerOrderBeforeSettingsChange == nil) // Returned to the last drawn order.
+        store.moveProvider(.claude, to: .top) // Popover-origin changes do not queue a replay.
+        #expect(store.providerOrderBeforeSettingsChange == nil)
+    }
+
+    @Test func independentPillMovesPublishOnceWithoutReorderingPhoneCards() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        preferences.menuBarFillSource = .providers([.claude, .codex])
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let captures = phone.captures.count
+        store.moveMenuBarProvider(.claude, before: .codex)
+        #expect(phone.captures.count == captures)
+        #expect(preferences.menuBarProviderOrder.isEmpty)
+        store.moveMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(phone.last?.providerOrder == ["claude", "codex"])
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+        store.moveMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        store.moveProvider(.codex, to: .top)
+        #expect(phone.captures.count == captures + 2)
+        #expect(phone.last?.providerOrder == ["codex", "claude"])
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+    }
+
     @Test func movesAndResetWriteAndPublishExactlyOnce() async {
         let defaults = OrderCountingDefaults(suiteName: "headroom.order-writes.\(UUID().uuidString)")!
         let preferences = Preferences(defaults: defaults)

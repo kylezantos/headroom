@@ -2851,6 +2851,20 @@ struct UsageStoreTests {
         #expect(failingExporter.exportCount == 1)
     }
 
+    @Test func spendAndAutomaticWidgetsFollowProviderOrderButSavedPillsStayIndependent() {
+        let preferences = freshPreferences()
+        preferences.menuBarProviderOrder = [.claude, .codex]
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            StubProvider(id: $0, displayName: $0.displayName, snapshot: .pending(for: $0))
+        }, apiSpendProviders: [CountingSpendProvider(id: .claude), CountingSpendProvider(id: .codex)],
+            preferences: preferences)
+        store.moveProvider(.codex, to: .top)
+        #expect(store.providerOrder == [.codex, .claude])
+        #expect(store.registeredAPISpendProviderOrder == [.codex, .claude])
+        #expect(store.menuBarProviderOrder == [.claude, .codex])
+        #expect(store.companionCapture(enabled: true).widgetProviderSelection == ["codex", "claude"])
+    }
+
     @Test func apiSpendProvidersOnlyFetchWhenEnabled() async {
         let suite = "headroom.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

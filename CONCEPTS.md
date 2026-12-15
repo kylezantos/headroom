@@ -34,6 +34,21 @@ The switch covers separate pills only. The automatic summary always carries the 
 The Settings row holding every provider that has no pill in the menu bar, including providers that are switched off. A card is moved between the shelf and the menu bar row to add or remove its pill.
 *Avoid:* available pills, not-shown list
 
+## Provider order
+
+### Provider order
+The one order the provider cards are shown in, which the person sets by dragging cards in the popover or provider groups in Settings → Accounts (or the card/header menu). It is saved per person; until it is changed it is the built-in order. A provider introduced in a later release is appended at the end (PO8). Every provider list that is not deliberately independent follows it: the popover cards, the API spend rows, and the widgets' Automatic pair.
+*Avoid:* card order, sort order
+
+### Menu bar order
+The order of the menu bar pills, kept independent of the provider order on purpose: it follows the provider order only until the person arranges the pills, after which it stands on its own. Reset Order restores provider order; arranging pills remains independent.
+
+### Reset Order
+The one action that returns a changed order to the built-in order. It is available in card and Settings header menus; a separate reset link appears only once the provider order differs.
+
+### Order across the phone
+Everything the person arranges on the Mac carries to the phone (PO10): the phone's provider cards follow the provider order through the sync manifest, and the Reprint row and the phone's menu bar strip follow the Mac's independent menu bar order through a backward-compatible sync field. The phone has no order setting of its own.
+
 ## Notifications
 
 ### Use-it-up reminder

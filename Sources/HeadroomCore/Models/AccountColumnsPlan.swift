@@ -188,7 +188,7 @@ public enum AccountColumnsPlanner {
         metrics: AccountColumnsMetrics = .popover
     ) -> AccountColumnsPlacement {
         let matches = plan.itemIDs == items.map(\.id) && plan.columnCount == 2
-            && (1..<items.count).contains(plan.splitIndex)
+            && (0...items.count).contains(plan.splitIndex)
         let ranges = matches ? [0..<plan.splitIndex, plan.splitIndex..<items.count] : [0..<items.count]
         var fragments: [AccountColumnsFragment] = []
         var heights: [Double] = []
@@ -304,5 +304,42 @@ public enum AccountColumnsPlanner {
         guard index > 0 else { return true }
         let item = items[index], prior = items[index - 1]
         return item.groupID != prior.groupID || item.isSpend || prior.isSpend
+    }
+}
+
+extension AccountColumnsPlan {
+    /// PO-KTD8: an order-only move changes item order and the split, never the open
+    /// generation. The moved provider joins the destination column as a whole group.
+    public func movingProvider(
+        _ provider: ProviderID, to placement: ProviderOrder.Placement,
+        in items: [AccountColumnsItem], destinationColumn: Int
+    ) -> AccountColumnsPlan {
+        var order = ProviderOrder(builtIn: items.filter { !$0.isSpend }.map { ProviderID($0.groupID) })
+        guard order.builtIn.contains(provider) else { return self }
+        switch placement {
+        case .before(let id), .after(let id): guard order.builtIn.contains(id) else { return self }
+        case .top, .end: break
+        }
+        order.move(provider, to: placement)
+        let reordered = order.resolved.flatMap { id in items.filter { $0.groupID == id.raw && !$0.isSpend } }
+            + items.filter(\.isSpend)
+        guard columnCount == 2 else {
+            return AccountColumnsPlan(columnCount: 1, splitIndex: reordered.count,
+                itemIDs: reordered.map(\.id), generation: generation)
+        }
+        let left = Set(itemIDs.prefix(splitIndex))
+        let moved = items.filter { $0.groupID == provider.raw && !$0.isSpend }
+        var split = splitIndex - moved.filter { left.contains($0.id) }.count
+            + (destinationColumn == 0 ? moved.count : 0)
+        if let start = reordered.firstIndex(where: { $0.groupID == provider.raw }) {
+            let end = start + moved.count
+            split = destinationColumn == 0 ? max(split, end) : min(split, start)
+        }
+        // Keep two columns even when the destination is the first/last group. Spend
+        // stays in the last column. A group may fill a column completely.
+        let last = reordered.firstIndex(where: \.isSpend) ?? reordered.count
+        split = min(max(split, 0), last)
+        return AccountColumnsPlan(columnCount: 2, splitIndex: split,
+            itemIDs: reordered.map(\.id), generation: generation)
     }
 }

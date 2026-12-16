@@ -268,9 +268,9 @@ Durable reasoning:
   Level 1 drops extra accounts' model rows; level 2 caps extras only above 20 per provider. Over
   budget after that, the publisher writes nothing and keeps the last good content. Multi-20 with
   Spark rows, the single Copilot account, 20 OpenCode accounts and the single Antigravity account
-  measures 35,759 bytes for the whole set at level 0 and 28,106 at level 1 (35,784 and 28,131
+  including the optional menu bar order display field, measures 35,833 bytes for the whole set at level 0 and 28,180 at level 1 (35,858 and 28,205
   with a Colab balance and refill day on the Antigravity account; 20 Antigravity accounts with
-  Colab measure 44,734 and 30,618, each key under 15,000). OpenCode's monthly window is a
+  Colab measure 44,808 and 30,692, each key under 15,000). OpenCode's monthly window is a
   window, not a model row, so level 1 keeps it. Antigravity's four pool rows are `.other` rows,
   so level 1 drops every meter on an extra Antigravity account (BUGS.md); the Colab `u`/`r`
   keys survive every level on the accounts a level keeps. A Colab runtime draining the balance
@@ -463,6 +463,37 @@ and the records never disagree) get a detection-only "Same login as X" badge. Ro
 merged in storage; the only merge is the display-only one-row rule above, between the built-in
 row and one added account with the same strong identity.
 
+**Provider order (Dec 2026, U7 answers; anchors `PO1`–`PO12`).** The person sets one saved
+provider order by dragging provider cards in the popover or provider groups in Settings →
+Accounts, with a card/header menu and VoiceOver actions, and a **Reset Order** action shown only
+once it differs (`ProviderOrder` in Core, keyed by provider ID; `UsageStore.registeredProviderOrder`
+is the saved registry order, `providerOrder` applies the surface toggles). Until it is changed it
+is the built-in order, and a provider introduced in a later release is appended at the end (PO8B,
+`ProviderOrder` default `.last`). Which order each surface follows:
+
+- **Cards** — the popover and the Settings groups follow the provider order.
+- **Menu bar** — pills keep their **own** order (`menuBarProviderOrder` /
+  `selectedMenuBarProviders`), independent on purpose: it follows the provider order only until
+  the person arranges the pills (PO1A). `Preferences` still notes "Independent from the app's
+  provider order".
+- **API spend** — the rows follow the provider order (`registeredAPISpendProviderOrder`) and the
+  spend card stays last (PO9A).
+- **Widgets** — the Automatic pair follows the provider order (PO2A); Settings copy reads
+  "Automatic (in your provider order)".
+- **Phone (PO10A).** Everything arranged on the Mac carries to the phone: the phone's provider
+  cards follow the provider order through the manifest's `providerOrder`, and the Reprint row and
+  the phone's menu bar strip follow the Mac's independent menu bar order through a
+  backward-compatible `CompanionDisplayBlock.menuBarProviderOrder` (absent on older Macs, where the
+  phone keeps the provider order). The phone has no order control of its own.
+
+A move writes the saved order once and exports to the phone once; a move that changes nothing
+writes nothing. Under any `--demo` the order is in-memory only (`persistsProviderOrder: false` in
+the render/bench/demo stores), so a demo never changes the person's saved order. In the popover a
+move animates immediately; a Settings move replays once on the popover's next open and is then
+consumed (PO11A). The offscreen `--render-scenario reordered --reorder <a,b,c>` poses the
+six-providers fixture in a seeded order (PopoverRenderHarness, harness-local, no new demo
+scenario).
+
 ## Commands
 
 ```bash
@@ -482,7 +513,7 @@ swift run Headroom --render-widgets <dir> [--widget-style <id>] [--widget-fixtur
 swift run Headroom --render-popover <dir> --loading-only  # pinned, offscreen loading checkpoints; native acceptance remains separate
 swift run Headroom --render-popover <dir> [--render-scenario <name>] [--account-layout standard|compact]  # one scenario (light + dark) at the popover's real column width; `--render-scenario remembered` poses remembered rows, `--render-scenario merged` the one-row merge
 swift run Headroom --demo [loading|multi-2|multi-3|multi-5|multi-7|multi-20|multi-mixed|spend-states|spend-retained|banked-resets|five-providers|six-providers|copilot-no-reading|opencode-no-go|opencode-update|opencode-limited|remembered|merged]  # fixture data; loading exercises delayed probes/spend and inert setup; multi-20 is the tested envelope; six-providers is the every-provider demo and now carries all seven providers, Antigravity included, in registry order with Antigravity directly above Copilot (five-providers stays Claude, Codex, Grok, Cursor and Copilot); opencode-no-go, opencode-update and opencode-limited pose the no-Go card, the update-required state and a limited monthly window; remembered shows a live default plus a dimmed and a fully reset remembered row for Claude and Codex, from an in-memory record store; merged shows the default login and the extra that reads the same account as one live row, beside a dimmed remembered row (mock scenario B)
-swift build -c release -Xswiftc -DHEADROOM_BENCH && .build/release/Headroom --bench-ui <popover|scroll|settings|switch|counts|scene|all> [--scenario single|multi3|multi5|multi7|multi20] [--account-layout standard|compact] [--meter-style <format>.<shape>.<fill>] [--pane <pane>] [--runs n] [--json <path>]  # offscreen perf bench: main-thread CPU, frame-by-frame probes, body counts
+swift build -c release -Xswiftc -DHEADROOM_BENCH && .build/release/Headroom --bench-ui <popover|scroll|drag|settings|switch|counts|scene|all> [--scenario single|multi3|multi5|multi7|multi20] [--account-layout standard|compact] [--meter-style <format>.<shape>.<fill>] [--pane <pane>] [--runs n] [--json <path>]  # offscreen perf bench: main-thread CPU, frame-by-frame probes, body counts
 # Release builds only. Without -DHEADROOM_BENCH the body counters and the Settings pane seam compile to nothing: timings still run, counts and pane switches don't. Scripts/bench-trace-summary.py slices a Time Profiler trace by its signposts.
 ./Scripts/build-app.sh             # → Headroom.app (LSUIElement), then: open Headroom.app
 Scripts/dialkit.sh [scenario]      # live-tune the popover with DialKit: inspector + demo with a pinned popover (HEADROOM_DIALKIT=1; values in HeadroomSharedUI/HeadroomTuning.swift, defaults = shipped literals)
@@ -967,8 +998,10 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     one row, so every user sees the wrap because Antigravity is always registered),
     `HalftonePillRow` draws up to seven pills, and the companion flush bound is the provider count
     plus two.
-  Antigravity registers between Cursor and Copilot, so its card sits directly above Copilot
-  and OpenCode stays last; the append-only stored enums (`UsageSurface`,
+  Antigravity registers between Cursor and Copilot, so by default its card sits directly above
+  Copilot and OpenCode stays last — but that is the **built-in** order only: the person can
+  reorder the provider cards (see "Provider order" below), and every card surface follows the
+  saved order, so no card position is fixed. The append-only stored enums (`UsageSurface`,
   `LockScreenProviderChoice`, `PlanStatus` raw values) keep it appended at the end.
   Antigravity is off by default and reaches the phone, widgets, the Lock Screen provider choice
   and Siri like the others. The fixtures come from a live 1.5.9 capture except the synthetic

@@ -49,6 +49,28 @@ struct PopoverRenderHarnessStoreTests {
         #expect(demo.providerOrder == expected, "\(scenario) demo")
     }
 
+    @Test func bareAndScenarioDemosKeepProviderMovesInMemory() {
+        let suite = "headroom.demo-order.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Preferences(defaults: defaults)
+        prefs.providerOrder = [.codex, .claude]
+        for scenario in [DemoFixture.MultiAccountScenario?.none, .some(.multiProviders)] {
+            func makeStore() -> UsageStore {
+                if let scenario { return AppComposition.demoMultiAccountStore(scenario: scenario, defaults: defaults) }
+                return AppComposition.demoStore(defaults: defaults)
+            }
+            let demo = makeStore()
+            let original = demo.registeredProviderOrder
+            demo.moveProvider(.codex, to: .top)
+            #expect(demo.registeredProviderOrder.first == .codex)
+            #expect(prefs.providerOrder == [.codex, .claude])
+            #expect(makeStore().registeredProviderOrder == original)
+            demo.resetProviderOrder()
+            #expect(prefs.providerOrder == [.codex, .claude])
+        }
+    }
+
     @Test func fourProviderScenariosShowGrokAndCursor() {
         for scenario in [DemoFixture.MultiAccountScenario.multiProviders, .fourDefault] {
             let store = PopoverRenderHarness.multiStore(for: scenario)

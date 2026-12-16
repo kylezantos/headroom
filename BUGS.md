@@ -4,6 +4,13 @@ Non-blocking items. The earlier OAuth/Keychain-token approach and its U9 spike a
 Anthropic prohibits and blocks third-party subscription-OAuth use, so Claude now reads the
 official `claude` CLI's `/usage` panel instead.
 
+## New SDK warning in Direct Sync address decoding (2026-12-16)
+
+The macOS 27.3 SDK build warns that `String(cString: hostBuffer)` in
+`DirectSyncEndpointResolver.swift:71` is deprecated. Replace the array conversion with UTF-8
+decoding up to its null terminator in a focused follow-up. The release build passes; this was
+observed while checking the provider drag UI, whose source does not change this read path.
+
 ## Direct Sync: merged unverified on real devices (2026-12-08)
 
 Direct Sync (#285, off by default) merged on simulator and unit evidence. Two reviews of the

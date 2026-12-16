@@ -134,6 +134,8 @@ public final class UsageStore {
     public private(set) var meterStyle: MeterStyle
     public private(set) var menuBarFillSource: MenuBarFillSource
     private var savedMenuBarProviderOrder: [ProviderID]
+    private var savedProviderOrder: [ProviderID]
+    @ObservationIgnored private let persistsProviderOrder: Bool
     public private(set) var widgetPrioritySource: MenuBarFillSource
     public private(set) var menuBarWindowChoices: [ProviderID: MenuBarWindowChoice]
     private var chosenMenuBarWindowProviders: Set<ProviderID>
@@ -327,6 +329,7 @@ public final class UsageStore {
         providers: [any UsageProvider],
         apiSpendProviders: [any APISpendProvider] = [],
         preferences: Preferences = Preferences(),
+        persistsProviderOrder: Bool = true,
         accounts: [ProviderAccount]? = nil,
         accountRegistry: AccountRegistry? = nil,
         accountStorage: any AccountStorageManaging = DefaultAccountStorage(),
@@ -400,6 +403,8 @@ public final class UsageStore {
         self.composedProviderOrder = registeredProviderIDs
         self.menuBarFillSource = preferences.menuBarFillSource.filtered(to: registeredProviderIDs)
         self.savedMenuBarProviderOrder = preferences.menuBarProviderOrder
+        self.persistsProviderOrder = persistsProviderOrder
+        self.savedProviderOrder = persistsProviderOrder ? preferences.providerOrder : []
         if let saved = preferences.widgetPriorityProviders {
             self.widgetPrioritySource = saved.isEmpty ? .auto : .providers(Set(saved))
         } else {
@@ -492,10 +497,60 @@ public final class UsageStore {
     /// Settings/account management use this registry order; display surfaces use
     /// `providerOrder`, which additionally applies the user's surface toggles.
     public var registeredProviderOrder: [ProviderID] {
+        ProviderOrder(builtIn: builtInProviderOrder, saved: savedProviderOrder).resolved
+    }
+
+    /// PO11: transient UI replay only; neither persisted nor exported.
+    public private(set) var providerOrderBeforeSettingsChange: [ProviderID]?
+
+    public func consumeProviderOrderReplay() -> [ProviderID]? {
+        let previous = providerOrderBeforeSettingsChange
+        providerOrderBeforeSettingsChange = nil
+        return previous
+    }
+
+    public var hasCustomProviderOrder: Bool {
+        registeredProviderOrder != builtInProviderOrder
+    }
+
+    private var builtInProviderOrder: [ProviderID] {
         let live = providers.map(\.id).uniqued()
         let liveSet = Set(live)
         return composedProviderOrder.filter(liveSet.contains)
             + live.filter { !composedProviderOrder.contains($0) }
+    }
+
+    public func moveProvider(_ id: ProviderID, before target: ProviderID?) {
+        moveProvider(id, to: target.map(ProviderOrder.Placement.before) ?? .end)
+    }
+
+    public func moveProvider(
+        _ id: ProviderID, to placement: ProviderOrder.Placement, among visible: [ProviderID]? = nil,
+        replayOnNextOpen: Bool = false
+    ) {
+        var order = ProviderOrder(builtIn: builtInProviderOrder, saved: savedProviderOrder)
+        guard order.move(id, to: placement, among: visible) else { return }
+        if replayOnNextOpen {
+            providerOrderBeforeSettingsChange = providerOrderBeforeSettingsChange ?? registeredProviderOrder
+            if providerOrderBeforeSettingsChange == order.resolved { providerOrderBeforeSettingsChange = nil }
+        }
+        commitProviderOrder(order.saved)
+    }
+
+    public func resetProviderOrder(replayOnNextOpen: Bool = false) {
+        guard !savedProviderOrder.isEmpty else { return }
+        if replayOnNextOpen {
+            providerOrderBeforeSettingsChange = providerOrderBeforeSettingsChange ?? registeredProviderOrder
+            if providerOrderBeforeSettingsChange == builtInProviderOrder { providerOrderBeforeSettingsChange = nil }
+        }
+        commitProviderOrder([])
+    }
+
+    private func commitProviderOrder(_ order: [ProviderID]) {
+        savedProviderOrder = order
+        if persistsProviderOrder { preferences.providerOrder = order }
+        exportWidgetSnapshot()
+        exportPhoneSyncSnapshot()
     }
 
     public var apiSpendProviderOrder: [ProviderID] {
@@ -516,7 +571,9 @@ public final class UsageStore {
     }
 
     public var registeredAPISpendProviderOrder: [ProviderID] {
-        apiSpendProviders.map(\.id).uniqued()
+        let spend = apiSpendProviders.map(\.id).uniqued()
+        let registered = registeredProviderOrder
+        return registered.filter(spend.contains) + spend.filter { !registered.contains($0) }
     }
 
     /// Begin polling: an immediate refresh, then the interval loop. Idempotent — a
@@ -790,10 +847,13 @@ public final class UsageStore {
         guard providerOrder.contains(id), canAddMenuBarProvider else { return }
         var selected = menuBarFillSource.providerIDs ?? []
         guard selected.insert(id).inserted else { return }
-        saveMenuBarOrder(menuBarProviderOrder.filter { $0 != id } + [id])
+        var order = menuBarProviderOrder.filter { $0 != id }
+        if let target, selected.contains(target), providerOrder.contains(target),
+           let slot = order.firstIndex(of: target) {
+            order.insert(id, at: slot)
+        } else { order.append(id) }
         setMenuBarFillSource(.providers(selected))
-        // The move ignores a target that is not a visible pill, leaving the append.
-        if let target { moveMenuBarProvider(id, before: target) }
+        saveMenuBarOrder(order)
     }
 
     public func removeMenuBarProvider(_ id: ProviderID) {
@@ -813,6 +873,7 @@ public final class UsageStore {
         var order = menuBarProviderOrder.filter { $0 != id }
         let index = target.flatMap { order.firstIndex(of: $0) } ?? order.endIndex
         order.insert(id, at: index)
+        guard order != menuBarProviderOrder else { return }
         saveMenuBarOrder(order)
     }
 
@@ -827,8 +888,12 @@ public final class UsageStore {
     private func saveMenuBarOrder(_ order: [ProviderID]) {
         // Preserve temporarily unregistered IDs rather than forgetting their preference.
         let saved = order + savedMenuBarProviderOrder.filter { !order.contains($0) }
-        savedMenuBarProviderOrder = saved.uniqued()
-        preferences.menuBarProviderOrder = savedMenuBarProviderOrder
+        let previous = menuBarProviderOrder
+        let next = saved.uniqued()
+        guard next != savedMenuBarProviderOrder else { return }
+        savedMenuBarProviderOrder = next
+        preferences.menuBarProviderOrder = next
+        if menuBarProviderOrder != previous { exportPhoneSyncSnapshot() }
     }
 
     public func menuBarWindowChoice(for id: ProviderID) -> MenuBarWindowChoice {

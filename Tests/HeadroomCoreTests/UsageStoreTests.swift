@@ -1421,6 +1421,45 @@ struct UsageStoreTests {
         #expect(reloaded.menuBarWindowChoice(for: .codex) == .fiveHour)
     }
 
+    @Test func providerOrderPersistsAndDrivesPopoverOrder() {
+        let preferences = freshPreferences()
+        let ids: [ProviderID] = [.claude, .codex, .grok]
+        let providers: [any UsageProvider] = ids.map {
+            StubProvider(id: $0, displayName: $0.raw, snapshot: .pending(for: $0))
+        }
+        let store = UsageStore(providers: providers, preferences: preferences)
+        let initial = store.registeredProviderOrder
+        #expect(Set(initial) == Set(ids))
+        let moved = initial.last!
+        store.moveProvider(moved, before: initial.first)
+        #expect(store.registeredProviderOrder.first == moved)
+        #expect(store.providerOrder.first == moved || !store.providerOrder.contains(moved))
+        store.moveProvider(ProviderID("unknown"), before: moved)
+        store.moveProvider(moved, before: moved)
+        #expect(store.registeredProviderOrder.first == moved)
+        let reloaded = UsageStore(providers: providers, preferences: preferences)
+        #expect(reloaded.registeredProviderOrder == store.registeredProviderOrder)
+        reloaded.moveProvider(moved, before: nil)
+        #expect(reloaded.registeredProviderOrder.last == moved)
+    }
+
+    @Test func inMemoryProviderOrderIgnoresAndNeverChangesSavedPreferences() {
+        let preferences = freshPreferences()
+        preferences.providerOrder = [.codex, .claude, ProviderID("future")]
+        let providers: [any UsageProvider] = [ProviderID.claude, .codex].map {
+            StubProvider(id: $0, displayName: $0.displayName, snapshot: .pending(for: $0))
+        }
+        let store = UsageStore(providers: providers, preferences: preferences, persistsProviderOrder: false)
+        #expect(store.registeredProviderOrder == [.claude, .codex])
+        store.moveProvider(.codex, to: .top)
+        #expect(store.registeredProviderOrder == [.codex, .claude])
+        #expect(preferences.providerOrder == [.codex, .claude, ProviderID("future")])
+        let relaunched = UsageStore(providers: providers, preferences: preferences, persistsProviderOrder: false)
+        #expect(relaunched.registeredProviderOrder == [.claude, .codex])
+        store.resetProviderOrder()
+        #expect(preferences.providerOrder == [.codex, .claude, ProviderID("future")])
+    }
+
     /// The menu bar holds six pills. A seventh add does nothing, and a seventh selected
     /// provider switched back on waits on the shelf instead of adding a pill.
     @Test func theMenuBarHoldsAtMostSixPills() {
@@ -2810,6 +2849,20 @@ struct UsageStoreTests {
 
         #expect(store.snapshot(for: .codex).freshness == .live)
         #expect(failingExporter.exportCount == 1)
+    }
+
+    @Test func spendAndAutomaticWidgetsFollowProviderOrderButSavedPillsStayIndependent() {
+        let preferences = freshPreferences()
+        preferences.menuBarProviderOrder = [.claude, .codex]
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            StubProvider(id: $0, displayName: $0.displayName, snapshot: .pending(for: $0))
+        }, apiSpendProviders: [CountingSpendProvider(id: .claude), CountingSpendProvider(id: .codex)],
+            preferences: preferences)
+        store.moveProvider(.codex, to: .top)
+        #expect(store.providerOrder == [.codex, .claude])
+        #expect(store.registeredAPISpendProviderOrder == [.codex, .claude])
+        #expect(store.menuBarProviderOrder == [.claude, .codex])
+        #expect(store.companionCapture(enabled: true).widgetProviderSelection == ["codex", "claude"])
     }
 
     @Test func apiSpendProvidersOnlyFetchWhenEnabled() async {

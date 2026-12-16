@@ -35,6 +35,22 @@ struct PopoverView: View {
     /// Hosted sizing tests supply a fixed screen height.
     var visibleScreenHeightOverride: CGFloat? = nil
 
+    /// Offscreen bench injection; normal launches own their controller here.
+    var reorderDriver: ProviderReorderDrag? = nil
+    @State private var ownedProviderDrag = ProviderReorderDrag()
+    private var providerDrag: ProviderReorderDrag { reorderDriver ?? ownedProviderDrag }
+    @State private var replayOrder: [ProviderID]?
+    @State private var replayTask: Task<Void, Never>?
+    private var baseProviderOrder: [ProviderID] {
+        let live = store.providerOrder
+        guard let order = replayOrder ?? store.providerOrderBeforeSettingsChange else { return live }
+        return order.filter(live.contains) + live.filter { !order.contains($0) }
+    }
+
+    private var displayedProviderOrder: [ProviderID] {
+        providerDrag.projection?.order(among: baseProviderOrder) ?? baseProviderOrder
+    }
+
     @State private var popoverWindow: NSWindow?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -149,7 +165,7 @@ struct PopoverView: View {
             let _ = BenchCounters.hit("PopoverView.timeline")
             // KTD8 (default-login plan U7): the display list, so a remembered row joins
             // its provider's card, the row titles and the column plan.
-            let entriesByProvider = store.providerOrder.reduce(
+            let entriesByProvider = displayedProviderOrder.reduce(
                 into: [ProviderID: [ProviderAccountEntry]]()
             ) { entries, id in
                 entries[id] = Self.accountEntries(for: id, in: store)
@@ -162,11 +178,11 @@ struct PopoverView: View {
             // account order, flattened. Make Main promotes a row inside one provider and
             // leaves `providerOrder` untouched, so keying on the provider list alone would
             // miss the only reorder this surface can actually show.
-            let cardListIdentity = store.providerOrder.flatMap { id in
+            let cardListIdentity = displayedProviderOrder.flatMap { id in
                 (accountsByVisibleProvider[id] ?? []).map(\.key)
             }
             // R5: accounts in provider order, then Make Main order, then the spend card.
-            let columnSlots = store.providerOrder.flatMap { id in
+            let slotsForOrder: ([ProviderID]) -> [PopoverColumnSlot] = { order in order.flatMap { id in
                 ProviderCardView.columnSlots(
                     providerID: id,
                     entries: entriesByProvider[id] ?? [],
@@ -175,15 +191,19 @@ struct PopoverView: View {
                     showsCodexSparkCounters: store.showCodexSparkCountersInApp,
                     antigravityRowVisibility: store.antigravityRowVisibility
                 )
-            } + (store.apiSpendProviderOrder.isEmpty ? [] : [PopoverColumnSlot.spend])
-            let columnPlan = columns.drawnPlan(
-                for: columnSlots, allowsHorizontalExpansion: store.expandAccountsHorizontally,
+            } + (store.apiSpendProviderOrder.isEmpty ? [] : [PopoverColumnSlot.spend]) }
+            let sourceOrder = baseProviderOrder
+            let sourceAccountIdentity = sourceOrder.flatMap { id in (entriesByProvider[id] ?? []).map(\.account.key) }
+            let sourceSlots = slotsForOrder(sourceOrder)
+            let columnSlots = slotsForOrder(displayedProviderOrder)
+            let restingPlan = columns.drawnPlan(
+                for: sourceSlots, allowsHorizontalExpansion: store.expandAccountsHorizontally,
                 layout: store.accountLayout,
                 format: store.meterStyle.format,
                 // GF2: read once, on the first draw, and only for slots never measured.
                 estimatedHeights: {
                     Self.estimatedSlotHeights(
-                        providerOrder: store.providerOrder,
+                        providerOrder: displayedProviderOrder,
                         entriesByProvider: entriesByProvider,
                         spendProviders: store.apiSpendProviderOrder.count,
                         layout: store.accountLayout,
@@ -191,7 +211,18 @@ struct PopoverView: View {
                     )
                 }
             )
-            let fragments = PopoverCardFragment.fragments(slots: columnSlots, plan: columnPlan)
+            let columnPlan = providerDrag.projection.map {
+                if $0.retainsSourceSpace { return restingPlan }
+                return restingPlan.movingProvider($0.provider, to: $0.target.placement,
+                    in: sourceSlots.map(\.placeholderItem), destinationColumn: $0.target.column)
+            } ?? restingPlan
+            let fragments: [PopoverCardFragment] = {
+                if let projection = providerDrag.projection, !projection.landing {
+                    return PopoverCardFragment.draggingFragments(slots: sourceSlots,
+                        plan: restingPlan, projection: projection)
+                }
+                return PopoverCardFragment.fragments(slots: columnSlots, plan: columnPlan)
+            }()
             // CA-MB3: read once per pass; every card asks it which row feeds a pill.
             let menuBarSourceKeys = MenuBarPillSource.sourceKeys(
                 meters: store.menuBarMeters,
@@ -208,17 +239,17 @@ struct PopoverView: View {
             // while the cards below it jumped to their final places and overlapped it or left
             // a gap.
             let cardLayoutSignature = PopoverCardLayoutSignature(
-                freshness: store.providerOrder.flatMap { id in
+                freshness: displayedProviderOrder.flatMap { id in
                     (entriesByProvider[id] ?? []).map(\.snapshot.freshness)
                 },
-                sessions: store.providerOrder.flatMap { id in
+                sessions: displayedProviderOrder.flatMap { id in
                     (accountsByVisibleProvider[id] ?? []).map { providerCardSessionKey(SetupSessions.state(for: $0)) }
                 },
                 // A live poll can add or age out a meter row with freshness unchanged.
-                rows: store.providerOrder.flatMap { id in
+                rows: displayedProviderOrder.flatMap { id in
                     (entriesByProvider[id] ?? []).map { $0.snapshot.windows.map(\.kind) }
                 },
-                resetLines: store.providerOrder.reduce(0) { count, id in
+                resetLines: displayedProviderOrder.reduce(0) { count, id in
                     count + (entriesByProvider[id] ?? []).reduce(0) { sum, entry in
                         guard entry.isRemembered else { return sum }
                         return sum + entry.snapshot.windows.count { window in
@@ -240,10 +271,28 @@ struct PopoverView: View {
                 // height; below the cap the height tracks the measured stack, so the
                 // common case is untouched. Header and footer stay pinned.
                 ScrollView(.vertical) {
-                    PopoverColumnsLayout(columnCount: columnPlan.columnCount, metrics: columnMetrics) {
+                    ProviderReorderSurface(
+                        items: fragments.map { ProviderReorderItem(id: $0.id, providerID: $0.providerID, column: $0.column) },
+                        columnCount: columnPlan.columnCount, metrics: columnMetrics,
+                        name: { store.displayNames[$0] ?? $0.displayName },
+                        onMove: { id, target in
+                            // Recheck at the actual write, even if a source change's
+                            // onChange cancellation has not been delivered yet.
+                            guard store.providerOrder == sourceOrder,
+                                  store.providerOrder.flatMap({ Self.accountEntries(for: $0, in: store).map(\.account.key) }) == sourceAccountIdentity else { return }
+                            columns.moveProvider(id, to: target.placement,
+                                destinationColumn: target.column, slots: sourceSlots)
+                            store.moveProvider(id, to: target.placement, among: store.providerOrder)
+                        }, controller: providerDrag, validityIDs: sourceSlots.map(\.id)
+                    ) {
                         ForEach(Array(fragments.enumerated()), id: \.element.id) { index, fragment in
                             Group {
                                 if let id = fragment.providerID {
+                                    ProviderReorderCard(store: store, providerID: id, visible: store.providerOrder,
+                                        onMove: { moved, placement in
+                                            moveProviderFromMenu(moved, to: placement,
+                                                slots: sourceSlots, plan: restingPlan)
+                                        }) {
                                     cardFragment(
                                         fragment,
                                         providerID: id,
@@ -252,6 +301,7 @@ struct PopoverView: View {
                                         menuBarSourceKeys: menuBarSourceKeys,
                                         now: now
                                     )
+                                    }
                                     // CA-P8: where each card sits in the stack, so the header
                                     // knows when a setup card has scrolled out of view.
                                     .onGeometryChange(for: CGRect.self) {
@@ -272,7 +322,7 @@ struct PopoverView: View {
                                         .transition(.settingsReveal(reduceMotion: reduceMotion))
                                 }
                             }
-                            .layoutValue(key: PopoverColumn.self, value: fragment.column)
+                            .providerReorderItem(ProviderReorderItem(id: fragment.id, providerID: fragment.providerID, column: fragment.column))
                             // VoiceOver reads down the first column, then the second (R5).
                             .accessibilitySortPriority(Double(fragments.count - index))
                         }
@@ -359,7 +409,7 @@ struct PopoverView: View {
             .padding(tuning.values.shellMargin)
             // KTD4 / KTD5: pinned from the stored plan, never animated (R7).
             .frame(width: shellWidth(columns: columnPlan.columnCount))
-            .onChange(of: columnSlots, initial: true) { columns.update(slots: columnSlots) }
+            .onChange(of: sourceSlots, initial: true) { columns.update(slots: sourceSlots) }
             // KTD2: a layout change replans from the new layout's heights. It is made in
             // Settings, so the popover is closed and nothing animates (KTD5).
             .onChange(of: store.accountLayout, initial: true) { columns.setLayout(store.accountLayout) }
@@ -372,12 +422,27 @@ struct PopoverView: View {
             // shows the old one for a pass. So the next open's plan is made here, from the
             // heights just drawn, and the hidden window takes its width before it reappears.
             .onDisappear {
+                replayTask?.cancel()
+                replayOrder = nil
                 columns.popoverDidClose()
                 if let popoverWindow { planVerticalCardsHeight(under: popoverWindow) }
-                fitPopoverWindow(columns: columns.drawnPlan(for: columnSlots).columnCount)
+                fitPopoverWindow(columns: columns.drawnPlan(for: sourceSlots).columnCount)
             }
             // SQ1 / GF1: each open refits the reused window to the last ideal height.
-            .onAppear { if fitsMenuBarWindowHeight { heightFitter.scheduleFit() } }
+            .onAppear {
+                if fitsMenuBarWindowHeight { heightFitter.scheduleFit() }
+                guard let previous = store.consumeProviderOrderReplay() else { return }
+                guard !reduceMotion else { return }
+                replayOrder = previous
+                replayTask?.cancel()
+                replayTask = Task { @MainActor in
+                    // Give the saved starting arrangement its first frame, then consume
+                    // this one-shot replay. Closing cancels the pending flight.
+                    try? await Task.sleep(for: .milliseconds(35))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(HeadroomMotion.reorder) { replayOrder = nil }
+                }
+            }
             // One clean system surface: Liquid Glass on Tahoe, native material on Sequoia.
             // Both paths own their full background so no redundant material muddies the host.
             .modifier(PopoverSurfaceModifier(
@@ -395,6 +460,20 @@ struct PopoverView: View {
             .environment(\.headroomTuning, tuning.values)
             // D7/AE7 (OpenCode plan): the built-in OpenCode sign-in warning.
             .builtInSignInConfirmation()
+        }
+    }
+
+    private func moveProviderFromMenu(_ id: ProviderID, to placement: ProviderOrder.Placement,
+                                      slots: [PopoverColumnSlot], plan: AccountColumnsPlan) {
+        var order = ProviderOrder(builtIn: store.providerOrder)
+        guard order.move(id, to: placement) else { return }
+        providerDrag.cancel()
+        let destination = order.resolved.firstIndex(of: id) ?? 0
+        let left = slots.prefix(plan.splitIndex).compactMap(\.providerID)
+        let targetColumn = plan.columnCount == 2 && destination >= Set(left).count ? 1 : 0
+        withAnimation(HeadroomMotion.resolved(HeadroomMotion.reorder, .movement, reduceMotion: reduceMotion)) {
+            columns.moveProvider(id, to: placement, destinationColumn: targetColumn, slots: slots)
+            store.moveProvider(id, to: placement, among: store.providerOrder)
         }
     }
 

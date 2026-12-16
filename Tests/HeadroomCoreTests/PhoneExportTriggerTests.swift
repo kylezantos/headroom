@@ -160,6 +160,137 @@ struct PhoneExportTriggerTests {
         #expect(f.phone.last?.v3.widgetProviderSelection == ["claude"])
     }
 
+    @Test func reorderingProvidersExportsTheNewOrderOnce() async throws {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let widgets = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [
+                DemoUsageProvider(id: .claude, displayName: "Claude", snapshot: live(.claude, used: 30)),
+                DemoUsageProvider(id: .codex, displayName: "Codex", snapshot: live(.codex, used: 40)),
+            ],
+            preferences: preferences, accountRegistry: AccountRegistry(defaults: defaults),
+            accountStorage: DemoAccountStorage(), widgetExporter: widgets, phoneSyncExporter: phone)
+        await store.refreshAll()
+        #expect(store.providerOrder == [.claude, .codex])
+
+        let captures = phone.captures.count
+        let exports = widgets.exports.count
+        store.moveProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+        #expect(phone.last?.providerOrder == ["codex", "claude"])
+
+        // A drop that leaves the order as it was writes nothing.
+        store.moveProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+    }
+
+    @Test func addingAPillPublishesAChangedOrderOnce() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let before = phone.captures.count
+        store.addMenuBarProvider(.claude)
+        #expect(phone.captures.count == before + 1)
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+        store.addMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == before + 1) // Inclusion changes, order does not.
+        #expect(store.selectedMenuBarProviders == [.codex, .claude])
+    }
+
+    @Test func settingsChangesReplayOnceWithoutASecondCommitOrExport() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let before = phone.captures.count
+        store.moveProvider(.codex, to: .top, replayOnNextOpen: true)
+        #expect(store.providerOrderBeforeSettingsChange == [.claude, .codex])
+        #expect(phone.captures.count == before + 1)
+        #expect(store.consumeProviderOrderReplay() == [.claude, .codex])
+        #expect(store.consumeProviderOrderReplay() == nil)
+        #expect(phone.captures.count == before + 1)
+        store.resetProviderOrder(replayOnNextOpen: true)
+        store.moveProvider(.codex, to: .top, replayOnNextOpen: true)
+        #expect(store.providerOrderBeforeSettingsChange == nil) // Returned to the last drawn order.
+        store.moveProvider(.claude, to: .top) // Popover-origin changes do not queue a replay.
+        #expect(store.providerOrderBeforeSettingsChange == nil)
+    }
+
+    @Test func independentPillMovesPublishOnceWithoutReorderingPhoneCards() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        preferences.menuBarFillSource = .providers([.claude, .codex])
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let captures = phone.captures.count
+        store.moveMenuBarProvider(.claude, before: .codex)
+        #expect(phone.captures.count == captures)
+        #expect(preferences.menuBarProviderOrder.isEmpty)
+        store.moveMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(phone.last?.providerOrder == ["claude", "codex"])
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+        store.moveMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        store.moveProvider(.codex, to: .top)
+        #expect(phone.captures.count == captures + 2)
+        #expect(phone.last?.providerOrder == ["codex", "claude"])
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+    }
+
+    @Test func movesAndResetWriteAndPublishExactlyOnce() async {
+        let defaults = OrderCountingDefaults(suiteName: "headroom.order-writes.\(UUID().uuidString)")!
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let widgets = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [ProviderID.claude, .codex].map {
+                DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+            }, preferences: preferences, accountStorage: DemoAccountStorage(),
+            widgetExporter: widgets, phoneSyncExporter: phone)
+        await store.refreshAll()
+        let captures = phone.captures.count
+        let exports = widgets.exports.count
+        let writes = defaults.orderWrites
+        store.moveProvider(.codex, to: .top)
+        #expect(defaults.orderWrites == writes + 1)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+        #expect(store.hasCustomProviderOrder)
+        store.moveProvider(.codex, to: .top)
+        #expect(defaults.orderWrites == writes + 1)
+        #expect(phone.captures.count == captures + 1)
+        store.resetProviderOrder()
+        #expect(defaults.orderWrites == writes + 2)
+        #expect(phone.captures.count == captures + 2)
+        #expect(widgets.exports.count == exports + 2)
+        #expect(phone.last?.providerOrder == ["claude", "codex"])
+        #expect(!store.hasCustomProviderOrder)
+        #expect(defaults.object(forKey: "providerOrder") == nil)
+        store.resetProviderOrder()
+        #expect(defaults.orderWrites == writes + 2)
+        #expect(phone.captures.count == captures + 2)
+    }
+
     @Test func displaySettersExportANewDisplayBlock() async throws {
         let (f, _) = fixture()
         await f.store.refreshAll()
@@ -837,4 +968,22 @@ private final class EmailMutableProvider: UsageProvider, @unchecked Sendable {
 
     func set(_ snapshot: UsageSnapshot) { lock.withLock { self.snapshot = snapshot } }
     func fetchSnapshot() async -> UsageSnapshot { lock.withLock { snapshot } }
+}
+
+private final class OrderCountingDefaults: UserDefaults {
+    var orderWrites = 0
+    private var removing = false
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        if defaultName == "providerOrder", !removing { orderWrites += 1 }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        if defaultName == "providerOrder" { orderWrites += 1 }
+        // UserDefaults may route removal through set(nil); count that call only once.
+        removing = true
+        defer { removing = false }
+        super.removeObject(forKey: defaultName)
+    }
 }

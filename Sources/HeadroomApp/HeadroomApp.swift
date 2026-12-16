@@ -1279,8 +1279,8 @@ enum AppComposition {
     /// overwrite the user's real phone snapshot (R37, 2026-10-04 iPhone parity plan). The
     /// iPhone's own Explore Demo covers phone captures.
     @MainActor
-    private static func demoStore() -> UsageStore {
-        let prefs = launchPreferences
+    static func demoStore(defaults: UserDefaults? = nil) -> UsageStore {
+        let prefs = defaults.map(Preferences.init(defaults:)) ?? launchPreferences
         let meterStyle = demoMeterStyle()
         prefs.meterStyle = meterStyle
         prefs.accountTitleInk = demoAccountTitleInk()
@@ -1305,6 +1305,7 @@ enum AppComposition {
                 DemoSpendProvider(id: .codex, displayName: "OpenAI API", snapshot: DemoFixture.openAISpend),
             ],
             preferences: prefs,
+            persistsProviderOrder: false,
             defaultLoginRecords: DemoDefaultLoginRecordStore(),
             widgetExporter: widgetExporter()
         )
@@ -1391,6 +1392,7 @@ enum AppComposition {
             providers: providers,
             apiSpendProviders: spendProviders,
             preferences: prefs,
+            persistsProviderOrder: false,
             accounts: fixture.accounts,
             accountRegistry: registry,
             accountStorage: controller?.accountStorage ?? DemoAccountStorage(),

@@ -476,6 +476,272 @@ struct DirectSyncMacCoordinatorTests {
     }
 }
 
+// MARK: - Mirror mode suspends hosting (mirror plan U4: KTD5, R3, AE2)
+
+/// Counts writes to the saved "Share over Tailscale" choice. `set(Bool)` may route through
+/// `set(Any?)`, so a nested call is counted once.
+final class SharingWriteRecordingDefaults: UserDefaults {
+    private let lock = NSLock()
+    private var writes = 0
+    private var depth = 0
+
+    var directSyncEnabledWrites: Int { lock.withLock { writes } }
+
+    private func record(_ key: String, _ body: () -> Void) {
+        lock.withLock {
+            if depth == 0, key == "directSyncEnabled" { writes += 1 }
+            depth += 1
+        }
+        body()
+        lock.withLock { depth -= 1 }
+    }
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        record(defaultName) { super.set(value, forKey: defaultName) }
+    }
+
+    override func set(_ value: Bool, forKey defaultName: String) {
+        record(defaultName) { super.set(value, forKey: defaultName) }
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        record(defaultName) { super.removeObject(forKey: defaultName) }
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct DirectSyncMirrorSuspensionTests {
+    /// One launch: a store and a coordinator on shared defaults and a shared session file, so
+    /// a second `Launch` on the same `defaults` and `sessionsURL` poses a relaunch.
+    @MainActor
+    struct Launch {
+        let coordinator: DirectSyncCoordinator
+        let store: UsageStore
+
+        init(
+            defaults: SharingWriteRecordingDefaults, sessionsURL: URL,
+            tailscale: DirectSyncMacCoordinatorTests.FakeTailscaleClient
+        ) {
+            let preferences = Preferences(defaults: defaults)
+            coordinator = DirectSyncCoordinator(
+                preferences: preferences,
+                lineage: CompanionLineage(defaults: defaults),
+                authStore: DirectSyncAuthStore(fileURL: sessionsURL),
+                serverName: "Test Mac",
+                networkChanges: DirectSyncMacCoordinatorTests.QuietNetwork(),
+                networkChangeDebounce: .zero,
+                tailscale: tailscale.client,
+                listenPort: 0,
+                publishDelay: .milliseconds(20))
+            store = UsageStore(providers: [CountingProvider(id: .claude, displayName: "Claude")], preferences: preferences)
+            store.directSyncCoordinator = coordinator
+        }
+
+        func settle() async {
+            await waitUntil { !coordinator.isApplying }
+        }
+
+        /// What `bindDirectSyncMirror` and the launch in `AppComposition` do on a paired Mac.
+        func launchPaired() async {
+            store.enterMirrorMode()
+            await coordinator.startIfEnabled()
+            await settle()
+        }
+
+        func exitMirror() async {
+            let resume = store.exitMirrorMode()
+            await resume?.value
+            store.engine?.stop()
+            await settle()
+        }
+
+        func tearDown() async {
+            store.engine?.stop()
+            await coordinator.shutdown()
+        }
+    }
+
+    private static func waitUntil(_ condition: @MainActor () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Timed out waiting for condition")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async {
+        await Self.waitUntil(condition)
+    }
+
+    private func makeEnvironment() -> (SharingWriteRecordingDefaults, URL, () -> Void) {
+        let suite = "test.directSync.mirrorSuspension.\(UUID().uuidString)"
+        let defaults = SharingWriteRecordingDefaults(suiteName: suite)!
+        let sessionsURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("direct-sync-sessions-\(UUID().uuidString).json")
+        return (defaults, sessionsURL, {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: sessionsURL)
+        })
+    }
+
+    /// AE2: sharing on, enter, relaunch, exit. The saved choice is never written during the
+    /// session (the plan's Verification line) and the server starts on exit.
+    @Test func sharingOnSurvivesEnterRelaunchAndExitAndTheServerStartsOnExit() async {
+        let tailscale = DirectSyncMacCoordinatorTests.FakeTailscaleClient()
+        let (defaults, sessionsURL, cleanUp) = makeEnvironment()
+        defer { cleanUp() }
+
+        let first = Launch(defaults: defaults, sessionsURL: sessionsURL, tailscale: tailscale)
+        first.coordinator.isEnabled = true
+        await waitUntil { first.coordinator.serverState.isRunning && !first.coordinator.isApplying }
+        let writesBeforeSession = defaults.directSyncEnabledWrites
+
+        first.store.enterMirrorMode()
+        await first.settle()
+        #expect(first.coordinator.serverState == .stopped)
+        #expect(first.coordinator.isEnabled)
+        await first.tearDown()
+
+        let second = Launch(defaults: defaults, sessionsURL: sessionsURL, tailscale: tailscale)
+        #expect(second.coordinator.isEnabled)
+        await second.launchPaired()
+        #expect(second.coordinator.serverState == .stopped)
+        #expect(second.coordinator.isHostingSuspended)
+
+        await second.exitMirror()
+        await waitUntil { second.coordinator.serverState.isRunning && !second.coordinator.isApplying }
+        #expect(second.coordinator.isEnabled)
+        #expect(!second.coordinator.isHostingSuspended)
+        #expect(Preferences(defaults: defaults).directSyncEnabled)
+        #expect(defaults.directSyncEnabledWrites == writesBeforeSession)
+        await second.tearDown()
+    }
+
+    @Test func sharingOffEnterThenExitNeverStartsTheServer() async {
+        let tailscale = DirectSyncMacCoordinatorTests.FakeTailscaleClient()
+        let (defaults, sessionsURL, cleanUp) = makeEnvironment()
+        defer { cleanUp() }
+
+        let launch = Launch(defaults: defaults, sessionsURL: sessionsURL, tailscale: tailscale)
+        await launch.launchPaired()
+        #expect(launch.coordinator.serverState == .stopped)
+        await launch.exitMirror()
+        try? await Task.sleep(for: .milliseconds(50))
+        await launch.settle()
+
+        #expect(launch.coordinator.serverState == .stopped)
+        #expect(launch.coordinator.serverForTesting == nil)
+        #expect(!launch.coordinator.isEnabled)
+        #expect(tailscale.enableCount == 0)
+        #expect(defaults.directSyncEnabledWrites == 0)
+        await launch.tearDown()
+    }
+
+    /// R3: nothing is served while mirroring, from the moment of entry: no forced publish, no
+    /// receipt, no listener, no endpoints, and Headroom's own Serve route is removed.
+    @Test func enteringMirrorModeServesNothingAndRemovesHeadroomsServeRoute() async {
+        let tailscale = DirectSyncMacCoordinatorTests.FakeTailscaleClient()
+        let (defaults, sessionsURL, cleanUp) = makeEnvironment()
+        defer { cleanUp() }
+
+        let launch = Launch(defaults: defaults, sessionsURL: sessionsURL, tailscale: tailscale)
+        launch.coordinator.bind(
+            captureProvider: { CompanionPublisherTests.capture() },
+            checkNowHandler: { _ in DirectSyncCheckNowResponse(accepted: false, receipt: nil) })
+        launch.coordinator.tailscaleServeEnabled = true
+        launch.coordinator.isEnabled = true
+        await waitUntil { launch.coordinator.serverState.isRunning && !launch.coordinator.isApplying }
+        #expect(tailscale.enableCount == 1)
+
+        launch.store.enterMirrorMode()
+        #expect(launch.coordinator.publishForced(CompanionPublisherTests.capture(), answering: { _ in [] }) == nil)
+        await launch.settle()
+
+        #expect(launch.coordinator.serverState == .stopped)
+        #expect(launch.coordinator.serverForTesting == nil)
+        #expect(launch.coordinator.advertisedEndpoints.isEmpty)
+        #expect(tailscale.disableCount == 1)
+        #expect(launch.coordinator.tailscaleServeEnabled)
+        await launch.tearDown()
+    }
+
+    @Test func aPairedDevicesStoredSessionSurvivesAMirrorSession() async {
+        let tailscale = DirectSyncMacCoordinatorTests.FakeTailscaleClient()
+        let (defaults, sessionsURL, cleanUp) = makeEnvironment()
+        defer { cleanUp() }
+
+        let first = Launch(defaults: defaults, sessionsURL: sessionsURL, tailscale: tailscale)
+        first.coordinator.isEnabled = true
+        await waitUntil { first.coordinator.serverState.isRunning && !first.coordinator.isApplying }
+        let grant = first.coordinator.mintPairingGrant()
+        guard case .success(let token, _) = first.coordinator.authStore.exchange(
+            code: grant.code, peerKey: "127.0.0.1", deviceID: "iphone-1",
+            deviceName: "iPhone", deviceModel: "iPhone")
+        else {
+            Issue.record("Expected pairing to succeed")
+            return
+        }
+
+        first.store.enterMirrorMode()
+        await first.settle()
+        #expect(first.coordinator.authStore.pairedDevices().map(\.deviceID) == ["iphone-1"])
+        await first.tearDown()
+
+        let second = Launch(defaults: defaults, sessionsURL: sessionsURL, tailscale: tailscale)
+        await second.launchPaired()
+        await second.exitMirror()
+        await waitUntil { second.coordinator.serverState.isRunning && !second.coordinator.isApplying }
+
+        #expect(second.coordinator.pairedDevices.map(\.deviceID) == ["iphone-1"])
+        #expect(second.coordinator.authStore.authenticate(bearerToken: token)?.deviceID == "iphone-1")
+        await second.tearDown()
+    }
+
+    /// One serialized apply: whatever the order of quick changes, the last state wins and the
+    /// Serve route count matches it.
+    @Test func aQuickEnterThenExitLeavesOneConsistentServerState() async {
+        let tailscale = DirectSyncMacCoordinatorTests.FakeTailscaleClient()
+        let (defaults, sessionsURL, cleanUp) = makeEnvironment()
+        defer { cleanUp() }
+
+        let launch = Launch(defaults: defaults, sessionsURL: sessionsURL, tailscale: tailscale)
+        launch.coordinator.tailscaleServeEnabled = true
+        launch.coordinator.isEnabled = true
+        await waitUntil { launch.coordinator.serverState.isRunning && !launch.coordinator.isApplying }
+        let firstServer = launch.coordinator.serverForTesting
+
+        tailscale.holdDisable()
+        launch.store.enterMirrorMode()
+        await waitUntil { tailscale.waitingCount == 1 }
+        let resume = launch.store.exitMirrorMode()
+        tailscale.releaseDisable()
+        await resume?.value
+        launch.store.engine?.stop()
+        await launch.settle()
+
+        #expect(launch.coordinator.serverState.isRunning)
+        #expect(launch.coordinator.serverForTesting != nil)
+        #expect(launch.coordinator.serverForTesting !== firstServer)
+        #expect(!launch.coordinator.advertisedEndpoints.isEmpty)
+        #expect(tailscale.enableCount - tailscale.disableCount == 1)
+
+        launch.store.enterMirrorMode()
+        _ = launch.store.exitMirrorMode()
+        launch.store.engine?.stop()
+        launch.store.enterMirrorMode()
+        await launch.settle()
+        #expect(launch.coordinator.serverState == .stopped)
+        #expect(launch.coordinator.serverForTesting == nil)
+        #expect(tailscale.enableCount == tailscale.disableCount)
+        #expect(defaults.directSyncEnabledWrites == 1)
+        await launch.tearDown()
+    }
+}
+
 /// Holds a loopback TCP port with a plain BSD socket (no address reuse), so a listener asked
 /// for the same port fails to start.
 private final class PortBlocker {

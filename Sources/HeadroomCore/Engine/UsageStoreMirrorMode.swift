@@ -67,20 +67,19 @@ extension UsageStore {
         enterMirrorMode()
     }
 
-    /// Mirror KTD2, KTD3, KTD8: from here on nothing local runs or waits. The mode generation
-    /// moves first, so a probe still in flight finishes unmerged; the phone publisher pauses
-    /// with its pending capture dropped (nothing reaches iCloud); then the engine stops,
+    /// Mirror KTD2, KTD3, KTD5, KTD8: from here on nothing local runs or waits. The mode
+    /// generation moves first, so a probe still in flight finishes unmerged; the phone
+    /// publisher pauses with its pending capture dropped (nothing reaches iCloud); Direct Sync
+    /// hosting is suspended without touching the saved sharing choice; then the engine stops,
     /// queued user work is withdrawn and Refresh ends, and every open sign-in handoff gets
     /// Stop Waiting. Entering again while mirroring changes nothing local.
     func enterMirrorMode() {
         let leavesLocalMode = runsLocalWork
         setOperatingMode(.mirroring)
         phoneSyncExporter?.pause()
+        directSyncCoordinator?.isHostingSuspended = true
         engine?.stop()
         engine = nil
-        if let coordinator = directSyncCoordinator, coordinator.isEnabled {
-            coordinator.isEnabled = false
-        }
         if leavesLocalMode {
             mirrorRevocationNotice = nil
             endLocalUserWorkForMirrorEntry()
@@ -106,7 +105,8 @@ extension UsageStore {
 
     /// Mirror KTD10: exit is local first, in this order: the mode turns local, the host's
     /// content leaves every surface, the phone publisher resumes (KTD3: its first write
-    /// follows the launch refresh's first merge), then the launch path runs (one full
+    /// follows the launch refresh's first merge), Direct Sync hosting follows the saved
+    /// sharing choice again (KTD5), then the launch path runs (one full
     /// refresh, then the engine) without waiting for the popover. Kept local readings read
     /// as last known until that refresh lands. Returns the launch-path task; nil when not
     /// mirroring.
@@ -122,6 +122,7 @@ extension UsageStore {
         mirroredRouteKind = nil
         mirroredConnectionState = directSyncMirrorManager?.state ?? .unpaired
         phoneSyncExporter?.resume()
+        directSyncCoordinator?.isHostingSuspended = false
         if case .revoked(let hostName) = reason {
             mirrorRevocationNotice = MirrorRevocationNotice(hostName: hostName)
         }

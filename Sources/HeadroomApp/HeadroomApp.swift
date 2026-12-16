@@ -1262,12 +1262,14 @@ enum AppComposition {
                     CompanionSyncObservers.checkNow?.receiveDirectRequest(request)
                         ?? DirectSyncCheckNowResponse(accepted: false, receipt: nil)
                 })
-            if directSyncMirrorManager?.isPaired != true {
-                Task { await directSync.startIfEnabled() }
-            }
         }
         if let mirror = directSyncMirrorManager {
             store.bindDirectSyncMirror(mirror)
+        }
+        // Mirror KTD5: a paired launch entered mirror mode in the bind above, which suspends
+        // hosting, so this starts nothing then and a later exit starts the server.
+        if let directSync = directSyncCoordinator {
+            Task { await directSync.startIfEnabled() }
         }
         return store
     }

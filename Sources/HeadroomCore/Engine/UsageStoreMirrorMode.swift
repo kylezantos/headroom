@@ -24,47 +24,63 @@ public struct MirrorRevocationNotice: Equatable, Sendable {
 /// probes, touching local credentials, or publishing back to iCloud / Direct Sync.
 @MainActor
 extension UsageStore {
-    /// Attaches a `MacDirectSyncMirrorManager` and subscribes to its pairing, snapshot, and
+    /// Attaches a `MacDirectSyncMirrorManager` and subscribes to its connection, snapshot and
     /// check-now receipt streams. Call once during app composition before `start()`.
     public func bindDirectSyncMirror(_ manager: MacDirectSyncMirrorManager) {
         directSyncMirrorManager = manager
-        syncMirrorMetadata(from: manager)
+        showMirrorConnection(manager.connection)
 
-        manager.onPairingChanged = { [weak self, weak manager] paired in
-            guard let self, let manager else { return }
-            // Read before the metadata sync: a revoked pairing has already lost its profile.
-            let hostName = self.mirroredMacName ?? manager.pairedMacName
-            self.syncMirrorMetadata(from: manager)
-            if paired {
-                self.enterMirrorMode(from: manager)
-            } else {
-                // R9: only a pairing change ends mirror mode; an unreachable host never
-                // reaches this callback.
-                self.exitMirrorMode(manager.state == .revoked ? .revoked(hostName: hostName) : .stopMirroring)
-            }
+        manager.onConnectionChanged = { [weak self] connection in
+            self?.receiveMirrorConnection(connection)
         }
-        manager.onSnapshotIngested = { [weak self, weak manager] resolved in
-            guard let self, let manager else { return }
-            self.syncMirrorMetadata(from: manager)
-            self.applyMirroredSnapshot(resolved)
+        manager.onSnapshotIngested = { [weak self] resolved in
+            self?.applyMirroredSnapshot(resolved)
         }
-        manager.onCheckNowReceipt = { [weak self, weak manager] receipt in
-            guard let self, let manager else { return }
-            self.syncMirrorMetadata(from: manager)
-            self.receiveMirroredCheckNowReceipt(receipt)
+        manager.onCheckNowReceipt = { [weak self] receipt in
+            self?.receiveMirroredCheckNowReceipt(receipt)
         }
 
         if manager.isPaired {
-            enterMirrorMode(from: manager)
+            enterMirrorMode()
             if let cached = manager.lastSnapshot {
                 applyMirroredSnapshot(cached)
             }
         }
     }
 
-    func enterMirrorMode(from manager: MacDirectSyncMirrorManager) {
-        syncMirrorMetadata(from: manager)
-        enterMirrorMode()
+    /// Mirror KTD11: the manager's one connection callback. A pairing enters mirror mode, a
+    /// different host replaces the previous one's content before its own first snapshot, and
+    /// only an ended pairing exits (R9: an unreachable host, or a different Mac answering at
+    /// its address, stays paired).
+    func receiveMirrorConnection(_ connection: MacMirrorConnection) {
+        let previous = mirrorConnection
+        showMirrorConnection(connection)
+        if connection.isPaired {
+            if !isMirroring {
+                enterMirrorMode()
+            } else if let previousHost = previous.hostSourceID, previousHost != connection.hostSourceID {
+                leavePreviousMirroredHost()
+            }
+        } else if isMirroring {
+            exitMirrorMode(connection.state == .revoked ? .revoked(hostName: previous.hostName) : .stopMirroring)
+        }
+    }
+
+    /// Writes only what changed, so a repeated state invalidates no view.
+    private func showMirrorConnection(_ connection: MacMirrorConnection) {
+        mirrorConnection = connection
+        if mirroredMacName != connection.hostName { mirroredMacName = connection.hostName }
+        if mirroredRouteKind != connection.routeKind { mirroredRouteKind = connection.routeKind }
+        if mirroredConnectionState != connection.state { mirroredConnectionState = connection.state }
+    }
+
+    /// Mirror KTD11, R7: nothing of the previous host stays on any surface: its readings, its
+    /// pending Refresh request and the Refresh state go before the new host's first snapshot.
+    private func leavePreviousMirroredHost() {
+        clearMirroredRefreshRequest()
+        if isRefreshing { isRefreshing = false }
+        clearMirroredContent()
+        exportWidgetSnapshot()
     }
 
     /// Mirror KTD2, KTD3, KTD5, KTD8: from here on nothing local runs or waits. The mode
@@ -219,10 +235,8 @@ extension UsageStore {
         case .pending:
             return
         case .rereadOnly:
-            Task { [weak self, weak manager] in
-                guard let manager else { return }
-                _ = await manager.fetchSnapshotNow()
-                self?.syncMirrorMetadata(from: manager)
+            Task { [weak manager] in
+                _ = await manager?.fetchSnapshotNow()
             }
         case .requested(let state, _):
             let requestID = state.requestID
@@ -230,7 +244,6 @@ extension UsageStore {
                 guard let manager else { return }
                 let response = await manager.triggerDirectCheckNow(requestID: requestID)
                 guard let self else { return }
-                self.syncMirrorMetadata(from: manager)
                 self.mirroredRefreshSendDidReturn(response, requestID: requestID)
                 if response?.accepted == false {
                     _ = await manager.fetchSnapshotNow()
@@ -322,12 +335,6 @@ extension UsageStore {
         mirrorRefreshCeilingTask?.cancel()
         mirrorRefreshCeilingTask = nil
         mirrorRefreshRequest = nil
-    }
-
-    func syncMirrorMetadata(from manager: MacDirectSyncMirrorManager) {
-        mirroredMacName = manager.pairedMacName
-        mirroredRouteKind = manager.activeRouteKind
-        mirroredConnectionState = manager.state
     }
 }
 #endif

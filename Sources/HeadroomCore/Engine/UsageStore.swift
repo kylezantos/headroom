@@ -309,6 +309,9 @@ public final class UsageStore {
     public internal(set) var mirroredMacName: String?
     public internal(set) var mirroredRouteKind: DirectSyncRouteKind?
     public internal(set) var mirroredConnectionState: MacDirectSyncMirrorState = .unpaired
+    /// Mirror KTD11: the last connection the manager published, to tell a host switch and a
+    /// revocation's host name from the next one.
+    @ObservationIgnored var mirrorConnection: MacMirrorConnection = .unpaired
     /// Mirror KTD9: this Mac's one outstanding Refresh request to the host, run on the
     /// phone's `CheckNowMachine`. While mirroring it is the only writer of `isRefreshing`.
     @ObservationIgnored var mirrorRefreshRequest: CheckNowRequestState?
@@ -617,7 +620,7 @@ public final class UsageStore {
         #if os(macOS)
         if isMirroring || directSyncMirrorManager?.isPaired == true {
             if let manager = directSyncMirrorManager {
-                enterMirrorMode(from: manager)
+                enterMirrorMode()
                 manager.startObserving()
             }
             return

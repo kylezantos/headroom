@@ -1817,7 +1817,12 @@ enum AppComposition {
 
     @MainActor private static func makeDirectSyncMirrorManager() -> MacDirectSyncMirrorManager? {
         guard !usesInertPhoneSync() else { return nil }
-        return MacDirectSyncMirrorManager(defaults: launchDefaults)
+        // Mirror R8: the lineage this Mac publishes and hosts under, read without creating one
+        // (a Mac that never shared cannot be the host a link points at).
+        let ownLineage = CompanionLineage(defaults: launchDefaults)
+        return MacDirectSyncMirrorManager(
+            defaults: launchDefaults,
+            ownSourceID: { ownLineage.hasLineage ? ownLineage.sourceID : nil })
     }
 
     /// U16 (KTD19) adds the CloudKit reminder poster here. It implements

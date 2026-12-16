@@ -481,14 +481,12 @@ struct DirectSyncMirrorSettingsSection: View {
         let linkOrHost = hostOrLinkInput
         let code = codeInput
         Task {
-            do {
+            do throws(MacMirrorPairingError) {
                 try await manager.pair(linkOrHost: linkOrHost, code: code)
                 hostOrLinkInput = ""
                 codeInput = ""
-            } catch let error as DirectSyncClientError {
-                errorMessage = error.userMessage
             } catch {
-                errorMessage = "Couldn’t pair with that Mac. Check the address, code, and Tailscale connection."
+                errorMessage = error.userMessage
             }
             isPairing = false
         }

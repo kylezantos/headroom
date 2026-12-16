@@ -384,6 +384,363 @@ struct MacDirectSyncMirrorTests {
         #expect(tokenStore.loadToken() == .notFound)
     }
 
+    // MARK: - Pairing lifecycle (mirror plan U7, KTD11)
+
+    /// A loopback host Mac: a real Direct Sync server with a Claude reading at `percent`.
+    @MainActor
+    private final class LoopbackHost {
+        let sourceID: String
+        let name: String
+        let authStore = DirectSyncAuthStore()
+        let server: DirectSyncServer
+        let port: UInt16
+
+        init(name: String, sourceID: String = UUID().uuidString.lowercased(), percent: Double?) async throws {
+            self.name = name
+            self.sourceID = sourceID
+            let id = sourceID
+            server = DirectSyncServer(
+                sourceID: sourceID, authStore: authStore,
+                policy: DirectSyncServer.Policy(allowLAN: true, serverName: name, macAppVersion: "1.9 (53)"),
+                onCheckNow: { request in
+                    let receipt = try? CompanionReceipt(
+                        sourceID: id, state: .running, requestIDs: [request.requestID], total: 1, completed: 0)
+                    return DirectSyncCheckNowResponse(accepted: true, receipt: receipt)
+                })
+            port = try await server.start(port: 0)
+            if let percent { try publish(percent: percent, generation: 1) }
+        }
+
+        func publish(percent: Double, generation: Int64) throws {
+            server.publishSnapshot(try MacDirectSyncMirrorTests.bundle(
+                sourceID: sourceID, name: name, percent: percent, generation: generation))
+        }
+
+        /// Opens a pairing grant; `code` overrides the grant's own code (a wrong code).
+        func link(code: String? = nil) -> String {
+            let grant = authStore.mintPairingGrant()
+            return DirectSyncPairingURL.buildPairingURL(
+                host: "http://127.0.0.1:\(port)", code: code ?? grant.formattedCode)
+        }
+
+        var pairedDeviceCount: Int { authStore.pairedDevices().count }
+    }
+
+    nonisolated static func bundle(
+        sourceID: String, name: String, percent: Double, generation: Int64
+    ) throws -> DirectSyncSnapshotBundle {
+        let now = Date()
+        let stamp = try #require(CompanionWireDate(date: now))
+        let reset = try #require(CompanionWireDate(date: now.addingTimeInterval(7200)))
+        let main = try CompanionAccountSummary(
+            id: AccountID.primary.raw, title: "\(name) Claude", planName: "Max", freshness: .live,
+            capturedAt: stamp,
+            windows: [
+                CompanionSlimWindow(
+                    kind: .fiveHour, percentRemaining: percent, utilization: 100 - percent,
+                    resetKind: .scheduled, resetDeadline: reset)
+            ])
+        let capture = CompanionPublishCapture(
+            generation: generation, generatedAt: stamp, status: .enabled,
+            providers: [
+                CompanionCapturedProvider(
+                    providerID: ProviderID.claude.raw, mode: .subscription, mainAccount: main,
+                    extraAccounts: [], apiSpend: nil, effectiveIntervalSeconds: 300)
+            ],
+            providerOrder: [ProviderID.claude.raw], spendOrder: [], chosenIntervalSeconds: 300,
+            display: CompanionDisplayBlock(), v3: WidgetSnapshotEnvelope.disabled(generatedAt: now))
+        return try CompanionPublishImage.losslessDirectBundle(
+            capture: capture, sourceID: sourceID, serverName: name, macAppVersion: "1.9 (53)")
+    }
+
+    /// A travel Mac: a store with no local providers bound to a real manager.
+    @MainActor
+    private final class TravelMac {
+        let suite = "headroom.u7.travel.\(UUID().uuidString)"
+        let defaults: UserDefaults
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-u7-\(UUID().uuidString)", isDirectory: true)
+        let tokenStore = InMemoryTokenStore()
+        let store: UsageStore
+        let manager: MacDirectSyncMirrorManager
+
+        init(ownSourceID: String? = nil, profile: DirectSyncPairedProfile? = nil, token: String? = nil) {
+            defaults = UserDefaults(suiteName: suite)!
+            if let profile { DirectSyncProfileStore(defaults: defaults).save(profile) }
+            if let token { tokenStore.saveToken(token) }
+            store = UsageStore(providers: [], preferences: Preferences(defaults: defaults))
+            manager = MacDirectSyncMirrorManager(
+                defaults: defaults, tokenStore: tokenStore, cacheDirectory: directory,
+                deviceNameProvider: { "Travel Mac" }, ownSourceID: { ownSourceID })
+            store.bindDirectSyncMirror(manager)
+        }
+
+        var percent: Double? { store.snapshot(for: .claude).windows.first?.percentRemaining }
+
+        func tearDown() {
+            manager.stopObserving()
+            store.engine?.stop()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    @MainActor
+    private static func settle(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<100 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return condition()
+    }
+
+    private final class IngestProbe {
+        var hostName: String?
+        var hadPreviousRows = false
+        var wasRefreshing = false
+        var hadPendingRequest = false
+        var hadPreviousReceipt = false
+        var recorded = false
+    }
+
+    /// The unit's Verification line: pair X, re-pair to Y, then Y revokes, against two real
+    /// loopback servers. Nothing of X is on the store when Y's first snapshot arrives, and X
+    /// is told this Mac left.
+    @Test("Pair, re-pair to a second host and revoke, against two loopback servers")
+    @MainActor
+    func pairRePairAndRevokeAgainstTwoServers() async throws {
+        let x = try await LoopbackHost(name: "Studio Mac", percent: 64)
+        let y = try await LoopbackHost(name: "Office Mac", percent: 30)
+        defer { x.server.stop(); y.server.stop() }
+        let travel = TravelMac()
+        defer { travel.tearDown() }
+
+        try await travel.manager.pair(linkOrHost: x.link())
+        #expect(travel.store.isMirroring)
+        #expect(travel.store.mirroredMacName == "Studio Mac")
+        #expect(travel.percent == 64)
+        #expect(x.pairedDeviceCount == 1)
+
+        // X's receipt and a Refresh of this Mac's own waiting on X.
+        _ = await travel.manager.triggerDirectCheckNow()
+        #expect(travel.manager.lastCheckNowReceipt != nil)
+        guard case .requested = travel.store.beginMirroredRefresh(requestID: UUID().uuidString.lowercased()) else {
+            Issue.record("expected a new request"); return
+        }
+        #expect(travel.store.isRefreshing)
+
+        let probe = IngestProbe()
+        let forward = travel.manager.onSnapshotIngested
+        travel.manager.onSnapshotIngested = { [store = travel.store, manager = travel.manager] resolved in
+            if !probe.recorded, resolved.content?.sourceID == y.sourceID {
+                probe.recorded = true
+                probe.hostName = store.mirroredMacName
+                probe.hadPreviousRows = !store.mirroredState.snapshots.isEmpty
+                probe.wasRefreshing = store.isRefreshing
+                probe.hadPendingRequest = store.mirrorRefreshRequest != nil
+                probe.hadPreviousReceipt = manager.lastCheckNowReceipt != nil
+            }
+            forward?(resolved)
+        }
+
+        try await travel.manager.pair(linkOrHost: y.link())
+        #expect(probe.recorded)
+        #expect(probe.hostName == "Office Mac")
+        #expect(!probe.hadPreviousRows, "no row from the previous host before the new host's first snapshot")
+        #expect(!probe.wasRefreshing)
+        #expect(!probe.hadPendingRequest)
+        #expect(!probe.hadPreviousReceipt)
+        #expect(travel.store.isMirroring)
+        #expect(travel.store.mirroredMacName == "Office Mac")
+        #expect(travel.percent == 30)
+        #expect(travel.manager.profile?.sourceID == y.sourceID)
+        #expect(await Self.settle { x.pairedDeviceCount == 0 }, "the previous host is told, best effort")
+        #expect(y.pairedDeviceCount == 1)
+
+        // A 401 on a route that proves Y's identity again ends mirror mode with a notice.
+        let device = try #require(y.authStore.pairedDevices().first)
+        y.authStore.revokeDevice(deviceID: device.deviceID)
+        _ = await travel.manager.checkMacNow()
+        #expect(!travel.store.isMirroring)
+        #expect(travel.store.mirrorRevocationNotice == MirrorRevocationNotice(hostName: "Office Mac"))
+        #expect(travel.tokenStore.loadToken() == .notFound)
+    }
+
+    /// Covers AE7. A failed pairing with Y leaves X's profile, token and live stream as they were.
+    @Test("Mirroring X, a failed pairing with Y leaves X's profile, token and stream intact")
+    @MainActor
+    func aFailedPairingLeavesTheCurrentPairingIntact() async throws {
+        let x = try await LoopbackHost(name: "Studio Mac", percent: 64)
+        let y = try await LoopbackHost(name: "Office Mac", percent: 30)
+        defer { x.server.stop(); y.server.stop() }
+        let travel = TravelMac()
+        defer { travel.tearDown() }
+
+        try await travel.manager.pair(linkOrHost: x.link())
+        let profile = travel.manager.profile
+        let token = travel.tokenStore.loadToken()
+        #expect(travel.percent == 64)
+
+        do {
+            try await travel.manager.pair(linkOrHost: y.link(code: "AAAA-BBBB"))
+            Issue.record("expected the pairing to fail")
+        } catch {
+            #expect(error == .client(.invalidCode))
+        }
+        #expect(!travel.manager.isExchangingPairing)
+        #expect(travel.manager.profile == profile)
+        #expect(travel.tokenStore.loadToken() == token)
+        #expect(travel.store.isMirroring)
+        #expect(travel.store.mirroredMacName == "Studio Mac")
+        #expect(travel.manager.lastErrorMessage == nil, "the failure is reported once, by the throw")
+
+        // The stream to X still runs: a new reading on X reaches the store with no fetch.
+        try x.publish(percent: 50, generation: 2)
+        #expect(await Self.settle { travel.percent == 50 })
+        #expect(x.pairedDeviceCount == 1)
+    }
+
+    /// R8: the exchange with this Mac's own server succeeds, so the session it issued is
+    /// disconnected again and nothing changes here.
+    @Test("Pairing with this Mac's own lineage is refused and the mode stays local")
+    @MainActor
+    func pairingWithItselfIsRefused() async throws {
+        let ownSourceID = UUID().uuidString.lowercased()
+        let me = try await LoopbackHost(name: "This Mac", sourceID: ownSourceID, percent: 64)
+        defer { me.server.stop() }
+        let travel = TravelMac(ownSourceID: ownSourceID)
+        defer { travel.tearDown() }
+
+        do {
+            try await travel.manager.pair(linkOrHost: me.link())
+            Issue.record("expected a refusal")
+        } catch {
+            #expect(error == .thisMac)
+            #expect(!error.userMessage.contains("iPhone"))
+        }
+        #expect(!travel.store.isMirroring)
+        #expect(travel.store.operatingMode == .local)
+        #expect(travel.manager.profile == nil)
+        #expect(!travel.manager.isPaired)
+        #expect(travel.tokenStore.loadToken() == .notFound)
+        #expect(await Self.settle { me.pairedDeviceCount == 0 })
+    }
+
+    /// R19: an unbundled build shares the Application Support token file but not the
+    /// defaults domain, so a token with no profile may be another build's live pairing.
+    @Test("A mirror token with no stored pairing is still present after the manager starts")
+    @MainActor
+    func anOrphanTokenIsLeftAlone() async throws {
+        let travel = TravelMac(token: "another-builds-token")
+        defer { travel.tearDown() }
+        travel.manager.startObserving()
+        _ = await travel.manager.checkMacNow()
+        _ = await travel.manager.fetchSnapshotNow()
+        #expect(travel.tokenStore.loadToken() == .found("another-builds-token"))
+        #expect(!travel.manager.isPaired)
+        #expect(!travel.store.isMirroring)
+    }
+
+    nonisolated static let restoredHostSourceID = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+
+    private static func restoredProfile(port: UInt16) -> DirectSyncPairedProfile {
+        DirectSyncPairedProfile(
+            sourceID: restoredHostSourceID, deviceID: "travel-mac", serverName: "Studio Mac",
+            endpoints: [DirectSyncEndpoint(kind: .lanIP, baseURL: "http://127.0.0.1:\(port)")],
+            lastRouteKind: .lanIP)
+    }
+
+    /// R9, KTD11: the manager's state reaches the store through its one callback, with no
+    /// snapshot carrying it.
+    @Test("A connection-state change with no new snapshot reaches the store")
+    @MainActor
+    func aConnectionChangeWithNoSnapshotReachesTheStore() async throws {
+        let travel = TravelMac(profile: Self.restoredProfile(port: 9), token: "mirror-token")
+        defer { travel.tearDown() }
+        #expect(travel.store.isMirroring)
+        #expect(travel.store.mirroredConnectionState == .live(.lanIP))
+
+        #expect(await travel.manager.checkMacNow() == false)
+        #expect(travel.manager.state == .offline)
+        #expect(travel.store.mirroredConnectionState == .offline)
+        #expect(travel.store.mirroredMacName == "Studio Mac")
+        #expect(travel.store.isMirroring, "an unreachable host never ends mirror mode")
+    }
+
+    @Test("A host whose source ID changed is reported as a different Mac and mirror mode stays")
+    @MainActor
+    func aDifferentMacAtTheAddressKeepsMirrorMode() async throws {
+        let stranger = StubHost(environmentSourceIDs: ["0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"])
+        let port = try await stranger.start()
+        defer { stranger.stop() }
+        let travel = TravelMac(profile: Self.restoredProfile(port: port), token: "mirror-token")
+        defer { travel.tearDown() }
+
+        #expect(await travel.manager.checkMacNow() == false)
+        #expect(travel.manager.state == .differentMac)
+        #expect(travel.store.mirroredConnectionState == .differentMac)
+        #expect(travel.manager.lastErrorMessage?.contains("different Mac") == true)
+        #expect(travel.store.isMirroring)
+        #expect(travel.store.mirrorRevocationNotice == nil)
+        #expect(travel.tokenStore.loadToken() == .found("mirror-token"))
+        #expect(!stranger.sawAuthorization)
+    }
+
+    @Test("A 401 on an unverified plain-HTTP route does not end mirror mode")
+    @MainActor
+    func anUnverifiedUnauthorizedKeepsMirrorMode() async throws {
+        // Proves the paired identity once, answers 401, then fails the re-check.
+        let impostor = StubHost(environmentSourceIDs: [Self.restoredHostSourceID, "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"])
+        let port = try await impostor.start()
+        defer { impostor.stop() }
+        let travel = TravelMac(profile: Self.restoredProfile(port: port), token: "mirror-token")
+        defer { travel.tearDown() }
+
+        #expect(await travel.manager.checkMacNow() == false)
+        #expect(impostor.sawAuthorization)
+        #expect(travel.store.isMirroring)
+        #expect(travel.manager.isPaired)
+        #expect(travel.store.mirrorRevocationNotice == nil)
+        #expect(travel.tokenStore.loadToken() == .found("mirror-token"))
+    }
+
+    @Test("A 401 on a verified route ends mirror mode with a notice naming the host")
+    @MainActor
+    func aVerifiedUnauthorizedExits() async throws {
+        let host = StubHost(environmentSourceIDs: [Self.restoredHostSourceID])
+        let port = try await host.start()
+        defer { host.stop() }
+        let travel = TravelMac(profile: Self.restoredProfile(port: port), token: "mirror-token")
+        defer { travel.tearDown() }
+
+        #expect(await travel.manager.checkMacNow() == false)
+        #expect(travel.manager.state == .revoked)
+        #expect(!travel.store.isMirroring)
+        #expect(travel.store.mirrorRevocationNotice == MirrorRevocationNotice(hostName: "Studio Mac"))
+        #expect(travel.tokenStore.loadToken() == .notFound)
+        #expect(travel.manager.lastErrorMessage?.contains("iPhone") == false)
+    }
+
+    @Test("Mac wording for Direct Sync errors never names the iPhone; the phone's is unchanged")
+    func macErrorWordingNeverSaysIPhone() {
+        let errors: [DirectSyncClientError] = [
+            .invalidURL, .incompatibleProtocol(9), .unauthorized, .pairingClosed, .pairingExpired,
+            .invalidCode, .rateLimited(retryAfterSeconds: 5), .rateLimited(retryAfterSeconds: nil),
+            .funnelForbidden, .snapshotUnavailable, .httpError(statusCode: 503, code: "too_many_streams"),
+            .httpError(statusCode: 400, code: "bad_request"), .httpError(statusCode: 500, code: nil),
+            .pairingKeyNotSaved, .localNetworkDenied, .unreachable("x"),
+        ]
+        for error in errors {
+            let mac = error.userMessage(on: .mac)
+            #expect(!mac.contains("iPhone"), "\(error): \(mac)")
+            #expect(!mac.contains("iOS"), "\(error): \(mac)")
+            #expect(error.userMessage(on: .phone) == error.userMessage)
+            #expect(MacMirrorPairingError.client(error).userMessage == mac)
+        }
+        #expect(DirectSyncClientError.unauthorized.userMessage
+            == "This iPhone is no longer paired with your Mac. Pair again to resume syncing.")
+    }
+
     @Test("DirectSyncFileTokenStore persists and deletes with 0600 permissions")
     func fileTokenStoreRoundTrips() throws {
         let dir = FileManager.default.temporaryDirectory

@@ -10,6 +10,9 @@ public enum MacDirectSyncMirrorState: Equatable, Sendable {
     case reconnecting
     case offline
     case revoked
+    /// Mirror KTD11: another Headroom Mac now answers at the host's address. The pairing stays,
+    /// so mirror mode stays; it reconnects when the host answers again.
+    case differentMac
 
     public var settingsLabel: String {
         switch self {
@@ -18,6 +21,7 @@ public enum MacDirectSyncMirrorState: Equatable, Sendable {
         case .reconnecting: "Checking Mac…"
         case .offline: "Mac unreachable"
         case .revoked: "Unpaired on host Mac"
+        case .differentMac: "A different Mac answered"
         }
     }
 
@@ -27,8 +31,44 @@ public enum MacDirectSyncMirrorState: Equatable, Sendable {
         case .reconnecting: "Reconnecting"
         case .offline: "Offline"
         case .revoked: "Unpaired"
-        case .unpaired: nil
+        case .unpaired, .differentMac: nil
         }
+    }
+}
+
+/// Mirror KTD11, R17: the one error a failed pairing reports. The current pairing, if any,
+/// is untouched.
+public enum MacMirrorPairingError: Error, Equatable, Sendable {
+    /// Demo, harness and test sessions never pair.
+    case unavailable
+    /// Another exchange is still running.
+    case exchangeInProgress
+    /// R8: the link's host is this Mac.
+    case thisMac
+    case client(DirectSyncClientError)
+
+    public var userMessage: String {
+        switch self {
+        case .unavailable: "Mirroring another Mac is inactive in demo or test sessions."
+        case .exchangeInProgress: "Headroom is already pairing with a Mac. Try again when it finishes."
+        case .thisMac: "That pairing link is for this Mac. Open Pair Device on the Mac you want to mirror."
+        case .client(let error): error.userMessage(on: .mac)
+        }
+    }
+}
+
+/// Mirror KTD11: what the store shows about the pairing. The manager publishes it through
+/// `onConnectionChanged` whenever it changes, snapshot or not.
+public struct MacMirrorConnection: Equatable, Sendable {
+    public var state: MacDirectSyncMirrorState
+    public var hostSourceID: String?
+    public var hostName: String?
+    public var routeKind: DirectSyncRouteKind?
+
+    public static let unpaired = MacMirrorConnection(state: .unpaired, hostSourceID: nil, hostName: nil, routeKind: nil)
+
+    public var isPaired: Bool {
+        hostSourceID != nil && state != .unpaired && state != .revoked
     }
 }
 
@@ -41,10 +81,17 @@ public enum MacDirectSyncMirrorState: Equatable, Sendable {
 @MainActor
 @Observable
 public final class MacDirectSyncMirrorManager {
-    public private(set) var profile: DirectSyncPairedProfile?
-    public private(set) var state: MacDirectSyncMirrorState = .unpaired
+    public private(set) var profile: DirectSyncPairedProfile? {
+        didSet { connectionDidChange() }
+    }
+    public private(set) var state: MacDirectSyncMirrorState = .unpaired {
+        didSet { connectionDidChange() }
+    }
     public private(set) var lastErrorMessage: String?
     public private(set) var isCheckingMac = false
+    /// Mirror KTD11: a pairing exchange is running. The current pairing and its stream stay
+    /// as they are until it succeeds.
+    public private(set) var isExchangingPairing = false
     public private(set) var lastSnapshot: CompanionResolvedSnapshot?
     public private(set) var lastCheckNowReceipt: CompanionReceipt?
 
@@ -52,8 +99,9 @@ public final class MacDirectSyncMirrorManager {
     @ObservationIgnored public var onSnapshotIngested: ((CompanionResolvedSnapshot) -> Void)?
     /// Called whenever a live check-now receipt arrives over HTTP or SSE.
     @ObservationIgnored public var onCheckNowReceipt: ((CompanionReceipt) -> Void)?
-    /// Called whenever mirror pairing is established or cleared (including 401 revocation).
-    @ObservationIgnored public var onPairingChanged: ((Bool) -> Void)?
+    /// Mirror KTD11: the one channel for pairing and connection changes (paired, host
+    /// switched, unpaired, revoked, reachability), each published once with its final value.
+    @ObservationIgnored public var onConnectionChanged: ((MacMirrorConnection) -> Void)?
 
     @ObservationIgnored private let client: DirectSyncClient
     @ObservationIgnored private let tokenStore: any DirectSyncTokenStoring
@@ -63,6 +111,9 @@ public final class MacDirectSyncMirrorManager {
     @ObservationIgnored private let deviceNameProvider: @Sendable () -> String
     @ObservationIgnored private let networkConditions: MacNetworkConditionsBox
     @ObservationIgnored private let isInert: Bool
+    @ObservationIgnored private let ownSourceID: @Sendable () -> String?
+    @ObservationIgnored private var connectionBatchDepth = 0
+    @ObservationIgnored private var publishedConnection: MacMirrorConnection?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var isObserving = false
@@ -73,12 +124,14 @@ public final class MacDirectSyncMirrorManager {
         cacheDirectory: URL = MacDirectSyncMirrorManager.defaultCacheDirectory(),
         deviceNameProvider: @escaping @Sendable () -> String = { DirectSyncCoordinator.systemComputerName() ?? "Mac" },
         isInert: Bool = false,
+        ownSourceID: @escaping @Sendable () -> String? = { nil },
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.defaults = defaults
         self.tokenStore = tokenStore
         self.deviceNameProvider = deviceNameProvider
         self.isInert = isInert
+        self.ownSourceID = ownSourceID
 
         let profileStore = DirectSyncProfileStore(defaults: defaults)
         self.profileStore = profileStore
@@ -111,10 +164,10 @@ public final class MacDirectSyncMirrorManager {
         case .clearPairing:
             snapshotStore.clearAll()
             self.state = .unpaired
-        case .removeOrphanToken:
-            tokenStore.deleteToken()
-            self.state = .unpaired
-        case .unpaired:
+        case .removeOrphanToken, .unpaired:
+            // Mirror R19: a token with no profile is left alone. An unbundled build shares
+            // the Application Support token file but not this defaults domain, so it may be
+            // another build's live pairing.
             self.state = .unpaired
         }
         installPathMonitorIfNeeded()
@@ -134,6 +187,12 @@ public final class MacDirectSyncMirrorManager {
 
     public var pairedMacName: String? {
         profile?.serverName
+    }
+
+    public var connection: MacMirrorConnection {
+        MacMirrorConnection(
+            state: state, hostSourceID: profile?.sourceID, hostName: profile?.serverName,
+            routeKind: activeRouteKind)
     }
 
     public var activeRouteLabel: String? {
@@ -178,7 +237,7 @@ public final class MacDirectSyncMirrorManager {
     /// Gently kicks a snapshot fetch / reconnect when the user opens the menu bar popover.
     public func refreshOnPopoverOpen() {
         guard !isInert, isPaired else { return }
-        if state == .offline || state == .reconnecting || streamTask == nil {
+        if state == .offline || state == .reconnecting || state == .differentMac || streamTask == nil {
             startStreamLoop()
         }
     }
@@ -187,32 +246,50 @@ public final class MacDirectSyncMirrorManager {
 
     /// Pairs from either a pasted pairing link (`headroom://pair?...`, `https://...#token=...`)
     /// or separate host + code inputs.
-    public func pair(linkOrHost: String, code: String = "") async throws {
+    public func pair(linkOrHost: String, code: String = "") async throws(MacMirrorPairingError) {
         let parsed = DirectSyncPairingURL.parse(linkOrHost)
         let effectiveHost = parsed.host.isEmpty ? linkOrHost.trimmingCharacters(in: .whitespacesAndNewlines) : parsed.host
         let effectiveCode = code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? parsed.code : code
         try await pair(hostInput: effectiveHost, code: effectiveCode)
     }
 
-    public func pair(hostInput: String, code: String) async throws {
-        guard !isInert else {
-            throw DirectSyncClientError.unreachable("Pairing is disabled in demo or test sessions.")
+    /// Mirror KTD11: a new pairing does not disturb the current one until it succeeds. The
+    /// exchange runs beside the live stream; a failure throws one error and leaves the
+    /// profile, token and stream as they were. On success with a different host, everything
+    /// of the previous host is cleared before the new host's first snapshot, then the
+    /// previous host is told best effort.
+    public func pair(hostInput: String, code: String) async throws(MacMirrorPairingError) {
+        guard !isInert else { throw .unavailable }
+        guard !isExchangingPairing else { throw .exchangeInProgress }
+        isExchangingPairing = true
+        defer { isExchangingPairing = false }
+
+        let response: DirectSyncPairExchangeResponse
+        let pairedEndpoint: DirectSyncEndpoint
+        do {
+            (response, pairedEndpoint) = try await client.pair(
+                hostInput: hostInput,
+                code: code,
+                deviceID: CheckNowDeviceIdentity.deviceUUID(in: defaults),
+                deviceName: deviceNameProvider(),
+                deviceModel: "Mac")
+        } catch let error as DirectSyncClientError {
+            throw .client(error)
+        } catch {
+            throw .client(.unreachable(error.localizedDescription))
         }
-        streamTask?.cancel()
-        streamTask = nil
 
-        let deviceID = CheckNowDeviceIdentity.deviceUUID(in: defaults)
-        let deviceName = deviceNameProvider()
+        // R8: this Mac's own server issued the session; hand it back and change nothing.
+        if let own = ownSourceID(), response.sourceID == own {
+            await client.disconnect(
+                endpoints: [pairedEndpoint], bearerToken: response.accessToken, pairedSourceID: response.sourceID)
+            throw .thisMac
+        }
 
-        let (response, pairedEndpoint) = try await client.pair(
-            hostInput: hostInput,
-            code: code,
-            deviceID: deviceID,
-            deviceName: deviceName,
-            deviceModel: "Mac")
-
+        let previous = profile
+        let previousToken = tokenStore.loadToken().token
         guard tokenStore.saveToken(response.accessToken) else {
-            throw DirectSyncClientError.pairingKeyNotSaved
+            throw .client(.pairingKeyNotSaved)
         }
 
         var newProfile = DirectSyncPairedProfile(
@@ -227,15 +304,36 @@ public final class MacDirectSyncMirrorManager {
             pairingEndpoint: pairedEndpoint)
         newProfile.applyAdvertisedEndpoints(response.advertisedEndpoints, connectedThrough: pairedEndpoint)
 
-        profileStore.save(newProfile)
-        profile = newProfile
-        lastErrorMessage = nil
-        state = .live(pairedEndpoint.kind)
+        // The previous host's stream must not write its name or routes into the new profile.
+        streamTask?.cancel()
+        streamTask = nil
+        // Re-pairing the same host replaced its session in the exchange; only a different
+        // host leaves content and a session behind.
+        let leftHost = previous.flatMap { $0.sourceID == response.sourceID ? nil : $0 }
+        changingConnection {
+            if leftHost != nil {
+                snapshotStore.clearAll()
+                lastSnapshot = nil
+                lastCheckNowReceipt = nil
+            }
+            profileStore.save(newProfile)
+            profile = newProfile
+            lastErrorMessage = nil
+            state = .live(pairedEndpoint.kind)
+        }
         isObserving = true
-        onPairingChanged?(true)
 
         _ = await fetchSnapshotNow()
         startStreamLoop()
+
+        if let leftHost, let previousToken {
+            let client = client
+            Task {
+                await client.disconnect(
+                    endpoints: leftHost.orderedCandidateEndpoints, bearerToken: previousToken,
+                    pairedSourceID: leftHost.sourceID)
+            }
+        }
     }
 
     public func unpair() async {
@@ -246,7 +344,6 @@ public final class MacDirectSyncMirrorManager {
         let previous = profile
         let token = tokenStore.loadToken().token
         wipeLocalPairing(nextState: .unpaired)
-        onPairingChanged?(false)
         // Mirror KTD10: the Mac is local before the host is told, best effort.
         if let previous, let token {
             await client.disconnect(
@@ -393,7 +490,10 @@ public final class MacDirectSyncMirrorManager {
 
                 if Task.isCancelled || !self.isObserving || !self.isPaired { break }
                 let base = retry.streamEnded()
-                self.state = retry.showsOffline ? .offline : .reconnecting
+                // A different Mac at the address stays named until the host answers again.
+                if self.state != .differentMac {
+                    self.state = retry.showsOffline ? .offline : .reconnecting
+                }
                 let jitter = Double.random(in: 0...(base * 0.25))
                 try? await Task.sleep(for: .seconds(base + jitter))
             }
@@ -447,14 +547,20 @@ public final class MacDirectSyncMirrorManager {
         guard profile?.sourceID == sourceID else { return }
         switch error {
         case .unauthorized:
+            // The client confirmed the 401 on a route that proved the host's identity.
+            lastErrorMessage = error.userMessage(on: .mac)
             wipeLocalPairing(nextState: .revoked)
-            lastErrorMessage = "This Mac is no longer paired with the host Mac. Pair again to resume mirroring."
-            onPairingChanged?(false)
+        case DirectSyncClient.otherMacAnswered:
+            lastErrorMessage = Self.differentMacMessage
+            state = .differentMac
         default:
+            lastErrorMessage = error.userMessage(on: .mac)
             state = .offline
-            lastErrorMessage = error.userMessage
         }
     }
+
+    static let differentMacMessage =
+        "A different Mac answered at the host Mac’s address. Headroom keeps the last reading and reconnects when the host Mac answers."
 
     private func currentToken() -> String? {
         let lookup = tokenStore.loadToken()
@@ -466,23 +572,39 @@ public final class MacDirectSyncMirrorManager {
             return nil
         case .clearPairing:
             wipeLocalPairing(nextState: .unpaired)
-            onPairingChanged?(false)
             return nil
-        case .removeOrphanToken:
-            tokenStore.deleteToken()
-            return nil
-        case .unpaired:
+        case .removeOrphanToken, .unpaired:
+            // Mirror R19: never delete a token this manager has no profile for.
             return nil
         }
     }
 
     private func wipeLocalPairing(nextState: MacDirectSyncMirrorState) {
-        tokenStore.deleteToken()
-        snapshotStore.clearAll()
-        profile = nil
-        lastSnapshot = nil
-        lastCheckNowReceipt = nil
-        state = nextState
+        changingConnection {
+            tokenStore.deleteToken()
+            snapshotStore.clearAll()
+            profile = nil
+            lastSnapshot = nil
+            lastCheckNowReceipt = nil
+            state = nextState
+        }
+    }
+
+    /// Mirror KTD11: several fields of one change publish once, with their final value, so the
+    /// store never sees a half-made pairing (a profile gone while the state still reads live).
+    private func changingConnection(_ body: () -> Void) {
+        connectionBatchDepth += 1
+        body()
+        connectionBatchDepth -= 1
+        connectionDidChange()
+    }
+
+    private func connectionDidChange() {
+        guard connectionBatchDepth == 0 else { return }
+        let current = connection
+        guard current != publishedConnection else { return }
+        publishedConnection = current
+        onConnectionChanged?(current)
     }
 
     private func installPathMonitorIfNeeded() {
@@ -494,7 +616,7 @@ public final class MacDirectSyncMirrorManager {
             guard path.status == .satisfied else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.isObserving, self.isPaired else { return }
-                if self.state == .offline || self.state == .reconnecting {
+                if self.state == .offline || self.state == .reconnecting || self.state == .differentMac {
                     self.startStreamLoop()
                 }
             }

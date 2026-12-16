@@ -788,6 +788,7 @@ struct PopoverView: View {
         case .reconnecting: "Checking \(host)…"
         case .offline: "\(host) unreachable"
         case .revoked: "Unpaired on \(host)"
+        case .differentMac: "A different Mac answered"
         case .unpaired: host
         }
         return Text(text)

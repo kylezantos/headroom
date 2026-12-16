@@ -788,16 +788,7 @@ struct PopoverView: View {
     }
 
     private var mirrorHeaderStatus: some View {
-        let host = store.mirroredMacName ?? "Mac"
-        let text: String = switch store.mirroredConnectionState {
-        case .live(let route): "\(host) · \(route.shortLabel)"
-        case .reconnecting: "Checking \(host)…"
-        case .offline: "\(host) unreachable"
-        case .revoked: "Unpaired on \(host)"
-        case .differentMac: "A different Mac answered"
-        case .unpaired: host
-        }
-        return Text(text)
+        Text(MirrorCopy.connectionState(store.mirroredConnectionState, hostName: store.mirroredMacName))
             .font(.system(size: 11))
             .foregroundStyle(ProviderStyle.shellStatusInk(scheme: colorScheme))
             .lineLimit(1)

@@ -943,6 +943,19 @@ struct WidgetsSettingsPane: View {
 /// provider's on/off switch now rides its own group header in `AccountsSettingsTile`,
 /// next to the accounts it governs, and its two display preferences moved to Appearance
 /// in U3.
+/// Mirror R21: while mirroring, account add, remove, rename and Make Main (remembered rows
+/// included), every "…" menu and the provider switches give way to one notice. The host's
+/// accounts are managed on the host.
+enum AccountsPaneContent: Equatable {
+    case mirroring(String)
+    case accounts
+
+    @MainActor
+    static func resolve(_ store: UsageStore) -> AccountsPaneContent {
+        store.isMirroring ? .mirroring(SettingsCopy.mirroringAccounts(hostName: store.mirroredMacName)) : .accounts
+    }
+}
+
 struct AccountsSettingsPane: View {
     let store: UsageStore
     let duplicateLoginLabels: [AccountKey: String]
@@ -951,14 +964,14 @@ struct AccountsSettingsPane: View {
     var body: some View {
         let _ = BenchCounters.hit("AccountsSettingsPane")
         SettingsPaneScaffold(SettingsPane.accounts.label) {
-            if store.isMirroring {
-                SettingsTile("Mirroring another Mac") {
+            switch AccountsPaneContent.resolve(store) {
+            case .mirroring(let notice):
+                SettingsTile(SettingsCopy.mirroringTileTitle) {
                     VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
-                        SettingsHelpText(
-                            text: "Showing accounts from \(store.mirroredMacName ?? "your main Mac") over Tailscale. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone.")
+                        SettingsHelpText(text: notice)
                     }
                 }
-            } else {
+            case .accounts:
                 AccountsSettingsTile(
                     store: store,
                     duplicateLoginLabels: duplicateLoginLabels,
@@ -991,10 +1004,9 @@ struct APISpendSettingsPane: View {
         let _ = BenchCounters.hit("APISpendSettingsPane")
         SettingsPaneScaffold(SettingsPane.apiSpend.label) {
             if store.isMirroring {
-                SettingsTile("Mirroring another Mac") {
+                SettingsTile(SettingsCopy.mirroringTileTitle) {
                     VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
-                        SettingsHelpText(
-                            text: "Showing API spend from \(store.mirroredMacName ?? "your main Mac") over Tailscale. Manage API keys on that Mac, or stop mirroring in Widgets & iPhone.")
+                        SettingsHelpText(text: SettingsCopy.mirroringAPISpend(hostName: store.mirroredMacName))
                     }
                 }
             } else {

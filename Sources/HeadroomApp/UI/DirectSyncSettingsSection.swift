@@ -376,6 +376,28 @@ enum DirectSyncQRCode {
     }
 }
 
+/// Mirror R6, R17 (U10): the tile's one message line. A revocation sets both the store's
+/// notice and the manager's error; the notice speaks for both, so dismissing it leaves no
+/// second copy of the same why. A newer pairing attempt's own error wins.
+enum MirrorTileMessage: Equatable {
+    case none
+    case error(String)
+    case revocation(String)
+
+    static func resolve(
+        localError: String?,
+        linkFailure: String?,
+        managerError: String?,
+        managerState: MacDirectSyncMirrorState,
+        notice: MirrorRevocationNotice?
+    ) -> MirrorTileMessage {
+        if let message = localError ?? linkFailure, !message.isEmpty { return .error(message) }
+        if let notice { return .revocation(MirrorCopy.revocationNotice(hostName: notice.hostName)) }
+        guard managerState != .revoked, let managerError, !managerError.isEmpty else { return .none }
+        return .error(managerError)
+    }
+}
+
 /// Pure Mirror Mode client section in Settings › Widgets & iPhone.
 /// Lets a secondary or travel Mac mirror every provider, account, and API spend row from a host
 /// Mac over Tailscale without signing into any local CLIs or copying credentials.
@@ -404,7 +426,7 @@ struct DirectSyncMirrorSettingsSection: View {
                         Text(profile.serverName)
                             .font(.system(size: 13, weight: .semibold))
                         Spacer(minLength: 8)
-                        Text(manager.state.settingsLabel)
+                        Text(MirrorCopy.connectionState(manager.state, hostName: profile.serverName))
                             .font(SettingsType.help)
                             .foregroundStyle(.secondary)
                     }
@@ -415,9 +437,7 @@ struct DirectSyncMirrorSettingsSection: View {
                         SettingsHelpText(text: "Mirroring all accounts and usage from this Mac over Tailscale. No local sign-ins are used.")
                     }
                     // R17: a failed link keeps the current pairing; its one error shows here.
-                    if let message = pairingLinks.failureMessage ?? manager.lastErrorMessage, !message.isEmpty {
-                        SettingsHelpText(text: message)
-                    }
+                    messageLine(manager, localError: nil)
                 }
 
                 HStack(spacing: SettingsMetrics.withinGroup) {
@@ -457,11 +477,30 @@ struct DirectSyncMirrorSettingsSection: View {
                     }
                 }
 
-                if let message = errorMessage ?? pairingLinks.failureMessage ?? manager.lastErrorMessage,
-                   !message.isEmpty
-                {
-                    SettingsHelpText(text: message)
-                }
+                messageLine(manager, localError: errorMessage)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func messageLine(_ manager: MacDirectSyncMirrorManager, localError: String?) -> some View {
+        switch MirrorTileMessage.resolve(
+            localError: localError,
+            linkFailure: pairingLinks.failureMessage,
+            managerError: manager.lastErrorMessage,
+            managerState: manager.state,
+            notice: store.mirrorRevocationNotice
+        ) {
+        case .none:
+            EmptyView()
+        case .error(let message):
+            SettingsHelpText(text: message)
+        case .revocation(let message):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                SettingsHelpText(text: message)
+                Spacer(minLength: 8)
+                Button("Dismiss") { store.dismissMirrorRevocationNotice() }
+                    .controlSize(.small)
             }
         }
     }

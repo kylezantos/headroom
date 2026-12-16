@@ -14,17 +14,6 @@ public enum MacDirectSyncMirrorState: Equatable, Sendable {
     /// so mirror mode stays; it reconnects when the host answers again.
     case differentMac
 
-    public var settingsLabel: String {
-        switch self {
-        case .unpaired: "Not paired"
-        case .live(let route): "Live · \(route.shortLabel)"
-        case .reconnecting: "Checking Mac…"
-        case .offline: "Mac unreachable"
-        case .revoked: "Unpaired on host Mac"
-        case .differentMac: "A different Mac answered"
-        }
-    }
-
     public var popoverBadgeLabel: String? {
         switch self {
         case .live(let route): route.shortLabel

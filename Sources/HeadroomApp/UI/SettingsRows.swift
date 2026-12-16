@@ -284,6 +284,19 @@ enum SettingsCopy {
 
     /// KTD11: upstream's logout asks in Terminal which login to remove and removes only that one.
     static let opencodeBuiltInResetWarning = "OpenCode asks in Terminal which login to sign out, then signs in to Console again. This changes the default OpenCode setup on this Mac, which Terminal normally uses too. Only the login you pick is removed. To track a different Console account instead, add it as a separate account."
+
+    /// Mirror R26: the Accounts and API Spend panes' one tile while mirroring.
+    static let mirroringTileTitle = "Mirroring another Mac"
+
+    static func mirroringAccounts(hostName: String?) -> String {
+        "Showing accounts from \(mirroredHost(hostName)) over Tailscale. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone."
+    }
+
+    static func mirroringAPISpend(hostName: String?) -> String {
+        "Showing API spend from \(mirroredHost(hostName)) over Tailscale. Manage API keys on that Mac, or stop mirroring in Widgets & iPhone."
+    }
+
+    private static func mirroredHost(_ hostName: String?) -> String { hostName ?? "your main Mac" }
 }
 
 /// One material for every section: the popover's card language — `RaisedTile` at

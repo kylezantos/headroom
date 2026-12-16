@@ -104,6 +104,13 @@ public enum AccountRemovalResult: Sendable, Equatable {
     case notAllowed
 }
 
+/// Mirror KTD1: what this Mac's store is doing. `local` reads its own providers;
+/// `mirroring` shows another Mac's readings and runs no local provider work.
+public enum UsageStoreOperatingMode: Sendable, Equatable {
+    case local
+    case mirroring
+}
+
 /// The observable view model the UI and menu bar label bind to (U6). `@MainActor`
 /// and `@Observable`: snapshots are published on the main actor; providers are
 /// fetched concurrently off-main (KTD10). Per-provider isolation — one provider's
@@ -287,16 +294,24 @@ public final class UsageStore {
     #if os(macOS)
     @ObservationIgnored public var directSyncCoordinator: DirectSyncCoordinator?
     @ObservationIgnored public var directSyncMirrorManager: MacDirectSyncMirrorManager?
-    public internal(set) var isMirroring = false
     public internal(set) var mirroredState: MirroredUsageState = .empty
     public internal(set) var mirroredMacName: String?
     public internal(set) var mirroredRouteKind: DirectSyncRouteKind?
     public internal(set) var mirroredConnectionState: MacDirectSyncMirrorState = .unpaired
     @ObservationIgnored var mirrorRefreshTimeoutTask: Task<Void, Never>?
     @ObservationIgnored var pendingMirrorRefreshRequestID: String?
-    #else
-    public internal(set) var isMirroring = false
     #endif
+    /// Mirror KTD1: the one operating mode. Display readers follow it; the engine list,
+    /// account state and every local probe stay this Mac's own. Changed only through
+    /// `setOperatingMode(_:)`, so the mode generation moves with it.
+    public private(set) var operatingMode: UsageStoreOperatingMode = .local
+    /// Mirror KTD2: bumped on every mode change. A probe or spend fetch that started under
+    /// an older generation is discarded unmerged, even after a mirror session has ended.
+    @ObservationIgnored private(set) var modeGeneration: UInt64 = 0
+    /// Derived read for views.
+    public var isMirroring: Bool { operatingMode == .mirroring }
+    /// Mirror KTD2: the one predicate every point where local work executes checks.
+    var runsLocalWork: Bool { operatingMode == .local }
     /// Test seam for the per-account setup-session overlay (KTD10). Nil reads the
     /// attached coordinator.
     @ObservationIgnored var companionSessionLookup: (@MainActor (AccountKey) -> CompanionSessionInput?)?
@@ -593,6 +608,8 @@ public final class UsageStore {
         isStarting = true
         defer { isStarting = false }
         await refreshAll()
+        // Mirror KTD2: the mode can change while the launch refresh runs.
+        guard runsLocalWork, engine == nil else { return }
         // KTD6: the loop sleeps until the earliest due account in an idle lane (each
         // account phased toward its own reset, R2M3 carried per account) and a tick only
         // dispatches; the lanes drain in their own tasks and re-arm the sleep at pass end.
@@ -1155,7 +1172,9 @@ public final class UsageStore {
     /// pill shows its provider's main account, so its liquid sloshes exactly while that
     /// number is being fetched, whether a timer or the user asked for it.
     public var menuBarUpdatingProviders: Set<ProviderID> {
-        Set(probingAccounts.compactMap { key in
+        // Mirror KTD1: a local probe still finishing never sloshes a host reading's pill.
+        guard runsLocalWork else { return [] }
+        return Set(probingAccounts.compactMap { key in
             primaryKey(for: key.providerID) == key ? key.providerID : nil
         })
     }
@@ -1164,9 +1183,10 @@ public final class UsageStore {
     /// account (labels are hidden then), "Claude Work" once it has several.
     public func refreshReceiptTitle(for key: AccountKey) -> String {
         // KTD8: titled the way the popover titles its rows, remembered rows included.
-        let accounts = displayAccounts(for: key.providerID).map(\.account)
+        let projection = displayProjection(for: key.providerID)
+        let accounts = projection.accounts
         // U10: a merged built-in's probe lands under the row that shows it.
-        let shown = displayMergeMaps[key.providerID]?[key] ?? key
+        let shown = projection.mergeMap[key] ?? key
         return RefreshReceiptPresentation.title(
             providerName: displayNames[key.providerID] ?? key.providerID.raw,
             accountTitle: accounts.first(where: { $0.key == shown }).map { desktopAccountName(for: $0) },
@@ -1225,6 +1245,7 @@ public final class UsageStore {
     /// refresh, so five triggers in a row (or a phone joining the launch refresh) run one
     /// probe round.
     public func refreshAll(origin: UserRefreshOrigin = .fullRefresh) async {
+        guard runsLocalWork else { return }
         guard origin == .fullRefresh else {
             await performRefreshAll(origin: origin)
             return
@@ -1247,6 +1268,8 @@ public final class UsageStore {
     }
 
     private func performRefreshAll(origin: UserRefreshOrigin) async {
+        guard runsLocalWork else { return }
+        let generation = modeGeneration
         if origin != .setupCheck { visibleRefreshOperationDepth += 1 }
         defer {
             if origin != .setupCheck {
@@ -1270,13 +1293,16 @@ public final class UsageStore {
         // own; the refresh's single export below still follows every lane going idle.
         fullRefreshDepth -= 1
         await scheduler.waitUntilLanesIdle()
-        await refreshAPISpend(exportAfter: false)
+        // Mirror KTD2: a refresh the mode change overtook fetches no spend and exports
+        // nothing; whatever it merged before the change was already exported per merge.
+        if modeGeneration == generation { await refreshAPISpend(exportAfter: false) }
         if origin == .fullRefresh {
             fullRefreshOperationDepth -= 1
             fullRefreshInFlight = fullRefreshOperationDepth > 0
         }
         apiSpendUserRefreshDepth -= 1
         recomputeRefreshing()
+        guard modeGeneration == generation else { return }
         refreshPollCadences()
         exportWidgetSnapshot()
         exportPhoneSyncSnapshot()
@@ -1348,6 +1374,7 @@ public final class UsageStore {
     /// KTD2: spend controls keep working while a CLI lane drains; only a spend fetch
     /// already in flight coalesces the click.
     public func refreshAPISpendOnly() async {
+        guard runsLocalWork else { return }
         if apiSpendInFlight { return }
         apiSpendInFlight = true
         visibleRefreshOperationDepth += 1
@@ -1406,6 +1433,7 @@ public final class UsageStore {
     }
 
     private func refreshAPISpend(exportAfter: Bool = true) async {
+        let generation = modeGeneration
         let spendPeriod = preferences.apiSpendPeriod
         let spendResults = await withTaskGroup(of: (ProviderID, APISpendSnapshot).self) { group in
             for provider in apiSpendProviders {
@@ -1427,6 +1455,8 @@ public final class UsageStore {
             }
             return acc
         }
+        // Mirror KTD2: a fetch the mode change overtook is discarded unmerged.
+        guard modeGeneration == generation else { return }
         for (id, fresh) in spendResults { mergeSpend(id: id, fresh: fresh) }
         if exportAfter {
             exportWidgetSnapshot()
@@ -1457,9 +1487,17 @@ public final class UsageStore {
     }
 
     private func acceptsResult(for key: AccountKey, attachmentGeneration: UInt64?) -> Bool {
-        accounts(for: key.providerID).contains(where: { $0.key == key })
+        runsLocalWork
+            && accounts(for: key.providerID).contains(where: { $0.key == key })
             && !removingAccounts.contains(key)
-            && attachmentGeneration == attachmentGenerations[key, default: 0]
+            && attachmentGeneration == attachmentToken(for: key)
+    }
+
+    /// What a probe records when it starts and its merge must still match: the row's
+    /// attach/detach epoch plus the mode generation (mirror KTD2). Both counters only ever
+    /// increase, so the sum is unchanged exactly when neither changed.
+    func attachmentToken(for key: AccountKey) -> UInt64 {
+        attachmentGenerations[key, default: 0] &+ modeGeneration
     }
 
     @discardableResult
@@ -1524,7 +1562,7 @@ public final class UsageStore {
             ),
             bankedResetsEnabled: bankedResetNotificationsEnabled
         )
-        let generation = attachmentGenerations[key, default: 0]
+        let generation = attachmentToken(for: key)
         notificationCoordinator.receive(snapshot, for: key, context: context, now: now()) { [weak self] in
             self?.acceptsResult(for: key, attachmentGeneration: generation) ?? false
         }
@@ -1618,11 +1656,27 @@ public final class UsageStore {
     /// a stale or pending row, and an account mid-removal all return false and
     /// write nothing (KTD6, KTD7).
     public func claimBankedResetReveal(for key: AccountKey, currentCount: Int?) -> Bool {
-        guard acceptsResult(for: key, attachmentGeneration: attachmentGenerations[key, default: 0]) else {
+        guard acceptsResult(for: key, attachmentGeneration: attachmentToken(for: key)) else {
             return false
         }
         guard snapshot(for: key).freshness == .live, !isMergedAway(key) else { return false }
         return bankedResetAcknowledgements?.claimReveal(for: key, currentCount: currentCount) ?? false
+    }
+
+    /// Mirror KTD2: the one writer of the mode. Every change bumps the generation.
+    func setOperatingMode(_ mode: UsageStoreOperatingMode) {
+        guard operatingMode != mode else { return }
+        operatingMode = mode
+        modeGeneration &+= 1
+    }
+
+    /// Mirror KTD1: the capability a provider's card shows. While mirroring it is the host's,
+    /// never this Mac's own discovery result.
+    public func displayCapability(for id: ProviderID) -> ProviderCapabilityStatus? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.capabilities[id] }
+        #endif
+        return providerCapabilities[id]
     }
 
     /// An engine row's snapshot, or a visible remembered row's aged last reading (U7).
@@ -1738,11 +1792,15 @@ public final class UsageStore {
         let spendSnapshots = apiSpendSnapshots
         let names = displayNames
         #endif
+        // Mirror R4: a renewal date typed on this Mac belongs to this Mac's accounts.
+        let renewalDate: (ProviderID) -> Date? = isMirroring
+            ? { _ in nil }
+            : { [preferences] in preferences.renewalDate(for: $0) }
         return WidgetSnapshotProjector.project(
             snapshots: primarySnapshots,
             providerOrder: providerOrder,
             displayNames: names,
-            renewalDate: { [preferences] in preferences.renewalDate(for: $0) },
+            renewalDate: renewalDate,
             widgetsEnabled: widgetsEnabled,
             widgetProviderSelection: resolvedWidgetProviderSelection(),
             showsCodexSparkCounters: preferences.showCodexSparkCountersInWidgets,
@@ -1898,16 +1956,18 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerIsEligible(_ key: AccountKey) -> Bool {
-        guard accounts(for: key.providerID).contains(where: { $0.key == key }),
+        guard runsLocalWork,
+              accounts(for: key.providerID).contains(where: { $0.key == key }),
               !removingAccounts.contains(key),
               let surface = UsageSurface.subscription(for: key.providerID)
         else { return false }
         return enabledSurfaces.contains(surface)
     }
 
-    /// Engine side, following the merge map (KTD8): never a remembered row.
+    /// Engine side, following the merge map (KTD8): never a remembered row. Always this
+    /// Mac's own projection, never the host's (mirror KTD1).
     func schedulerIsPrimary(_ key: AccountKey) -> Bool {
-        displayProjection(for: key.providerID).isEnginePrimary(key)
+        localDisplayProjection(for: key.providerID).isEnginePrimary(key)
     }
 
     func schedulerFreshness(for key: AccountKey) -> Freshness? {
@@ -1926,7 +1986,7 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerAttachmentGeneration(for key: AccountKey) -> UInt64 {
-        attachmentGenerations[key] ?? 0
+        attachmentToken(for: key)
     }
 
     func schedulerBeginCapabilityRefresh(for providers: [any UsageProvider]) -> [ProviderID: UInt64] {

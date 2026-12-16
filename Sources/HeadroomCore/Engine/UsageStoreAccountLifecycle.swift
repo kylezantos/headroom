@@ -67,15 +67,9 @@ extension UsageStore {
     /// The engine list (default-login plan KTD8): the registry accounts with a provider
     /// instance, selected primary first. Merge acceptance, scheduling, setup and the
     /// promote write read membership from it. What a surface lists is `displayAccounts(for:)`.
+    /// Mirror KTD1: always this Mac's own accounts, in either mode.
     public func accounts(for providerID: ProviderID) -> [ProviderAccount] {
-        #if os(macOS)
-        if isMirroring {
-            return mirroredState.projections[providerID]?.rows
-                .filter { $0.kind == .engine }
-                .map(\.account) ?? []
-        }
-        #endif
-        return accountsByProvider[providerID] ?? []
+        accountsByProvider[providerID] ?? []
     }
 
     /// The engine list's main account. Surfaces that show "the main account" read
@@ -88,7 +82,8 @@ extension UsageStore {
 
     /// What every user-visible surface lists for a provider: the engine rows, then the
     /// visible remembered rows in stored order, minus any merged row. Equal to the engine
-    /// list for a setup whose default login never changes (R15).
+    /// list for a setup whose default login never changes (R15). While mirroring it is the
+    /// host's list (mirror KTD1).
     public func displayProjection(for providerID: ProviderID) -> DisplayAccountsProjection {
         #if os(macOS)
         if isMirroring {
@@ -96,7 +91,13 @@ extension UsageStore {
                 ?? DisplayAccountsProjection(providerID: providerID, rows: [], primaryKey: nil, mergeMap: [:])
         }
         #endif
-        return DisplayAccountsResolver.resolve(
+        return localDisplayProjection(for: providerID)
+    }
+
+    /// This Mac's own display projection, whatever the mode. Engine-side readers that follow
+    /// the display primary (the scheduler's primary lane) read this one (mirror KTD1).
+    func localDisplayProjection(for providerID: ProviderID) -> DisplayAccountsProjection {
+        DisplayAccountsResolver.resolve(
             providerID: providerID,
             engine: accounts(for: providerID),
             remembered: rememberedAccountRows[providerID] ?? [],
@@ -270,7 +271,8 @@ extension UsageStore {
     }
 
     public func canAddAccount(for providerID: ProviderID) -> Bool {
-        guard let accountRegistry, providerFactory != nil,
+        // Mirror R21: no account management while mirroring.
+        guard runsLocalWork, let accountRegistry, providerFactory != nil,
               accounts(for: providerID).count < accountCapacity(for: providerID)
         else { return false }
         return accountRegistry.canAddAccount(for: providerID, capacity: accountCapacity(for: providerID))
@@ -307,7 +309,7 @@ extension UsageStore {
     }
 
     public func renameAccount(_ key: AccountKey, to label: String) {
-        guard let accountRegistry else { return }
+        guard runsLocalWork, let accountRegistry else { return }
         accountRegistry.renameAccount(key, to: label)
         accountsByProvider[key.providerID] = accountRegistry.accounts(
             for: key.providerID, capacity: accountCapacity(for: key.providerID)
@@ -336,20 +338,23 @@ extension UsageStore {
     /// or an empty name.
     @discardableResult
     public func renameRememberedAccount(_ key: AccountKey, to label: String) -> Bool {
-        defaultLoginRenameRemembered(key, to: label)
+        guard runsLocalWork else { return false }
+        return defaultLoginRenameRemembered(key, to: label)
     }
 
     /// R11: hides the row until its account is the default login again. Its label, last
     /// reading and reminder state are kept for that return. One record commit.
     @discardableResult
     public func removeRememberedAccount(_ key: AccountKey) -> Bool {
-        defaultLoginHideRemembered(key)
+        guard runsLocalWork else { return false }
+        return defaultLoginHideRemembered(key)
     }
 
     /// The "already main" guard reads the display primary; the promote write needs an
     /// engine row, so a remembered row is never offered Make Main (KTD12).
     public func canPromoteAccount(_ key: AccountKey) -> Bool {
-        guard providerFactory != nil,
+        guard runsLocalWork,
+              providerFactory != nil,
               accountRegistry != nil,
               displayPrimaryKey(for: key.providerID) != key
         else { return false }
@@ -376,7 +381,8 @@ extension UsageStore {
 
     @discardableResult
     public func removeAccount(_ key: AccountKey) async -> AccountRemovalResult {
-        guard let accountRegistry,
+        guard runsLocalWork,
+              let accountRegistry,
               let account = accounts(for: key.providerID).first(where: { $0.key == key }),
               !account.isBuiltIn
         else { return .notAllowed }
@@ -425,12 +431,12 @@ extension UsageStore {
     }
 
     public func canStopTrackingBuiltInAccount(for providerID: ProviderID) -> Bool {
-        guard providerFactory != nil else { return false }
+        guard runsLocalWork, providerFactory != nil else { return false }
         return accountRegistry?.canStopTrackingBuiltIn(for: providerID) ?? false
     }
 
     public func canResetBuiltInAccount(for providerID: ProviderID) -> Bool {
-        providerFactory != nil && accounts(for: providerID).contains(where: { $0.isBuiltIn })
+        runsLocalWork && providerFactory != nil && accounts(for: providerID).contains(where: { $0.isBuiltIn })
     }
 
     @discardableResult
@@ -448,7 +454,7 @@ extension UsageStore {
 
     @discardableResult
     public func resumeTrackingBuiltInAccount(for providerID: ProviderID) -> ProviderAccount? {
-        guard let accountRegistry, providerFactory != nil,
+        guard runsLocalWork, let accountRegistry, providerFactory != nil,
               accountRegistry.resumeTrackingBuiltIn(for: providerID),
               let account = accountRegistry.accounts(for: providerID).first(where: { $0.isBuiltIn })
         else { return nil }

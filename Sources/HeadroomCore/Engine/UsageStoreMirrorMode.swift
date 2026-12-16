@@ -44,8 +44,12 @@ extension UsageStore {
     }
 
     func enterMirrorMode(from manager: MacDirectSyncMirrorManager) {
-        isMirroring = true
         syncMirrorMetadata(from: manager)
+        enterMirrorMode()
+    }
+
+    func enterMirrorMode() {
+        setOperatingMode(.mirroring)
         // Never run local CLI probes or host Direct Sync while mirroring another Mac.
         engine?.stop()
         engine = nil
@@ -59,7 +63,7 @@ extension UsageStore {
         mirrorRefreshTimeoutTask?.cancel()
         mirrorRefreshTimeoutTask = nil
         pendingMirrorRefreshRequestID = nil
-        isMirroring = false
+        setOperatingMode(.local)
         mirroredState = .empty
         mirroredMacName = nil
         mirroredRouteKind = nil

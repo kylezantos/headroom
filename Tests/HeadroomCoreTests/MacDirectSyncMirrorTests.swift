@@ -318,7 +318,7 @@ struct MacDirectSyncMirrorTests {
         )
         server.publishSnapshot(bundle)
 
-        // 2. Create travel Mac's UsageStore with a local probe counter (must stay 0 in Mirror Mode).
+        // 2. Create travel Mac's UsageStore with a local probe counter (must not move in Mirror Mode).
         let localProbeCounter = ProbeCounter()
         let travelPrefs = Preferences(defaults: clientDefaults)
         let store = UsageStore(
@@ -334,13 +334,18 @@ struct MacDirectSyncMirrorTests {
         )
         store.bindDirectSyncMirror(mirrorManager)
 
-        // 3. Pair travel Mac via pairing link.
+        // 3. The travel Mac is already running locally when it pairs (mirror plan U1): its
+        // launch refresh probes once, then pairing ends local work.
+        await store.start()
+        #expect(!store.isMirroring)
+        let localProbesBeforePairing = localProbeCounter.count
+        #expect(localProbesBeforePairing == 1)
+
         let pairingLink = DirectSyncPairingURL.buildPairingURL(
             host: "http://127.0.0.1:\(port)",
             code: grant.formattedCode
         )
         try await mirrorManager.pair(linkOrHost: pairingLink)
-        await store.start()
 
         #expect(store.isMirroring)
         #expect(store.mirroredMacName == "Main Studio Mac")
@@ -348,7 +353,7 @@ struct MacDirectSyncMirrorTests {
         #expect(store.snapshot(for: .claude).freshness == .live)
         #expect(store.snapshot(for: .claude).windows.first?.percentRemaining == 64)
         #expect(store.menuBarMeters.first?.summary.text == "64%")
-        #expect(localProbeCounter.count == 0)
+        #expect(localProbeCounter.count == localProbesBeforePairing)
 
         // 4. Trigger Refresh on the travel Mac -> hits host Check Now, never local probes.
         store.refreshNow()
@@ -357,7 +362,7 @@ struct MacDirectSyncMirrorTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(checkNowCounter.count == 1)
-        #expect(localProbeCounter.count == 0)
+        #expect(localProbeCounter.count == localProbesBeforePairing)
         #expect(!store.isRefreshing)
 
         // 4b. Card-level retries and due dispatches also stay remote-only and never probe locally.
@@ -369,7 +374,7 @@ struct MacDirectSyncMirrorTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(checkNowCounter.count == 2)
-        #expect(localProbeCounter.count == 0)
+        #expect(localProbeCounter.count == localProbesBeforePairing)
         #expect(!store.isRefreshing)
 
         // 5. Unpair cleanly exits Mirror Mode and clears mirrored state.

@@ -920,6 +920,10 @@ struct WidgetsSettingsPane: View {
                 DirectSyncSettingsSection(store: store)
             }
 
+            SettingsTile("Mirror another Mac") {
+                DirectSyncMirrorSettingsSection(store: store)
+            }
+
             // R16/KTD13: the styles a widget can take. Choosing one changes the preview only;
             // each widget picks its style in Edit Widget.
             SettingsTile("Widget styles") {
@@ -947,11 +951,20 @@ struct AccountsSettingsPane: View {
     var body: some View {
         let _ = BenchCounters.hit("AccountsSettingsPane")
         SettingsPaneScaffold(SettingsPane.accounts.label) {
-            AccountsSettingsTile(
-                store: store,
-                duplicateLoginLabels: duplicateLoginLabels,
-                surfaceBinding: surfaceBinding
-            )
+            if store.isMirroring {
+                SettingsTile("Mirroring another Mac") {
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                        SettingsHelpText(
+                            text: "Showing accounts from \(store.mirroredMacName ?? "your main Mac") over Tailscale. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone.")
+                    }
+                }
+            } else {
+                AccountsSettingsTile(
+                    store: store,
+                    duplicateLoginLabels: duplicateLoginLabels,
+                    surfaceBinding: surfaceBinding
+                )
+            }
         }
     }
 }
@@ -977,37 +990,46 @@ struct APISpendSettingsPane: View {
     var body: some View {
         let _ = BenchCounters.hit("APISpendSettingsPane")
         SettingsPaneScaffold(SettingsPane.apiSpend.label) {
-            SettingsTile {
-                ForEach(store.registeredAPISpendProviderOrder, id: \.self) { providerID in
-                    if let provider = APIKeyProvider.allCases.first(where: { $0.providerID == providerID }),
-                       let surface = UsageSurface.api(for: providerID) {
-                        apiProviderRows(
-                            surface: surface,
-                            provider: provider,
-                            title: provider.adminKeyTitle,
-                            placeholder: provider.keyPlaceholder,
-                            text: apiKeyDraftBinding(for: provider)
-                        )
+            if store.isMirroring {
+                SettingsTile("Mirroring another Mac") {
+                    VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                        SettingsHelpText(
+                            text: "Showing API spend from \(store.mirroredMacName ?? "your main Mac") over Tailscale. Manage API keys on that Mac, or stop mirroring in Widgets & iPhone.")
                     }
                 }
-                // Period trails the provider rows it modifies (it used to lead them). PB4:
-                // it is a sibling of those rows, not part of the last one — the tile's 18pt
-                // between-group gap against their 8pt internal gap is what says so.
-                ResponsiveControlRow(label: "Period") {
-                    Picker("Period", selection: $apiSpendPeriod) {
-                        ForEach(APISpendPeriod.allCases, id: \.self) { period in
-                            Text(period.label).tag(period)
+            } else {
+                SettingsTile {
+                    ForEach(store.registeredAPISpendProviderOrder, id: \.self) { providerID in
+                        if let provider = APIKeyProvider.allCases.first(where: { $0.providerID == providerID }),
+                           let surface = UsageSurface.api(for: providerID) {
+                            apiProviderRows(
+                                surface: surface,
+                                provider: provider,
+                                title: provider.adminKeyTitle,
+                                placeholder: provider.keyPlaceholder,
+                                text: apiKeyDraftBinding(for: provider)
+                            )
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    // CA-S10: small, the switches' height down the trailing edge.
-                    .controlSize(.small)
-                    // PB3: pinned, not capped — see `menuBarWindowPicker`.
-                    .frame(width: SettingsMetrics.segmentedMaxWidth, alignment: .trailing)
-                    .onChange(of: apiSpendPeriod) { _, newValue in
-                        store.setAPISpendPeriod(newValue)
-                        store.refreshAPISpendNow()
+                    // Period trails the provider rows it modifies (it used to lead them). PB4:
+                    // it is a sibling of those rows, not part of the last one — the tile's 18pt
+                    // between-group gap against their 8pt internal gap is what says so.
+                    ResponsiveControlRow(label: "Period") {
+                        Picker("Period", selection: $apiSpendPeriod) {
+                            ForEach(APISpendPeriod.allCases, id: \.self) { period in
+                                Text(period.label).tag(period)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        // CA-S10: small, the switches' height down the trailing edge.
+                        .controlSize(.small)
+                        // PB3: pinned, not capped — see `menuBarWindowPicker`.
+                        .frame(width: SettingsMetrics.segmentedMaxWidth, alignment: .trailing)
+                        .onChange(of: apiSpendPeriod) { _, newValue in
+                            store.setAPISpendPeriod(newValue)
+                            store.refreshAPISpendNow()
+                        }
                     }
                 }
             }

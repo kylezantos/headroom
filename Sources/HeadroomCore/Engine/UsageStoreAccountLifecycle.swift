@@ -68,7 +68,14 @@ extension UsageStore {
     /// instance, selected primary first. Merge acceptance, scheduling, setup and the
     /// promote write read membership from it. What a surface lists is `displayAccounts(for:)`.
     public func accounts(for providerID: ProviderID) -> [ProviderAccount] {
-        accountsByProvider[providerID] ?? []
+        #if os(macOS)
+        if isMirroring {
+            return mirroredState.projections[providerID]?.rows
+                .filter { $0.kind == .engine }
+                .map(\.account) ?? []
+        }
+        #endif
+        return accountsByProvider[providerID] ?? []
     }
 
     /// The engine list's main account. Surfaces that show "the main account" read
@@ -83,7 +90,13 @@ extension UsageStore {
     /// visible remembered rows in stored order, minus any merged row. Equal to the engine
     /// list for a setup whose default login never changes (R15).
     public func displayProjection(for providerID: ProviderID) -> DisplayAccountsProjection {
-        DisplayAccountsResolver.resolve(
+        #if os(macOS)
+        if isMirroring {
+            return mirroredState.projections[providerID]
+                ?? DisplayAccountsProjection(providerID: providerID, rows: [], primaryKey: nil, mergeMap: [:])
+        }
+        #endif
+        return DisplayAccountsResolver.resolve(
             providerID: providerID,
             engine: accounts(for: providerID),
             remembered: rememberedAccountRows[providerID] ?? [],

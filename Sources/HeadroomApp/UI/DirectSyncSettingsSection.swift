@@ -29,11 +29,14 @@ struct DirectSyncSettingsSection: View {
         VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
             VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
                 SettingsSwitchRow(title: "Share over Tailscale", isOn: $coordinator.isEnabled)
+                    .disabled(store.isMirroring)
                 SettingsHelpText(
-                    text: "Experimental. Streams usage directly to Headroom on your iPhone over Tailscale without iCloud. No credentials ever leave your Mac.")
+                    text: store.isMirroring
+                        ? "Unavailable while this Mac is mirroring another Mac."
+                        : "Streams usage directly to your paired iPhone or another Mac over Tailscale without iCloud. No credentials ever leave this Mac.")
             }
 
-            if coordinator.isEnabled {
+            if coordinator.isEnabled, !store.isMirroring {
                 VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
                     statusLine(coordinator)
 
@@ -42,6 +45,27 @@ struct DirectSyncSettingsSection: View {
                         SettingsHelpText(
                             text: coordinator.tailscaleDiagnostic?.userMessage
                                 ?? "Publishes a private HTTPS address on your tailnet (*.ts.net).")
+                        if coordinator.tailscaleServeEnabled,
+                           coordinator.tailscaleDiagnostic == .portConflict || coordinator.tailscaleServePort != DirectSyncProtocol.defaultTailscaleServePort
+                        {
+                            HStack(spacing: SettingsMetrics.withinGroup) {
+                                Text("Serve port: \(coordinator.tailscaleServePort)")
+                                    .font(SettingsType.help.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                if coordinator.tailscaleDiagnostic == .portConflict {
+                                    let fallbackPort: UInt16 = coordinator.tailscaleServePort == 443 ? 48713 : coordinator.tailscaleServePort &+ 1
+                                    Button("Use Port \(fallbackPort)") {
+                                        coordinator.tailscaleServePort = fallbackPort
+                                    }
+                                    .controlSize(.small)
+                                } else if coordinator.tailscaleServePort != DirectSyncProtocol.defaultTailscaleServePort {
+                                    Button("Reset to 443") {
+                                        coordinator.tailscaleServePort = DirectSyncProtocol.defaultTailscaleServePort
+                                    }
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
@@ -55,7 +79,7 @@ struct DirectSyncSettingsSection: View {
                     }
 
                     HStack(spacing: SettingsMetrics.withinGroup) {
-                        Button("Pair iPhone") {
+                        Button("Pair Device") {
                             showPairingSheet = true
                         }
                         .controlSize(.small)
@@ -188,7 +212,7 @@ struct DirectSyncPairingSheet: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Pair iPhone")
+                    Text("Pair Device")
                         .font(.headline)
                     Spacer()
                     Button("Done") { dismiss() }
@@ -197,16 +221,16 @@ struct DirectSyncPairingSheet: View {
 
                 if didPairDevice {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("iPhone paired", systemImage: "checkmark.circle")
+                        Label("Device paired", systemImage: "checkmark.circle")
                             .font(.title3.weight(.semibold))
-                        Text("Usage is now streaming directly to your iPhone.")
+                        Text("Usage is now streaming directly to your paired device.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 24)
                 } else {
-                    Text("Scan this code in Headroom on your iPhone, or copy the pairing link.")
+                    Text("Scan this code in Headroom on your iPhone, or copy the pairing link to pair another Mac.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
@@ -349,5 +373,124 @@ enum DirectSyncQRCode {
             return nil
         }
         return NSImage(cgImage: cgImage, size: NSSize(width: size, height: size))
+    }
+}
+
+/// Pure Mirror Mode client section in Settings › Widgets & iPhone.
+/// Lets a secondary or travel Mac mirror every provider, account, and API spend row from a host
+/// Mac over Tailscale without signing into any local CLIs or copying credentials.
+struct DirectSyncMirrorSettingsSection: View {
+    let store: UsageStore
+    @State private var hostOrLinkInput = ""
+    @State private var codeInput = ""
+    @State private var isPairing = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        if let manager = store.directSyncMirrorManager {
+            content(manager)
+        } else {
+            SettingsHelpText(text: "Mirroring another Mac is inactive in demo or test sessions.")
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ manager: MacDirectSyncMirrorManager) -> some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
+            if manager.isPaired, let profile = manager.profile {
+                VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(profile.serverName)
+                            .font(.system(size: 13, weight: .semibold))
+                        Spacer(minLength: 8)
+                        Text(manager.state.settingsLabel)
+                            .font(SettingsType.help)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let synced = profile.lastSyncedAt {
+                        SettingsHelpText(
+                            text: "Mirroring all accounts and usage over Tailscale. Last synced \(synced.formatted(date: .omitted, time: .shortened)).")
+                    } else {
+                        SettingsHelpText(text: "Mirroring all accounts and usage from this Mac over Tailscale. No local sign-ins are used.")
+                    }
+                    if let message = manager.lastErrorMessage, !message.isEmpty {
+                        SettingsHelpText(text: message)
+                    }
+                }
+
+                HStack(spacing: SettingsMetrics.withinGroup) {
+                    Button(manager.isCheckingMac ? "Checking…" : "Check Mac") {
+                        Task { _ = await manager.checkMacNow() }
+                    }
+                    .controlSize(.small)
+                    .disabled(manager.isCheckingMac)
+
+                    Button("Stop Mirroring") {
+                        Task { await manager.unpair() }
+                    }
+                    .controlSize(.small)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                    SettingsHelpText(
+                        text: "Mirror all providers and accounts from your main Mac over Tailscale without signing in on this Mac. Open Pair Device on your main Mac and paste the pairing link or enter its address and code.")
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Pairing link or host (e.g. http://100.x.y.z:48712)", text: $hostOrLinkInput)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: hostOrLinkInput) { _, newValue in
+                            let parsed = DirectSyncPairingURL.parse(newValue)
+                            if !parsed.code.isEmpty, codeInput.isEmpty {
+                                codeInput = DirectSyncPairingURL.formatCodeForDisplay(parsed.code)
+                            }
+                        }
+
+                    HStack(spacing: 8) {
+                        TextField("One-time code (if not in link)", text: $codeInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                        Button(isPairing ? "Pairing…" : "Pair Mac") {
+                            submitPairing(manager: manager)
+                        }
+                        .controlSize(.regular)
+                        .disabled(!canSubmitPairing || isPairing)
+                    }
+                }
+
+                if let message = errorMessage ?? manager.lastErrorMessage, !message.isEmpty {
+                    SettingsHelpText(text: message)
+                }
+            }
+        }
+    }
+
+    private var canSubmitPairing: Bool {
+        let trimmedHost = hostOrLinkInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHost.isEmpty else { return false }
+        let parsed = DirectSyncPairingURL.parse(trimmedHost)
+        let effectiveCode = codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? parsed.code
+            : codeInput
+        return !DirectSyncPairingURL.normalizeCode(effectiveCode).isEmpty
+    }
+
+    private func submitPairing(manager: MacDirectSyncMirrorManager) {
+        isPairing = true
+        errorMessage = nil
+        let linkOrHost = hostOrLinkInput
+        let code = codeInput
+        Task {
+            do {
+                try await manager.pair(linkOrHost: linkOrHost, code: code)
+                hostOrLinkInput = ""
+                codeInput = ""
+            } catch let error as DirectSyncClientError {
+                errorMessage = error.userMessage
+            } catch {
+                errorMessage = "Couldn’t pair with that Mac. Check the address, code, and Tailscale connection."
+            }
+            isPairing = false
+        }
     }
 }

@@ -79,6 +79,14 @@ public final class DirectSyncCoordinator {
         }
     }
 
+    public var tailscaleServePort: UInt16 {
+        didSet {
+            guard tailscaleServePort != oldValue else { return }
+            preferences.directSyncTailscaleServePort = tailscaleServePort
+            requestApply()
+        }
+    }
+
     public let lineage: CompanionLineage
     public let authStore: DirectSyncAuthStore
     private let preferences: Preferences
@@ -145,6 +153,7 @@ public final class DirectSyncCoordinator {
         self.isEnabled = preferences.directSyncEnabled
         self.allowLAN = preferences.directSyncAllowLAN
         self.tailscaleServeEnabled = preferences.directSyncTailscaleServeEnabled
+        self.tailscaleServePort = preferences.directSyncTailscaleServePort
         self.pairedDevices = authStore.pairedDevices()
         self.publisher = DirectSyncPublishScheduler(
             delay: publishDelay,

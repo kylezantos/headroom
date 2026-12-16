@@ -1006,6 +1006,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// KTD8: pending phone writes flush before the app quits.
     static var flushPhoneSync: (@MainActor () async -> Void)?
     private var terminationTask: Task<Void, Never>?
+    private var wakeObserver: (any NSObjectProtocol)?
     /// Set from `HeadroomApp.init()`; applied here once `NSApp` exists (`.some(nil)` means
     /// "System" — leave `NSApp.appearance` at its default so it tracks the OS).
     static var startupAppearance: NSAppearance??
@@ -1021,7 +1022,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case let .some(appearance) = Self.startupAppearance {
             NSApp.appearance = appearance
         }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                AppComposition.directSyncMirrorManager?.handleSystemWake()
+            }
+        }
         Self.startUsageStore?()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let mirror = AppComposition.directSyncMirrorManager else { return }
+        for url in urls {
+            guard let pairingURL = DirectSyncPairingURL.extractDeepLinkPairingURL(from: url.absoluteString) else {
+                continue
+            }
+            Task { @MainActor in
+                try? await mirror.pair(linkOrHost: pairingURL)
+            }
+            break
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -1239,7 +1262,12 @@ enum AppComposition {
                     CompanionSyncObservers.checkNow?.receiveDirectRequest(request)
                         ?? DirectSyncCheckNowResponse(accepted: false, receipt: nil)
                 })
-            Task { await directSync.startIfEnabled() }
+            if directSyncMirrorManager?.isPaired != true {
+                Task { await directSync.startIfEnabled() }
+            }
+        }
+        if let mirror = directSyncMirrorManager {
+            store.bindDirectSyncMirror(mirror)
         }
         return store
     }
@@ -1766,6 +1794,10 @@ enum AppComposition {
     /// as `companionPhoneSync` (P0-6). Inert under `--demo`, harnesses, and XCTest host.
     @MainActor static let directSyncCoordinator: DirectSyncCoordinator? = makeDirectSyncCoordinator()
 
+    /// Direct Sync Pure Mirror Mode client for mirroring another Mac over Tailscale.
+    /// Inert under `--demo`, harnesses, and XCTest host.
+    @MainActor static let directSyncMirrorManager: MacDirectSyncMirrorManager? = makeDirectSyncMirrorManager()
+
     @MainActor private static func makeDirectSyncCoordinator() -> DirectSyncCoordinator? {
         guard !usesInertPhoneSync() else { return nil }
         let lineage = companionPhoneSync?.lineage ?? CompanionLineage(defaults: launchDefaults)
@@ -1773,6 +1805,11 @@ enum AppComposition {
             preferences: launchPreferences,
             lineage: lineage,
             macAppVersion: macAppVersion)
+    }
+
+    @MainActor private static func makeDirectSyncMirrorManager() -> MacDirectSyncMirrorManager? {
+        guard !usesInertPhoneSync() else { return nil }
+        return MacDirectSyncMirrorManager(defaults: launchDefaults)
     }
 
     /// U16 (KTD19) adds the CloudKit reminder poster here. It implements

@@ -701,6 +701,7 @@
 		EE069FE807B1CED442A15670 /* DirectSyncSnapshotCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EBD29443DF455AEFD41011 /* DirectSyncSnapshotCache.swift */; };
 		EF347E65B94D120C55BFEB66 /* WidgetSnapshotExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 099143282D2BCC6C705427BC /* WidgetSnapshotExporter.swift */; };
 		EF3B349C2E4C1D1A7DE56A6E /* vessel-app-icon.svg in Resources */ = {isa = PBXBuildFile; fileRef = C21C54F0CE85AEC7C48005B1 /* vessel-app-icon.svg */; };
+		EF3EABC1A019034A4069B3E3 /* DemoMirrorFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D75DB95688A66578D0B5AE49 /* DemoMirrorFixture.swift */; };
 		F163C82D90C3872611943590 /* CLIProcessThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE3F4AD2E60DD25FD75BAE31 /* CLIProcessThread.swift */; };
 		F1EC50355289B641B2B0A74F /* HeadroomAppIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE095E97E527C8706D4FA61 /* HeadroomAppIconView.swift */; };
 		F2104C132889055EE7F1A3E1 /* UsageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 316B9C4940604D925421AD2A /* UsageStore.swift */; };
@@ -1179,6 +1180,7 @@
 		D3E94962CE286BEB04CB86DC /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		D6EC7DBD45EA74BD368DAB59 /* ClaudeCapabilityDiagnostic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCapabilityDiagnostic.swift; sourceTree = "<group>"; };
 		D71EC0D820EB49A12F22877C /* HeadroomLockScreenTimelineProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadroomLockScreenTimelineProvider.swift; sourceTree = "<group>"; };
+		D75DB95688A66578D0B5AE49 /* DemoMirrorFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoMirrorFixture.swift; sourceTree = "<group>"; };
 		D76BCA5388A0025E143CCD6D /* TailscaleCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscaleCLI.swift; sourceTree = "<group>"; };
 		D7B30A642E6073839FA849DB /* HeadroomIOSUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HeadroomIOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D943C3629B5B80B1861F7DA9 /* HalftonePillRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HalftonePillRow.swift; sourceTree = "<group>"; };
@@ -1370,6 +1372,7 @@
 			isa = PBXGroup;
 			children = (
 				65084FF4FFAFB83B11B7601E /* DemoFixture.swift */,
+				D75DB95688A66578D0B5AE49 /* DemoMirrorFixture.swift */,
 				D36B90AC39047EDCF8F202A5 /* Credentials */,
 				528535290D07A3E62C48991B /* Engine */,
 				D23D24818D4CBFADF3D622BD /* Models */,
@@ -2391,6 +2394,7 @@
 				F856ED9DCDF60B308F229ABB /* DefaultLoginRecords.swift in Sources */,
 				67AAB1795FED9D0FB78041D0 /* DemoAccountStorage.swift in Sources */,
 				80916D058A17FA99064557F0 /* DemoFixture.swift in Sources */,
+				EF3EABC1A019034A4069B3E3 /* DemoMirrorFixture.swift in Sources */,
 				4D0D895D05AFE5E6263B5179 /* DemoScreenshotData.swift in Sources */,
 				80E3AF625867DF9162113562 /* DirectSyncAuthStore.swift in Sources */,
 				BD8A4F4A300E646EAA417F40 /* DirectSyncClient.swift in Sources */,

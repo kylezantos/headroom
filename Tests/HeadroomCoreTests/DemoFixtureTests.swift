@@ -572,3 +572,154 @@ struct DemoFixtureTests {
         }
     }
 }
+
+#if os(macOS)
+/// Mirror U11 (KTD13, R25): every mirrored scenario poses its store through the seam, with
+/// no paired manager, and the pose goes through the real projection, freshness and
+/// attention paths.
+@MainActor
+@Suite("Mirrored demo scenarios")
+struct MirroredDemoScenarioTests {
+    nonisolated static let now = Date(timeIntervalSince1970: 2_000_000_000)
+    static let claudeMain = AccountKey(providerID: .claude, accountID: .primary)
+    static let claudeWork = AccountKey(providerID: .claude, accountID: AccountID("studio-work"))
+    static let codexMain = AccountKey(providerID: .codex, accountID: .primary)
+    nonisolated static let mirrored = DemoFixture.MultiAccountScenario.allCases.filter(\.isMirrored)
+
+    /// A store composed the way a mirrored demo launch composes it, with counting local
+    /// providers and the real phone facade over a recording iCloud store, posed at `now`.
+    @MainActor
+    final class Launch {
+        let kvs = RecordingKeyValueStore()
+        let sync: CompanionPhoneSync
+        let probes: [CountingProvider]
+        let store: UsageStore
+
+        init(_ scenario: DemoFixture.MultiAccountScenario) {
+            let clock = ManualClock(MirroredDemoScenarioTests.now)
+            let suite = "headroom.mirrored-demo.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defaults.removePersistentDomain(forName: suite)
+            let preferences = Preferences(defaults: defaults)
+            preferences.syncToIPhoneEnabled = true
+            sync = CompanionPhoneSync(
+                store: kvs, lineage: CompanionLineage(defaults: defaults), diagnosticsStore: nil, macAppVersion: "1.9"
+            ) {
+                $0.now = { clock.now }
+                $0.autoSchedule = false
+            }
+            let fixture = DemoFixture.multiFixture(for: scenario)
+            probes = fixture.accounts.map { CountingProvider(id: $0.providerID, displayName: $0.providerID.displayName) }
+            store = UsageStore(
+                providers: probes, preferences: preferences, accounts: fixture.accounts,
+                defaultLoginRecords: fixture.makeDefaultLoginRecordStore(), now: { clock.now },
+                phoneSyncExporter: sync)
+            DemoFixture.mirrorPose(for: scenario, now: MirroredDemoScenarioTests.now)?.apply(to: store)
+        }
+
+        var fetches: Int { probes.map(\.fetchCount).reduce(0, +) }
+    }
+
+    @Test func onlyTheMirroredScenariosCarryAPose() {
+        #expect(Self.mirrored.count == 8)
+        for scenario in DemoFixture.MultiAccountScenario.allCases {
+            #expect((DemoFixture.mirrorPose(for: scenario) != nil) == scenario.isMirrored, "\(scenario)")
+        }
+        #expect(DemoFixture.mirrorPose(for: .mirroredWaiting)?.content == nil)
+        for scenario in Self.mirrored where scenario != .mirroredWaiting {
+            #expect(DemoFixture.mirrorPose(for: scenario)?.content != nil, "\(scenario) builds host content")
+        }
+    }
+
+    @Test func liveHostShowsTheHostsProvidersLive() {
+        let store = Launch(.mirrored).store
+        #expect(store.isMirroring)
+        #expect(store.directSyncMirrorManager == nil)
+        #expect(store.mirroredConnectionState == .live(.tailscaleHTTPS))
+        #expect(store.mirroredMacName == DemoFixture.mirrorHostName)
+        #expect(store.providerOrder == [.claude, .codex])
+        #expect(store.displayAccounts(for: .claude).map(\.label) == ["Personal", "Work"])
+        for key in [Self.claudeMain, Self.claudeWork, Self.codexMain] {
+            #expect(store.snapshot(for: key).freshness == .live, "\(key)")
+            #expect(store.snapshot(for: key).windows.allSatisfy { $0.freshness.isLive }, "\(key)")
+        }
+        #expect(store.apiSpendProviderOrder == [.claude])
+        // This Mac's own account stays on the engine list, unread.
+        #expect(store.accounts(for: .claude).map(\.label) == ["This Mac"])
+    }
+
+    @Test func dimmedHostReadsAsLastRead() {
+        let store = Launch(.mirroredDimmed).store
+        #expect(store.mirroredConnectionState == .offline)
+        let main = store.snapshot(for: Self.claudeMain)
+        #expect(main.freshness == .stale(CompanionMirrorProjector.hostSilentReason))
+        #expect(main.windows.count == 2)
+        #expect(main.windows.allSatisfy { if case .stale = $0.freshness { true } else { false } })
+    }
+
+    @Test func pastResetWindowShowsNoNumber() {
+        let store = Launch(.mirroredPastReset).store
+        let windows = store.snapshot(for: Self.claudeMain).windows
+        let fiveHour = windows.first { $0.kind == .fiveHour }
+        let weekly = windows.first { $0.kind == .weekly }
+        #expect(fiveHour?.freshness.isUnavailable == true)
+        #expect(weekly.map { if case .stale = $0.freshness { true } else { false } } == true)
+    }
+
+    @Test func waitingHostIsPairedWithNoContent() {
+        let store = Launch(.mirroredWaiting).store
+        #expect(store.isMirroring)
+        #expect(store.isWaitingForMirroredContent)
+        #expect(store.mirroredConnectionState == .reconnecting)
+        #expect(store.providerOrder.isEmpty)
+    }
+
+    @Test func unreachableHostInsideTheThresholdStaysLive() {
+        let store = Launch(.mirroredUnreachable).store
+        #expect(store.mirroredConnectionState == .offline)
+        #expect(store.snapshot(for: Self.claudeMain).freshness == .live)
+    }
+
+    @Test func revokedPoseReturnsToLocalModeWithTheNotice() {
+        let store = Launch(.mirroredRevoked).store
+        #expect(!store.isMirroring)
+        #expect(store.mirrorRevocationNotice == MirrorRevocationNotice(hostName: DemoFixture.mirrorHostName))
+        #expect(store.providerOrder == [.claude, .codex])
+        #expect(store.displayAccounts(for: .claude).map(\.label) == ["This Mac"])
+    }
+
+    @Test func hostAttentionReachesTheCardsTyped() {
+        let store = Launch(.mirroredAttention).store
+        #expect(store.displayAttention(for: Self.claudeWork) == .workspaceApproval)
+        #expect(store.displayAttention(for: Self.claudeMain) == .retrying)
+        #expect(store.displayCapabilityAttention(for: .codex) == .cliMissing)
+    }
+
+    @Test func differentMacKeepsThePairingAndTheContent() {
+        let store = Launch(.mirroredDifferentMac).store
+        #expect(store.isMirroring)
+        #expect(store.mirroredConnectionState == .differentMac)
+        #expect(store.snapshot(for: Self.claudeMain).freshness == .live)
+    }
+
+    /// A mirrored demo launch constructs no manager, reads no local provider by any route
+    /// and writes no iCloud key.
+    @Test(arguments: mirrored.filter { $0 != .mirroredRevoked })
+    func aMirroredLaunchRunsNothingLocal(_ scenario: DemoFixture.MultiAccountScenario) async {
+        let launch = Launch(scenario)
+        let store = launch.store
+        await store.start()
+        store.refreshOnPopoverOpen()
+        store.refreshNow()
+        await store.refreshAll()
+        store.exportPhoneSyncSnapshot()
+        for _ in 0..<50 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(50))
+
+        #expect(store.isMirroring, "\(scenario)")
+        #expect(store.directSyncMirrorManager == nil, "\(scenario)")
+        #expect(launch.fetches == 0, "\(scenario)")
+        #expect(launch.kvs.operations.isEmpty, "\(scenario)")
+    }
+}
+#endif

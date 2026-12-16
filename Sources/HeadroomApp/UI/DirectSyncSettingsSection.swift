@@ -417,92 +417,31 @@ struct DirectSyncMirrorSettingsSection: View {
         }
     }
 
-    @ViewBuilder
     private func content(_ manager: MacDirectSyncMirrorManager) -> some View {
-        VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
-            if manager.isPaired, let profile = manager.profile {
-                VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(profile.serverName)
-                            .font(.system(size: 13, weight: .semibold))
-                        Spacer(minLength: 8)
-                        Text(MirrorCopy.connectionState(manager.state, hostName: profile.serverName))
-                            .font(SettingsType.help)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let synced = profile.lastSyncedAt {
-                        SettingsHelpText(
-                            text: "Mirroring all accounts and usage over Tailscale. Last synced \(synced.formatted(date: .omitted, time: .shortened)).")
-                    } else {
-                        SettingsHelpText(text: "Mirroring all accounts and usage from this Mac over Tailscale. No local sign-ins are used.")
-                    }
-                    // R17: a failed link keeps the current pairing; its one error shows here.
-                    messageLine(manager, localError: nil)
-                }
-
-                HStack(spacing: SettingsMetrics.withinGroup) {
-                    Button(manager.isCheckingMac ? "Checking…" : "Check Mac") {
-                        Task { _ = await manager.checkMacNow() }
-                    }
-                    .controlSize(.small)
-                    .disabled(manager.isCheckingMac)
-
-                    Button("Stop Mirroring") {
-                        Task { await manager.unpair() }
-                    }
-                    .controlSize(.small)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
-                    SettingsHelpText(
-                        text: "Mirror all providers and accounts from your main Mac over Tailscale without signing in on this Mac. Open Pair Device on your main Mac and paste the pairing link or enter its address and code.")
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("Pairing link or host (e.g. http://100.x.y.z:48712)", text: $hostOrLinkInput)
-                        .textFieldStyle(.roundedBorder)
-                        .onChange(of: hostOrLinkInput) { _, newValue in
-                            if let code = MirrorPairingInput.linkCode(in: newValue) { codeInput = code }
-                        }
-
-                    HStack(spacing: 8) {
-                        TextField("One-time code (if not in link)", text: $codeInput)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                        Button(isPairing ? "Pairing…" : "Pair Mac") {
-                            submitPairing(manager: manager)
-                        }
-                        .controlSize(.regular)
-                        .disabled(!canSubmitPairing || isPairing)
-                    }
-                }
-
-                messageLine(manager, localError: errorMessage)
-            }
+        let paired: MirrorSettingsTileBody.Paired? = if manager.isPaired, let profile = manager.profile {
+            MirrorSettingsTileBody.Paired(
+                serverName: profile.serverName, state: manager.state,
+                lastSyncedAt: profile.lastSyncedAt, isCheckingMac: manager.isCheckingMac)
+        } else {
+            nil
         }
-    }
-
-    @ViewBuilder
-    private func messageLine(_ manager: MacDirectSyncMirrorManager, localError: String?) -> some View {
-        switch MirrorTileMessage.resolve(
-            localError: localError,
-            linkFailure: pairingLinks.failureMessage,
-            managerError: manager.lastErrorMessage,
-            managerState: manager.state,
-            notice: store.mirrorRevocationNotice
-        ) {
-        case .none:
-            EmptyView()
-        case .error(let message):
-            SettingsHelpText(text: message)
-        case .revocation(let message):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                SettingsHelpText(text: message)
-                Spacer(minLength: 8)
-                Button("Dismiss") { store.dismissMirrorRevocationNotice() }
-                    .controlSize(.small)
-            }
-        }
+        return MirrorSettingsTileBody(
+            paired: paired,
+            // R17: a failed link keeps the current pairing; its one error shows there too.
+            message: MirrorTileMessage.resolve(
+                localError: paired == nil ? errorMessage : nil,
+                linkFailure: pairingLinks.failureMessage,
+                managerError: manager.lastErrorMessage,
+                managerState: manager.state,
+                notice: store.mirrorRevocationNotice),
+            hostOrLinkInput: $hostOrLinkInput,
+            codeInput: $codeInput,
+            isPairing: isPairing,
+            canSubmitPairing: canSubmitPairing,
+            onCheckMac: { Task { _ = await manager.checkMacNow() } },
+            onStopMirroring: { Task { await manager.unpair() } },
+            onPair: { submitPairing(manager: manager) },
+            onDismissNotice: { store.dismissMirrorRevocationNotice() })
     }
 
     private var canSubmitPairing: Bool {
@@ -525,6 +464,103 @@ struct DirectSyncMirrorSettingsSection: View {
                 errorMessage = error.userMessage
             }
             isPairing = false
+        }
+    }
+}
+
+/// Mirror U11 (R25): the Mirror another Mac tile's drawing, every input handed in, so the
+/// render harness poses each state without a mirror manager. `DirectSyncMirrorSettingsSection`
+/// feeds it from the manager.
+struct MirrorSettingsTileBody: View {
+    struct Paired: Equatable {
+        let serverName: String
+        let state: MacDirectSyncMirrorState
+        let lastSyncedAt: Date?
+        let isCheckingMac: Bool
+    }
+
+    let paired: Paired?
+    let message: MirrorTileMessage
+    @Binding var hostOrLinkInput: String
+    @Binding var codeInput: String
+    let isPairing: Bool
+    let canSubmitPairing: Bool
+    var onCheckMac: () -> Void = {}
+    var onStopMirroring: () -> Void = {}
+    var onPair: () -> Void = {}
+    var onDismissNotice: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
+            if let paired {
+                VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(paired.serverName)
+                            .font(.system(size: 13, weight: .semibold))
+                        Spacer(minLength: 8)
+                        Text(MirrorCopy.connectionState(paired.state, hostName: paired.serverName))
+                            .font(SettingsType.help)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let synced = paired.lastSyncedAt {
+                        SettingsHelpText(
+                            text: "Mirroring all accounts and usage over Tailscale. Last synced \(synced.formatted(date: .omitted, time: .shortened)).")
+                    } else {
+                        SettingsHelpText(text: "Mirroring all accounts and usage from this Mac over Tailscale. No local sign-ins are used.")
+                    }
+                    messageLine
+                }
+
+                HStack(spacing: SettingsMetrics.withinGroup) {
+                    Button(paired.isCheckingMac ? "Checking…" : "Check Mac", action: onCheckMac)
+                        .controlSize(.small)
+                        .disabled(paired.isCheckingMac)
+
+                    Button("Stop Mirroring", action: onStopMirroring)
+                        .controlSize(.small)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
+                    SettingsHelpText(
+                        text: "Mirror all providers and accounts from your main Mac over Tailscale without signing in on this Mac. Open Pair Device on your main Mac and paste the pairing link or enter its address and code.")
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Pairing link or host (e.g. http://100.x.y.z:48712)", text: $hostOrLinkInput)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: hostOrLinkInput) { _, newValue in
+                            if let code = MirrorPairingInput.linkCode(in: newValue) { codeInput = code }
+                        }
+
+                    HStack(spacing: 8) {
+                        TextField("One-time code (if not in link)", text: $codeInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                        Button(isPairing ? "Pairing…" : "Pair Mac", action: onPair)
+                            .controlSize(.regular)
+                            .disabled(!canSubmitPairing || isPairing)
+                    }
+                }
+
+                messageLine
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var messageLine: some View {
+        switch message {
+        case .none:
+            EmptyView()
+        case .error(let message):
+            SettingsHelpText(text: message)
+        case .revocation(let message):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                SettingsHelpText(text: message)
+                Spacer(minLength: 8)
+                Button("Dismiss", action: onDismissNotice)
+                    .controlSize(.small)
+            }
         }
     }
 }

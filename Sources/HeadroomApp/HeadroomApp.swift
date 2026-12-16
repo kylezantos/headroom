@@ -1388,7 +1388,7 @@ enum AppComposition {
         let providers: [any UsageProvider]
         if scenario == .loading, let controller { providers = fixture.accounts.map { controller.provider(for: $0) } }
         else { providers = fixture.providers }
-        return UsageStore(
+        let store = UsageStore(
             providers: providers,
             apiSpendProviders: spendProviders,
             preferences: prefs,
@@ -1404,6 +1404,10 @@ enum AppComposition {
             bankedResetAcknowledgements: BankedResetAcknowledgements(defaults: prefsDefaults),
             now: { [clock = controller?.clock] in clock?.now() ?? Date() }
         )
+        // Mirror U11 (KTD13): a mirrored scenario poses mirror mode through the store's seam.
+        // A demo launch has no mirror manager, so nothing pairs, connects or is read locally.
+        DemoFixture.mirrorPose(for: scenario)?.apply(to: store)
+        return store
     }
 
     /// The spend rows a live preview scenario poses. Every other scenario keeps the two

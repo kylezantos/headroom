@@ -548,7 +548,8 @@ public final class MacDirectSyncMirrorManager {
         }
     }
 
-    static let differentMacMessage =
+    /// Public for the U11 review renders, which pose the tile without a manager.
+    public static let differentMacMessage =
         "A different Mac answered at the host Mac’s address. Headroom keeps the last reading and reconnects when the host Mac answers."
 
     private func currentToken() -> String? {

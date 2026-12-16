@@ -66,6 +66,21 @@ extension UsageStore {
         }
     }
 
+    /// Mirror KTD13: poses mirror mode with no paired manager. The connection goes through
+    /// the manager's own connection callback and the content through its snapshot callback,
+    /// so a pose is projected, aged, given attention and exported to the widget file the way
+    /// real host content is; an unpaired connection after a paired one runs the real exit (a
+    /// revoked one leaves its notice). Demos, the render harness, the bench and tests use it.
+    /// A real launch reaches mirror mode only through `bindDirectSyncMirror`, so a store bound
+    /// to a manager ignores a pose.
+    public func poseMirror(connection: MacMirrorConnection, content: CompanionResolvedContent?) {
+        guard directSyncMirrorManager == nil else { return }
+        receiveMirrorConnection(connection)
+        if let content {
+            applyMirroredSnapshot(CompanionResolvedSnapshot(state: .content(content)))
+        }
+    }
+
     /// Writes only what changed, so a repeated state invalidates no view.
     private func showMirrorConnection(_ connection: MacMirrorConnection) {
         mirrorConnection = connection

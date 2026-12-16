@@ -67,13 +67,15 @@ extension UsageStore {
         enterMirrorMode()
     }
 
-    /// Mirror KTD2, KTD8: from here on nothing local runs or waits. The mode generation
-    /// moves first, so a probe still in flight finishes unmerged; then the engine stops,
+    /// Mirror KTD2, KTD3, KTD8: from here on nothing local runs or waits. The mode generation
+    /// moves first, so a probe still in flight finishes unmerged; the phone publisher pauses
+    /// with its pending capture dropped (nothing reaches iCloud); then the engine stops,
     /// queued user work is withdrawn and Refresh ends, and every open sign-in handoff gets
     /// Stop Waiting. Entering again while mirroring changes nothing local.
     func enterMirrorMode() {
         let leavesLocalMode = runsLocalWork
         setOperatingMode(.mirroring)
+        phoneSyncExporter?.pause()
         engine?.stop()
         engine = nil
         if let coordinator = directSyncCoordinator, coordinator.isEnabled {
@@ -103,9 +105,11 @@ extension UsageStore {
     }
 
     /// Mirror KTD10: exit is local first, in this order: the mode turns local, the host's
-    /// content leaves every surface, then the launch path runs (one full refresh, then the
-    /// engine) without waiting for the popover. Kept local readings read as last known
-    /// until that refresh lands. Returns the launch-path task; nil when not mirroring.
+    /// content leaves every surface, the phone publisher resumes (KTD3: its first write
+    /// follows the launch refresh's first merge), then the launch path runs (one full
+    /// refresh, then the engine) without waiting for the popover. Kept local readings read
+    /// as last known until that refresh lands. Returns the launch-path task; nil when not
+    /// mirroring.
     @discardableResult
     func exitMirrorMode(_ reason: MirrorExitReason = .stopMirroring) -> Task<Void, Never>? {
         guard isMirroring else { return nil }
@@ -117,6 +121,7 @@ extension UsageStore {
         mirroredMacName = nil
         mirroredRouteKind = nil
         mirroredConnectionState = directSyncMirrorManager?.state ?? .unpaired
+        phoneSyncExporter?.resume()
         if case .revoked(let hostName) = reason {
             mirrorRevocationNotice = MirrorRevocationNotice(hostName: hostName)
         }

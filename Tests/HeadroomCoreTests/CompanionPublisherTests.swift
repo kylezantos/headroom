@@ -1102,3 +1102,148 @@ private final class CaptureAskCounter: @unchecked Sendable {
     var count: Int { lock.withLock { asks } }
     func increment() { lock.withLock { asks += 1 } }
 }
+
+#if os(macOS)
+/// Mirror plan U3 (KTD3; R2): a mirroring Mac pauses the publisher. It writes nothing, never
+/// reports "disabled" (no tombstone, no sweep), and resumes on exit with local accounts only.
+@MainActor
+@Suite
+struct MirrorModePublisherSilenceTests {
+    private let phone = "a1a1a1a1-0000-4000-8000-000000000001"
+
+    @Test func aCapturePendingAtMirrorEntryIsNeverFlushedEvenOnQuit() async throws {
+        let rig = MirrorSilenceRig()
+        await rig.store.refreshAll()
+        await rig.settle { rig.kvs.setCount > 0 }
+        #expect(rig.kvs.setCount > 0)
+        rig.kvs.clearLog()
+        // Inside the spacing, so the publisher holds it pending.
+        rig.clock.advance(10)
+        rig.store.exportPhoneSyncSnapshot()
+        await rig.settle()
+        #expect(rig.kvs.operations.isEmpty)
+
+        rig.enterMirror()
+        await rig.settle { await rig.sync.publisher.isPaused }
+        #expect(await rig.sync.publisher.isPaused)
+        await rig.sync.flushNow()
+        await rig.sync.publisher.flushPending()
+        rig.clock.advance(120)
+        await rig.sync.publisher.tick()
+        #expect(rig.kvs.operations.isEmpty)
+    }
+
+    @Test func aHeartbeatIntervalElapsingInMirrorModeWritesNothing() async throws {
+        let rig = MirrorSilenceRig()
+        await rig.store.refreshAll()
+        await rig.settle { rig.kvs.setCount > 0 }
+        rig.kvs.clearLog()
+
+        rig.enterMirror()
+        await rig.settle { await rig.sync.publisher.isPaused }
+        for _ in 0..<3 {
+            rig.clock.advance(rig.store.schedulerChosenInterval + 1)
+            await rig.sync.publisher.tick()
+        }
+        #expect(rig.kvs.operations.isEmpty)
+    }
+
+    /// Verification: across a whole session (entry, every kind of trigger, a phone request,
+    /// heartbeats, an iCloud account change, a sleep flush) the store logs no write; exit
+    /// resumes publishing and the first publish carries this Mac's own accounts.
+    @Test func aFullMirrorSessionWritesNothingAndExitResumesWithLocalAccounts() async throws {
+        let rig = MirrorSilenceRig()
+        let coordinator = rig.coordinator()
+        coordinator.start()
+        await rig.store.refreshAll()
+        await rig.settle { rig.kvs.setCount > 0 }
+        #expect(rig.publishedClaudeTitles() == ["Main"])
+        rig.kvs.clearLog()
+        rig.clock.advance(10)
+        rig.store.exportPhoneSyncSnapshot()
+
+        rig.enterMirror()
+        await rig.settle { await rig.sync.publisher.isPaused }
+        rig.store.setUsagePercentageMode(.used)
+        rig.store.setSyncToIPhoneEnabled(false)
+        rig.store.setSyncToIPhoneEnabled(true)
+        rig.store.reschedulePolling()
+        rig.store.exportPhoneSyncSnapshot()
+        rig.store.refreshNow()
+        let key = rig.seedRequest(device: phone, id: "c0c0c0c0-0000-4000-8000-000000000001")
+        coordinator.receive(iCloudKeyValueChange(reason: .serverChange, changedKeys: [key]))
+        rig.sync.accountDidChange()
+        rig.sync.recordQuotaEvent(iCloudKeyValueQuotaEvent(observedAt: rig.clock.now))
+        for _ in 0..<3 {
+            rig.clock.advance(rig.store.schedulerChosenInterval + 1)
+            await rig.sync.publisher.tick()
+        }
+        await rig.sync.flushNow()
+        await rig.settle()
+        #expect(rig.kvs.operations.isEmpty)
+        #expect(rig.probe.fetchCount == 1)
+
+        let task = rig.store.exitMirrorMode()
+        await task?.value
+        await rig.settle { rig.kvs.setCount > 0 }
+        #expect(!(await rig.sync.publisher.isPaused))
+        #expect(rig.probe.fetchCount == 2)
+        #expect(rig.kvs.setCount > 0)
+        #expect(rig.publishedClaudeTitles() == ["Main"])
+        #expect(!rig.kvs.operations.contains(.remove(CompanionSyncKeys.provider("claude")!)))
+    }
+
+    /// The facade's pause and resume reach the actor as separate hops, so a late one from an
+    /// earlier mirror session must not pause or release a later one, and a capture that
+    /// raced ahead of its resume is written once the resume lands.
+    @Test func aLatePauseOrResumeFromAnEarlierSessionChangesNothing() async throws {
+        typealias P = CompanionPublisherTests
+        let h = P.Harness()
+        await h.submit(P.capture())
+        await h.publisher.resume(fence: 5)
+        await h.publisher.pause(fence: 5)
+        #expect(!(await h.publisher.isPaused))
+
+        await h.publisher.pause(fence: 20)
+        await h.publisher.resume(fence: 5)
+        #expect(await h.publisher.isPaused)
+        h.store.clearLog()
+        h.generation = 20
+        await h.submit(P.capture(at: 10, providers: [P.provider(main: P.account(captured: 10, remaining: 20))]))
+        h.clock.advance(60)
+        await h.publisher.tick()
+        #expect(h.store.operations.isEmpty)
+
+        await h.publisher.resume(fence: 20)
+        #expect(!(await h.publisher.isPaused))
+        #expect(h.payload("claude")?.mainAccount?.windows.first?.percentRemaining == 20)
+    }
+
+    /// A relaunch while paired enters mirror mode at composition, before the launch scan and
+    /// `start()`. Neither sync setting leads to a write: with sync on nothing publishes, and
+    /// with sync off the sweep that a local launch repeats does not run.
+    @Test(arguments: [true, false])
+    func aRelaunchWhilePairedWritesNoTombstoneAndSweepsNothing(syncOn: Bool) async throws {
+        let first = MirrorSilenceRig()
+        await first.store.refreshAll()
+        await first.settle { first.kvs.allKeys.contains(CompanionSyncKeys.manifest) }
+        let published = first.kvs.allKeys
+        #expect(published.contains(CompanionSyncKeys.manifest))
+        first.seedRequest(device: phone, id: "c0c0c0c0-0000-4000-8000-000000000002")
+        first.kvs.clearLog()
+
+        let relaunch = MirrorSilenceRig(syncOn: syncOn, kvs: first.kvs, defaults: first.defaults)
+        relaunch.enterMirror()
+        let coordinator = relaunch.coordinator()
+        coordinator.start()
+        await relaunch.store.start()
+        relaunch.clock.advance(relaunch.store.schedulerChosenInterval + 1)
+        await relaunch.sync.publisher.tick()
+        await relaunch.sync.flushNow()
+        await relaunch.settle()
+        #expect(relaunch.kvs.operations.isEmpty)
+        #expect(relaunch.probe.fetchCount == 0)
+        #expect(relaunch.kvs.allKeys.count == published.count + 1)
+    }
+}
+#endif

@@ -92,6 +92,8 @@ struct IPhoneSyncSettingsSection: View {
             // PB9: "usage", not "snapshot" — the user has no snapshot in their vocabulary,
             // and the next line already says what travels.
             SettingsSwitchRow(title: "Sync usage to iPhone", isOn: $syncToIPhoneEnabled)
+                // Mirror R20: fixed while mirroring, showing the saved choice.
+                .disabled(store.isMirroring)
             // KTD22 / R35: the exact what-syncs list, shared with the phone's Settings.
             SettingsHelpText(text: CompanionPrivacyCopy.whatSyncs)
             if syncToIPhoneEnabled, let status = store.phoneSyncStatus {

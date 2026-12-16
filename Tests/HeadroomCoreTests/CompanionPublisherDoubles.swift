@@ -151,3 +151,112 @@ final class RecordingSleep: @unchecked Sendable {
         }
     }
 }
+
+#if os(macOS)
+/// Mirror plan U3 (KTD3, KTD4): the real store over the real phone facade, a recording KVS
+/// and a manual clock, so a test can prove a mirroring Mac leaves iCloud untouched.
+@MainActor
+final class MirrorSilenceRig {
+    static let hostAccountID = AccountID("host-work")
+
+    let kvs: RecordingKeyValueStore
+    let clock: ManualClock
+    let defaults: UserDefaults
+    let preferences: Preferences
+    let lineage: CompanionLineage
+    let sync: CompanionPhoneSync
+    let probe: CountingProvider
+    let store: UsageStore
+
+    /// `kvs` and `defaults` carry over from an earlier launch to pose a relaunch.
+    init(syncOn: Bool = true, kvs: RecordingKeyValueStore = RecordingKeyValueStore(), defaults: UserDefaults? = nil) {
+        let clock = ManualClock(Date(timeIntervalSince1970: 2_000_000_000))
+        let defaults = defaults ?? {
+            let suite = "headroom.mirror-silence.\(UUID().uuidString)"
+            let fresh = UserDefaults(suiteName: suite)!
+            fresh.removePersistentDomain(forName: suite)
+            return fresh
+        }()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = syncOn
+        let lineage = CompanionLineage(defaults: defaults)
+        let sync = CompanionPhoneSync(store: kvs, lineage: lineage, diagnosticsStore: nil, macAppVersion: "1.5") {
+            $0.now = { clock.now }
+            $0.autoSchedule = false
+        }
+        let probe = CountingProvider(id: .claude, displayName: "Claude")
+        self.kvs = kvs
+        self.clock = clock
+        self.defaults = defaults
+        self.preferences = preferences
+        self.lineage = lineage
+        self.sync = sync
+        self.probe = probe
+        store = UsageStore(
+            providers: [probe], preferences: preferences, now: { clock.now }, phoneSyncExporter: sync)
+    }
+
+    /// What `bindDirectSyncMirror` does on pairing, with the host's content in place.
+    func enterMirror() {
+        store.enterMirrorMode()
+        store.mirroredState = Self.hostState(at: clock.now)
+    }
+
+    /// Lets the facade's hops to the publisher actor land.
+    func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    /// Bounded: waits for work on the publisher actor, which runs off the main actor.
+    func settle(until condition: () async -> Bool) async {
+        for _ in 0..<200 {
+            if await condition() { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func coordinator() -> CheckNowCoordinator {
+        let clock = clock
+        return CheckNowCoordinator(
+            store: kvs, host: store, ledger: CheckNowLedger(defaults: defaults),
+            configuration: .init(sourceID: lineage.sourceID, now: { clock.now }, sleep: { clock.advance($0) }))
+    }
+
+    /// Writes a phone request for this Mac into iCloud without logging it as a Mac write.
+    @discardableResult
+    func seedRequest(device: String, id: String) -> String {
+        let key = CompanionSyncKeys.request(deviceUUID: device)!
+        let request = try! CompanionRequest(
+            requestID: id, requestedAt: CompanionWireDate(date: clock.now)!, sourceID: lineage.sourceID)
+        kvs.seed(key, try! CompanionSyncCodec.encode(request))
+        return key
+    }
+
+    /// The account titles in a published Claude provider key, main first.
+    func publishedClaudeTitles() -> [String] {
+        guard case .value(let payload) = CompanionSyncCodec.decodeProviderPayload(
+            kvs.data(forKey: CompanionSyncKeys.provider("claude")!), providerID: "claude") else { return [] }
+        return ([payload.mainAccount].compactMap { $0 } + payload.accounts).map(\.title)
+    }
+
+    static func hostState(at date: Date) -> MirroredUsageState {
+        let key = AccountKey(providerID: .claude, accountID: hostAccountID)
+        let host = ProviderAccount(id: hostAccountID, providerID: .claude, label: "Host Work")
+        return MirroredUsageState(
+            sourceID: "host-source", generation: 7, generatedAt: date, providerOrder: [.claude],
+            projections: [
+                .claude: DisplayAccountsProjection(
+                    providerID: .claude, rows: [DisplayAccount(account: host, kind: .engine)],
+                    primaryKey: key, mergeMap: [:]),
+            ],
+            snapshots: [
+                key: UsageSnapshot(
+                    providerID: .claude,
+                    windows: [UsageWindow(kind: .weekly, utilization: 64, resetsAt: date.addingTimeInterval(86_400))],
+                    planLabel: "Max", capturedAt: date, freshness: .live),
+            ],
+            apiSpendProviderOrder: [], apiSpendSnapshots: [:], displayNames: [.claude: "Claude"],
+            apiSpendDisplayNames: [:], capabilities: [:], colabNextRefillDays: [:], displayBlock: nil)
+    }
+}
+#endif

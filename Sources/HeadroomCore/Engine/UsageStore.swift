@@ -454,7 +454,7 @@ public final class UsageStore {
         scheduler.host = self
         for provider in providers { scheduler.register(provider) }
         // KTD8: heartbeats and forced republishes capture fresh state on the main actor.
-        phoneSyncExporter?.bind { [weak self] in self?.companionCapture() }
+        phoneSyncExporter?.bind { [weak self] in self?.publishableCompanionCapture() }
         prepareDefaultLogin(cached: cachedSnapshots)
         // U10: a relaunch while merged comes back merged before the first frame, from the
         // restored records and readings; the launch refresh exports, so this does not.
@@ -1217,7 +1217,10 @@ public final class UsageStore {
         exportWidgetSnapshot()
     }
 
+    /// Mirror R20: fixed while mirroring. Turning sync off would sweep the phone's keys and
+    /// write the tombstone; the saved choice applies again on exit.
     public func setSyncToIPhoneEnabled(_ enabled: Bool) {
+        guard runsLocalWork else { return }
         preferences.syncToIPhoneEnabled = enabled
         exportPhoneSyncSnapshot()
     }
@@ -1813,11 +1816,8 @@ public final class UsageStore {
     /// KTD8 (iPhone parity plan): marks the phone path dirty with a fresh capture. The
     /// publisher coalesces, so calling this on every merge never means a write per merge.
     func exportPhoneSyncSnapshot() {
-        #if os(macOS)
-        if isMirroring { return }
-        #endif
-        if let phoneSyncExporter {
-            phoneSyncExporter.submit(companionCapture())
+        if let phoneSyncExporter, let capture = publishableCompanionCapture() {
+            phoneSyncExporter.submit(capture)
         }
         #if os(macOS)
         // When iCloud sync is on, `CompanionPhoneSync.onStampedCapture` already forwards the

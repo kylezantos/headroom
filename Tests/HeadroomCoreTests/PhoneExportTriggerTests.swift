@@ -987,3 +987,100 @@ private final class OrderCountingDefaults: UserDefaults {
         super.removeObject(forKey: defaultName)
     }
 }
+
+#if os(macOS)
+// MARK: Mirror mode (mirror plan U3: KTD3, R2, R20)
+
+extension PhoneExportTriggerTests {
+    private static let hostAccount = AccountID("host-work")
+
+    private func enterMirror(_ store: UsageStore) {
+        store.enterMirrorMode()
+        store.mirroredState = MirrorSilenceRig.hostState(at: Date(timeIntervalSince1970: 2_000_000))
+    }
+
+    /// The boundary is the capture itself: while mirroring no trigger hands the publisher
+    /// anything, so host content can never be stamped as this Mac's.
+    @Test func everyTriggerFiredInMirrorModeProducesZeroSubmits() async throws {
+        let (f, extras) = fixture()
+        f.store.setSurfaceEnabled(true, for: .codexSubscription)
+        await f.store.refreshAll()
+        enterMirror(f.store)
+        let before = f.phone.captures.count
+
+        f.store.exportPhoneSyncSnapshot()
+        await f.store.refreshAll()
+        f.store.refreshNow()
+        _ = f.store.addAccount(for: .claude, label: "Studio")
+        f.store.renameAccount(extras[0].key, to: "Lab")
+        _ = f.store.promoteAccount(extras[0].key)
+        _ = await f.store.removeAccount(extras[0].key)
+        _ = await f.store.stopTrackingBuiltInAccount(for: .claude)
+        _ = f.store.resumeTrackingBuiltInAccount(for: .claude)
+        f.store.setWidgetPrioritySource(.providers([.claude]))
+        f.store.moveProvider(.codex, before: .claude)
+        f.store.moveProvider(.claude, to: .top, replayOnNextOpen: true)
+        f.store.resetProviderOrder()
+        f.store.addMenuBarProvider(.codex)
+        f.store.moveMenuBarProvider(.codex, before: .claude)
+        f.store.removeMenuBarProvider(.codex)
+        f.store.setUsagePercentageMode(.used)
+        f.store.setAccountTitleInk(.brand)
+        f.store.setMeterStyle(.default)
+        f.store.setShowCodexSparkCountersInApp(!f.store.showCodexSparkCountersInApp)
+        f.store.setShowCodexSparkCountersInWidgets(!f.store.showCodexSparkCountersInWidgets)
+        f.store.setUseEmailAsAccountName(true)
+        f.preferences.pollIntervalMinutes = 10
+        f.store.reschedulePolling()
+        f.store.setUseItUpRemindersEnabled(!f.store.useItUpRemindersEnabled)
+        f.store.setBankedResetNotificationsEnabled(!f.store.bankedResetNotificationsEnabled)
+        f.store.setReminderScope([.fiveHour])
+        _ = f.store.addReminderRule()
+        f.store.setSurfaceEnabled(false, for: .codexSubscription)
+        f.store.setSurfaceEnabled(true, for: .openAIAPI)
+        f.store.setShowsAntigravityFiveHourWindows(false)
+        f.store.setShowsAntigravityOtherWeeklyRow(false)
+        f.store.setShowsAntigravityColabCredits(true)
+        f.store.setAntigravityColabBillingDay(10, for: .primary)
+        f.store.setSyncToIPhoneEnabled(false)
+        f.store.setSyncToIPhoneEnabled(true)
+
+        #expect(f.phone.captures.count == before)
+        #expect(f.phone.captureProvider?() == nil)
+    }
+
+    /// R20: the switch cannot change while mirroring, so no sync-off tombstone is asked for.
+    @Test func turningSyncOffInMirrorModeLeavesThePreferenceAndTheStoreUnchanged() async throws {
+        let (f, _) = fixture()
+        await f.store.refreshAll()
+        enterMirror(f.store)
+        let before = f.phone.captures.count
+        f.store.setSyncToIPhoneEnabled(false)
+        #expect(f.preferences.syncToIPhoneEnabled)
+        #expect(f.store.syncToIPhoneEnabled)
+        #expect(f.phone.captures.count == before)
+        #expect(!f.phone.captures.contains { $0.status == .disabled })
+    }
+
+    /// KTD3, KTD10: exit itself exports nothing; the first capture follows the launch
+    /// refresh's first local reading and carries this Mac's accounts only.
+    @Test func afterExitTheFirstExportFollowsTheFirstLocalRefreshWithLocalAccountsOnly() async throws {
+        let (f, extras) = fixture()
+        await f.store.refreshAll()
+        enterMirror(f.store)
+        let before = f.phone.captures.count
+
+        let launch = f.store.exitMirrorMode()
+        #expect(f.phone.captures.count == before)
+        await launch?.value
+        #expect(f.phone.captures.count > before)
+        let first = f.phone.captures[before]
+        let ids = accounts(first).map(\.id)
+        #expect(Set(ids) == ["primary", extras[0].id.raw])
+        #expect(!ids.contains(Self.hostAccount.raw))
+        #expect(accounts(first).contains { $0.freshness == .live })
+        #expect(f.phone.captures[before...].allSatisfy { !accounts($0).map(\.id).contains(Self.hostAccount.raw) })
+        #expect(f.phone.captureProvider?() != nil)
+    }
+}
+#endif

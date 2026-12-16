@@ -1256,7 +1256,7 @@ enum AppComposition {
             }
             directSync.bind(
                 captureProvider: { [weak store] in
-                    store?.companionCapture(enabled: true)
+                    store?.publishableCompanionCapture(enabled: true)
                 },
                 checkNowHandler: { request in
                     CompanionSyncObservers.checkNow?.receiveDirectRequest(request)

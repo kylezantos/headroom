@@ -153,7 +153,7 @@ final class RecordingSleep: @unchecked Sendable {
 }
 
 #if os(macOS)
-/// Mirror plan U3 (KTD3, KTD4): the real store over the real phone facade, a recording KVS
+/// Mirror KTD3, KTD4: the real store over the real phone facade, a recording KVS
 /// and a manual clock, so a test can prove a mirroring Mac leaves iCloud untouched.
 @MainActor
 final class MirrorSilenceRig {

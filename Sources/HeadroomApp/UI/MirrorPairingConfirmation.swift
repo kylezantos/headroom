@@ -20,10 +20,10 @@ struct MirrorPairingCurrentHost: Equatable {
 
 extension MacDirectSyncMirrorManager: MirrorPairingClient {
     var currentHost: MirrorPairingCurrentHost? {
-        guard isPaired, let profile, let name = pairedMacName else { return nil }
+        guard isPaired, let profile else { return nil }
         let urls = profile.endpoints.map(\.baseURL)
             + [profile.pairingEndpoint?.baseURL, profile.preferredEndpointURL].compactMap { $0 }
-        return MirrorPairingCurrentHost(name: name, addresses: Set(urls.map(DirectSyncEndpoint.normalizeBaseURL)))
+        return MirrorPairingCurrentHost(name: profile.serverName, addresses: Set(urls.map(DirectSyncEndpoint.normalizeBaseURL)))
     }
 }
 

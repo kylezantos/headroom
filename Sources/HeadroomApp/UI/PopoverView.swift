@@ -769,7 +769,7 @@ struct PopoverView: View {
     @ViewBuilder
     private func headerStatusSlot(now: Date, baselineOffset: CGFloat) -> some View {
         if store.isMirroring {
-            mirrorHeaderStatus
+            MirrorHeaderStatus(store: store)
                 .alignmentGuide(.firstTextBaseline) { d in
                     d[.firstTextBaseline] + baselineOffset
                 }
@@ -785,14 +785,6 @@ struct PopoverView: View {
                 d[.firstTextBaseline] + baselineOffset
             }
         }
-    }
-
-    private var mirrorHeaderStatus: some View {
-        Text(MirrorCopy.connectionState(store.mirroredConnectionState, hostName: store.mirroredMacName))
-            .font(.system(size: 11))
-            .foregroundStyle(ProviderStyle.shellStatusInk(scheme: colorScheme))
-            .lineLimit(1)
-            .truncationMode(.middle)
     }
 
     /// The provider whose setup card is the header's source, if any.
@@ -948,8 +940,21 @@ struct PopoverView: View {
     }
 }
 
-/// KTD17/KTD18: only the small footer observes fast work signals and redraws its clock.
-/// The card stack and PopoverView's minute timeline never receive per-frame state writes.
+/// The mirrored host's connection line in the header. A leaf, so a reachability change
+/// redraws only it, never `PopoverView.body`.
+private struct MirrorHeaderStatus: View {
+    let store: UsageStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text(MirrorCopy.connectionState(store.mirroredConnectionState, hostName: store.mirroredMacName))
+            .font(.system(size: 11))
+            .foregroundStyle(ProviderStyle.shellStatusInk(scheme: colorScheme))
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+}
+
 /// Mirror R11: a paired Mac with no host content yet says it is waiting, once, in place of
 /// cards. A leaf, so only it reads the mirrored state's waiting flag (plan risk: popover cost).
 /// Unstyled beyond the status ink; the design pass owns its look.
@@ -967,6 +972,8 @@ private struct MirrorWaitingLine: View {
     }
 }
 
+/// KTD17/KTD18: only the small footer observes fast work signals and redraws its clock.
+/// The card stack and PopoverView's minute timeline never receive per-frame state writes.
 private struct RefreshFooter: View {
     let store: UsageStore
     let freshness: PopoverHeaderStatus

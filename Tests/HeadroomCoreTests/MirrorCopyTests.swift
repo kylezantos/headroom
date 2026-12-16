@@ -2,7 +2,7 @@
 import Testing
 @testable import HeadroomCore
 
-/// Mirror plan U10 (R6, R26): connection-state wording and the revocation notice live in
+/// Mirror R6, R26: connection-state wording and the revocation notice live in
 /// Core, so the popover header and the Settings tile print one string per state.
 @Suite
 struct MirrorCopyTests {

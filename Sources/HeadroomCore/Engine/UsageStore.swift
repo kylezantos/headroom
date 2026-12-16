@@ -751,9 +751,7 @@ public final class UsageStore {
     /// Refresh only API spend providers. Settings uses this for spend-only controls so
     /// a checkbox click doesn't spawn the expensive Claude subscription CLI probe.
     public func refreshAPISpendNow() {
-        #if os(macOS)
-        if isMirroring { return }
-        #endif
+        guard runsLocalWork else { return }
         Task { await refreshAPISpendOnly() }
     }
 
@@ -1359,13 +1357,10 @@ public final class UsageStore {
     }
 
     func refreshAccount(_ key: AccountKey, origin: UserRefreshOrigin = .accountAction) async {
-        #if os(macOS)
         if isMirroring {
-            guard origin != .setupCheck else { return }
-            triggerMirroredRefresh()
+            refreshAccountNow(key, origin: origin)
             return
         }
-        #endif
         scheduler.requestPriority(key, origin: origin)
         await scheduler.waitForCompletion(of: key)
     }
@@ -1385,16 +1380,12 @@ public final class UsageStore {
     /// Timer tick, popover open, or a Settings surface change: probe whatever is due, one
     /// per CLI lane, without marking anything due that is not (KTD6, KTD11).
     public func dispatchDueNow() {
-        #if os(macOS)
-        if isMirroring { return }
-        #endif
+        guard runsLocalWork else { return }
         scheduler.dispatchDue()
     }
 
     public func dispatchDueNow(for providerID: ProviderID) {
-        #if os(macOS)
-        if isMirroring { return }
-        #endif
+        guard runsLocalWork else { return }
         scheduler.dispatchDue(for: providerID)
     }
 
@@ -1832,16 +1823,18 @@ public final class UsageStore {
     public func apiSpendSnapshot(for id: ProviderID) -> APISpendSnapshot {
         #if os(macOS)
         if isMirroring {
-            return mirroredState.apiSpendSnapshots[id] ?? .pending(
-                providerID: id,
-                displayName: mirroredState.apiSpendDisplayNames[id] ?? apiSpendDisplayNames[id] ?? id.raw,
-                periodLabel: preferences.apiSpendPeriod.label
-            )
+            return mirroredState.apiSpendSnapshots[id]
+                ?? pendingAPISpendSnapshot(id, displayName: mirroredState.apiSpendDisplayNames[id])
         }
         #endif
-        return apiSpendSnapshots[id] ?? .pending(
+        return apiSpendSnapshots[id] ?? pendingAPISpendSnapshot(id, displayName: nil)
+    }
+
+    /// A spend row with no reading yet: the given name, else this Mac's, else the raw ID.
+    private func pendingAPISpendSnapshot(_ id: ProviderID, displayName: String?) -> APISpendSnapshot {
+        .pending(
             providerID: id,
-            displayName: apiSpendDisplayNames[id] ?? id.raw,
+            displayName: displayName ?? apiSpendDisplayNames[id] ?? id.raw,
             periodLabel: preferences.apiSpendPeriod.label
         )
     }

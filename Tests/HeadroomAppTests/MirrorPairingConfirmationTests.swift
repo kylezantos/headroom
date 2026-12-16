@@ -3,7 +3,7 @@ import XCTest
 @testable import Headroom
 @testable import HeadroomCore
 
-/// Mirror U9 (KTD12; R16, R17, R18; AE8): an opened pairing link parks a request that
+/// Mirror KTD12 (R16, R17, R18; AE8): an opened pairing link parks a request that
 /// Settings confirms, and the tile's code field follows a pasted link.
 @MainActor
 final class MirrorPairingConfirmationTests: XCTestCase {

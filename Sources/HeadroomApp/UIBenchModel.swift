@@ -12,7 +12,7 @@ struct UIBenchOptions: Equatable {
     /// in Compact), and the `multi-20` envelope (4 provider cards, 61 account sections).
     enum Scenario: String, CaseIterable {
         case single, multi3, multi5, multi7, multi20
-        /// Mirror U11: the `mirrored` demo pose (a live host), for mirror mode's idle cost.
+        /// The `mirrored` demo pose (a live host), for mirror mode's idle cost.
         case mirrored
     }
 

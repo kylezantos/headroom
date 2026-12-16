@@ -939,10 +939,6 @@ struct WidgetsSettingsPane: View {
 
 // MARK: - Accounts
 
-/// R9/KD7: one room per provider. The old "Subscription Usage" tile is gone — each
-/// provider's on/off switch now rides its own group header in `AccountsSettingsTile`,
-/// next to the accounts it governs, and its two display preferences moved to Appearance
-/// in U3.
 /// Mirror R21: while mirroring, account add, remove, rename and Make Main (remembered rows
 /// included), every "…" menu and the provider switches give way to one notice. The host's
 /// accounts are managed on the host.
@@ -956,6 +952,10 @@ enum AccountsPaneContent: Equatable {
     }
 }
 
+/// R9/KD7: one room per provider. The old "Subscription Usage" tile is gone — each
+/// provider's on/off switch now rides its own group header in `AccountsSettingsTile`,
+/// next to the accounts it governs, and its two display preferences moved to Appearance
+/// in U3.
 struct AccountsSettingsPane: View {
     let store: UsageStore
     let duplicateLoginLabels: [AccountKey: String]

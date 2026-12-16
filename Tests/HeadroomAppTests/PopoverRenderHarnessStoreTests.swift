@@ -38,7 +38,7 @@ struct PopoverRenderHarnessStoreTests {
     /// provider its fixture lists, in registry order (PR #189's two-provider captures).
     @Test(arguments: DemoFixture.MultiAccountScenario.allCases)
     func everyScenarioStoreDrawsEveryFixtureProvider(_ scenario: DemoFixture.MultiAccountScenario) {
-        // Mirror U11: a mirrored scenario draws its host's providers (none while it waits);
+        // A mirrored scenario draws its host's providers (none while it waits);
         // its fixture lists only this Mac's own, unread accounts.
         let pose = DemoFixture.mirrorPose(for: scenario)
         let listed = pose.map { pose in
@@ -55,7 +55,7 @@ struct PopoverRenderHarnessStoreTests {
         #expect(demo.providerOrder == expected, "\(scenario) demo")
     }
 
-    /// Mirror U11 (KTD13): the live demo and the render harness pose every mirrored scenario
+    /// Mirror KTD13: the live demo and the render harness pose every mirrored scenario
     /// through the seam, in a host process with no mirror manager.
     @Test(arguments: DemoFixture.MultiAccountScenario.allCases.filter(\.isMirrored))
     func mirroredScenarioStoresArePosedWithNoManager(_ scenario: DemoFixture.MultiAccountScenario) {

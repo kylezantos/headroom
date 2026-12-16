@@ -39,8 +39,11 @@ extension UsageStore {
         }
 
         if manager.isPaired {
-            enterMirrorMode()
-            if let cached = manager.lastSnapshot {
+            // Cached host content exports the widget file once as it is applied; only a
+            // launch with none writes the waiting state.
+            let cached = manager.lastSnapshot
+            enterMirrorMode(exportsWidget: cached?.content == nil)
+            if let cached {
                 applyMirroredSnapshot(cached)
             }
         }
@@ -89,8 +92,7 @@ extension UsageStore {
     /// Mirror KTD11, R7: nothing of the previous host stays on any surface: its readings, its
     /// pending Refresh request and the Refresh state go before the new host's first snapshot.
     private func leavePreviousMirroredHost() {
-        clearMirroredRefreshRequest()
-        if isRefreshing { isRefreshing = false }
+        endMirroredRefresh()
         clearMirroredContent()
         exportWidgetSnapshot()
     }
@@ -100,8 +102,9 @@ extension UsageStore {
     /// publisher pauses with its pending capture dropped (nothing reaches iCloud); Direct Sync
     /// hosting is suspended without touching the saved sharing choice; then the engine stops,
     /// queued user work is withdrawn and Refresh ends, and every open sign-in handoff gets
-    /// Stop Waiting. Entering again while mirroring changes nothing local.
-    func enterMirrorMode() {
+    /// Stop Waiting. Entering again while mirroring changes nothing local and writes no widget
+    /// file: every mirrored change already exported its own.
+    func enterMirrorMode(exportsWidget: Bool = true) {
         let leavesLocalMode = runsLocalWork
         setOperatingMode(.mirroring)
         phoneSyncExporter?.pause()
@@ -112,8 +115,8 @@ extension UsageStore {
             mirrorRevocationNotice = nil
             endLocalUserWorkForMirrorEntry()
             stopOpenSetupHandoffs()
+            if exportsWidget { exportWidgetSnapshot() }
         }
-        exportWidgetSnapshot()
     }
 
     /// Mirror KTD8: Stop Waiting on every open handoff, through the app's own path when it
@@ -165,7 +168,7 @@ extension UsageStore {
     /// Mirror R11: paired, with no host content yet. Surfaces show one waiting state and no
     /// local reading.
     public var isWaitingForMirroredContent: Bool {
-        isMirroring && mirroredState.isWaitingForHost
+        isMirroring && !mirroredState.hasHostContent
     }
 
     /// Takes a resolved Direct Sync snapshot. Content replaces the kept host content; a
@@ -328,11 +331,8 @@ extension UsageStore {
         guard mirrorRefreshRequest?.requestID == state.requestID else { return }
         mirrorRefreshRequest = state
         let date = now()
-        let inFlight: Bool
-        switch CheckNowMachine.phase(of: state, now: date) {
-        case .asking, .checking: inFlight = date.timeIntervalSince(state.askedAt) < Self.mirrorRefreshCeiling
-        case .noAnswer, .notFinished, .finished, .cooldown: inFlight = false
-        }
+        let inFlight = CheckNowStatus.make(state: state, snapshot: nil, now: date).isInFlight
+            && date.timeIntervalSince(state.askedAt) < Self.mirrorRefreshCeiling
         if !inFlight { endMirroredRefresh() }
     }
 

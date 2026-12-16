@@ -1404,7 +1404,7 @@ enum AppComposition {
             bankedResetAcknowledgements: BankedResetAcknowledgements(defaults: prefsDefaults),
             now: { [clock = controller?.clock] in clock?.now() ?? Date() }
         )
-        // Mirror U11 (KTD13): a mirrored scenario poses mirror mode through the store's seam.
+        // Mirror KTD13: a mirrored scenario poses mirror mode through the store's seam.
         // A demo launch has no mirror manager, so nothing pairs, connects or is read locally.
         DemoFixture.mirrorPose(for: scenario)?.apply(to: store)
         return store

@@ -3,7 +3,7 @@ import Testing
 @testable import HeadroomCore
 @testable import Headroom
 
-/// Mirror plan U10 (R6, R14, R21, R22, R26): what Settings offers and reads while this Mac
+/// Mirror R6, R14, R21, R22, R26: what Settings offers and reads while this Mac
 /// mirrors another. Driven through presentation seams; nothing renders.
 @MainActor
 @Suite(.sharedAppState, .serialized)

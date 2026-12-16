@@ -476,7 +476,7 @@ struct DirectSyncMacCoordinatorTests {
     }
 }
 
-// MARK: - Mirror mode suspends hosting (mirror plan U4: KTD5, R3, AE2)
+// MARK: - Mirror mode suspends hosting (mirror KTD5, R3, AE2)
 
 /// Counts writes to the saved "Share over Tailscale" choice. `set(Bool)` may route through
 /// `set(Any?)`, so a nested call is counted once.

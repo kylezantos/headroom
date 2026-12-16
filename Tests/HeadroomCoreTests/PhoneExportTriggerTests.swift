@@ -989,7 +989,7 @@ private final class OrderCountingDefaults: UserDefaults {
 }
 
 #if os(macOS)
-// MARK: Mirror mode (mirror plan U3: KTD3, R2, R20)
+// MARK: Mirror mode (mirror KTD3, R2, R20)
 
 extension PhoneExportTriggerTests {
     private static let hostAccount = AccountID("host-work")

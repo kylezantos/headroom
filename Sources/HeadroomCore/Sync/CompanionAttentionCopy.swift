@@ -55,35 +55,37 @@ public enum CompanionSpendAttention: String, Codable, Equatable, Sendable, CaseI
     }
 }
 
-/// Canonical phone-sync stale messages. Freshness/permanence stay caller-owned;
-/// these functions accept only typed categories, never free-form source text.
-public enum CompanionAttentionCopy {
-    /// Who reads the sentence, which decides the Mac it points at. The phone's "your Mac" is
-    /// the Mac that publishes. A mirroring Mac is itself "your Mac" and has no local recovery,
-    /// so its copy points at the host instead (mirror KTD7, plan open question on attention
-    /// wording). The phone's strings never change.
-    public enum Audience: Sendable, Equatable {
-        case phone
-        case mirroringMac
+/// Who reads a sync sentence, which decides the Mac it points at. The phone's "your Mac" is
+/// the Mac that publishes. A mirroring Mac is itself "your Mac" and has no local recovery, so
+/// its attention copy points at the host instead (mirror KTD7, plan open question on attention
+/// wording) and its Direct Sync failures never read "iPhone". The phone's strings never change.
+/// Lives here, not in `DirectSyncClient.swift`, because the widget extension compiles this file.
+public enum CompanionAudience: Sendable, Equatable {
+    case phone
+    case mirroringMac
 
-        fileprivate var mac: String {
-            switch self {
-            case .phone: "your Mac"
-            case .mirroringMac: "your main Mac"
-            }
-        }
-
-        fileprivate var leadingMac: String {
-            switch self {
-            case .phone: "Your Mac"
-            case .mirroringMac: "Your main Mac"
-            }
+    fileprivate var mac: String {
+        switch self {
+        case .phone: "your Mac"
+        case .mirroringMac: "your main Mac"
         }
     }
 
+    fileprivate var leadingMac: String {
+        switch self {
+        case .phone: "Your Mac"
+        case .mirroringMac: "Your main Mac"
+        }
+    }
+}
+
+/// Canonical phone-sync stale messages. Freshness/permanence stay caller-owned;
+/// these functions accept only typed categories, never free-form source text.
+public enum CompanionAttentionCopy {
+
     public static let generic = generic(for: .phone)
 
-    public static func generic(for audience: Audience) -> String {
+    public static func generic(for audience: CompanionAudience) -> String {
         "Needs attention on \(audience.mac)"
     }
 
@@ -93,7 +95,7 @@ public enum CompanionAttentionCopy {
         "\(providerName) needs attention on your Mac"
     }
 
-    public static func account(_ attention: CompanionAttention?, audience: Audience = .phone) -> String {
+    public static func account(_ attention: CompanionAttention?, audience: CompanionAudience = .phone) -> String {
         let mac = audience.mac
         return switch attention {
         case .signInRequired: "Sign in on \(mac)"
@@ -125,7 +127,7 @@ public enum CompanionAttentionCopy {
     /// title is the name the Mac shows (KTD9), which is an email only when the user names
     /// accounts by email there; every other category keeps its canonical sentence.
     public static func account(
-        _ attention: CompanionAttention?, title: String?, audience: Audience = .phone
+        _ attention: CompanionAttention?, title: String?, audience: CompanionAudience = .phone
     ) -> String {
         guard let title, !title.isEmpty else { return account(attention, audience: audience) }
         let mac = audience.mac
@@ -136,7 +138,7 @@ public enum CompanionAttentionCopy {
         }
     }
 
-    public static func spend(_ attention: CompanionSpendAttention?, audience: Audience = .phone) -> String {
+    public static func spend(_ attention: CompanionSpendAttention?, audience: CompanionAudience = .phone) -> String {
         let mac = audience.mac
         return switch attention {
         case .missingKey, .setupRequired: "Set up API spend on \(mac)"

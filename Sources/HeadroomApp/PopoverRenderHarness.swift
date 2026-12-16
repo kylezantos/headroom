@@ -65,7 +65,7 @@ enum PopoverRenderHarness {
                 for path in failedPaths { print("✗ Failed to render \(path)") }
                 exit(failedPaths.isEmpty ? 0 : 1)
             }
-            // Mirror U11 (R25): every mirrored state for the design pass, headless.
+            // Mirror R25: every mirrored state for the design pass, headless.
             if CommandLine.arguments.contains("--mirrored-only") {
                 failedPaths = await renderMirrorReview(to: outDir)
                 for path in failedPaths { print("✗ Failed to render \(path)") }
@@ -370,7 +370,7 @@ enum PopoverRenderHarness {
         let store = multiStore(for: scenario)
         if let layout { store.setAccountLayout(layout) }
         applyReorderSeed(to: store)
-        // Mirror U11: a mirroring store reads nothing locally, so there is no refresh to settle.
+        // A mirroring store reads nothing locally, so there is no refresh to settle.
         if !store.isMirroring {
             store.refreshNow()
             try? await Task.sleep(for: .milliseconds(700))
@@ -411,7 +411,7 @@ enum PopoverRenderHarness {
             // remembered rows from them); never the user's `defaultLoginRecords.v1`.
             defaultLoginRecords: multiFixture(for: scenario).makeDefaultLoginRecordStore()
         )
-        // Mirror U11 (KTD13): the mirrored scenarios pose mirror mode through the seam.
+        // Mirror KTD13: the mirrored scenarios pose mirror mode through the seam.
         DemoFixture.mirrorPose(for: scenario)?.apply(to: store)
         return store
     }
@@ -975,7 +975,7 @@ enum PopoverRenderHarness {
     }
 }
 
-/// Mirror U11 (R25): the review sweep behind `--mirrored-only`. Popover captures pose each
+/// Mirror R25: the review sweep behind `--mirrored-only`. Popover captures pose each
 /// mirrored scenario through the store's KTD13 seam; the Mirror another Mac tile is drawn
 /// from `MirrorSettingsTileBody` with each state handed in, because a real tile reads a
 /// mirror manager and no harness constructs one. The pairing confirmation is a system
@@ -1040,7 +1040,7 @@ extension PopoverRenderHarness {
         }
 
         @MainActor static var all: [MirrorTilePose] {
-            let unreachable = DirectSyncClientError.unreachable("").userMessage(on: .mac)
+            let unreachable = DirectSyncClientError.unreachable("").userMessage(on: .mirroringMac)
             let wrongCode = MacMirrorPairingError.client(.invalidCode).userMessage
             return [
                 MirrorTilePose(name: "unpaired", paired: nil, message: .none),

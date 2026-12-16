@@ -31,7 +31,7 @@ public enum MacMirrorPairingError: Error, Equatable, Sendable {
         case .unavailable: "Mirroring another Mac is inactive in demo or test sessions."
         case .exchangeInProgress: "Headroom is already pairing with a Mac. Try again when it finishes."
         case .thisMac: "That pairing link is for this Mac. Open Pair Device on the Mac you want to mirror."
-        case .client(let error): error.userMessage(on: .mac)
+        case .client(let error): error.userMessage(on: .mirroringMac)
         }
     }
 }
@@ -159,13 +159,7 @@ public final class MacDirectSyncMirrorManager {
             .appendingPathComponent("direct-sync-mirror", isDirectory: true)
     }
 
-    public var isPaired: Bool {
-        profile != nil && state != .unpaired && state != .revoked
-    }
-
-    public var pairedMacName: String? {
-        profile?.serverName
-    }
+    public var isPaired: Bool { connection.isPaired }
 
     public var connection: MacMirrorConnection {
         MacMirrorConnection(state: state, hostSourceID: profile?.sourceID, hostName: profile?.serverName)
@@ -502,18 +496,18 @@ public final class MacDirectSyncMirrorManager {
         switch error {
         case .unauthorized:
             // The client confirmed the 401 on a route that proved the host's identity.
-            lastErrorMessage = error.userMessage(on: .mac)
+            lastErrorMessage = error.userMessage(on: .mirroringMac)
             wipeLocalPairing(nextState: .revoked)
         case DirectSyncClient.otherMacAnswered:
             lastErrorMessage = Self.differentMacMessage
             state = .differentMac
         default:
-            lastErrorMessage = error.userMessage(on: .mac)
+            lastErrorMessage = error.userMessage(on: .mirroringMac)
             state = .offline
         }
     }
 
-    /// Public for the U11 review renders, which pose the tile without a manager.
+    /// Public for the render harness's tile poses, which have no manager.
     public static let differentMacMessage =
         "A different Mac answered at the host Mac’s address. Headroom keeps the last reading and reconnects when the host Mac answers."
 

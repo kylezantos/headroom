@@ -355,7 +355,7 @@ That Mac is the **host**; the Mac reading it is the **mirror**. Code comments ci
   stale account's `CompanionAttention`, each provider's capability attention and each stale spend
   row's `CompanionSpendAttention`. Cards and the widget export read those, never a category
   rebuilt from the wire's message. Mirror copy points at the host through
-  `CompanionAttentionCopy.Audience.mirroringMac` ("Approve Headroom’s folder on your main Mac",
+  `CompanionAudience.mirroringMac` ("Approve Headroom’s folder on your main Mac",
   "Couldn’t read usage. Your main Mac will try again."); the phone's strings are unchanged.
   `MirroredCardRecipe` decides a mirrored account's body, the provider's host status and a spend
   row's status (a spend row dimmed only by host silence shows its age and no sentence, and no

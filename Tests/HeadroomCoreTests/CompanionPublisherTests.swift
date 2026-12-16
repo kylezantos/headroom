@@ -1104,7 +1104,7 @@ private final class CaptureAskCounter: @unchecked Sendable {
 }
 
 #if os(macOS)
-/// Mirror plan U3 (KTD3; R2): a mirroring Mac pauses the publisher. It writes nothing, never
+/// Mirror KTD3; R2: a mirroring Mac pauses the publisher. It writes nothing, never
 /// reports "disabled" (no tombstone, no sweep), and resumes on exit with local accounts only.
 @MainActor
 @Suite

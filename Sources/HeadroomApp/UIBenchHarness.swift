@@ -454,7 +454,7 @@ enum UIBenchHarness {
             providerFactory: factory,
             defaultLoginRecords: records
         )
-        // Mirror U11 (KTD13): the mirrored pose goes through the store's seam before any
+        // Mirror KTD13: the mirrored pose goes through the store's seam before any
         // refresh, so nothing local is read; its host content is the drawn state.
         if scenario == .mirrored {
             DemoFixture.mirrorPose(for: .mirrored)?.apply(to: store)

@@ -333,7 +333,7 @@ enum ProviderCardNotice: Equatable {
     case hostStatus(String)
 }
 
-/// Mirror KTD8 (with U6): the host's attention as a status line. Its one action asks the host
+/// Mirror KTD8: the host's attention as a status line. Its one action asks the host
 /// to check again through the card's retry, which a mirroring store sends as one host
 /// request; it never starts a local install, sign-in or approval.
 struct HostStatusRow: View {

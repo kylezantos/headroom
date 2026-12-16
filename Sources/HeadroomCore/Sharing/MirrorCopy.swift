@@ -10,8 +10,8 @@ public enum MirrorCopy {
         return hostName
     }
 
-    /// Mirror U10: the popover's wording won where the two surfaces differed, because the
-    /// header has no other place that names the host.
+    /// The popover header and the Settings tile share this wording: the header is the only
+    /// place in the popover that names the host.
     public static func connectionState(_ state: MacDirectSyncMirrorState, hostName: String?) -> String {
         let host = host(hostName)
         return switch state {

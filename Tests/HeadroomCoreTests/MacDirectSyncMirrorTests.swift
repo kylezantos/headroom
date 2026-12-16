@@ -343,7 +343,7 @@ struct MacDirectSyncMirrorTests {
         )
         store.bindDirectSyncMirror(mirrorManager)
 
-        // 3. The travel Mac is already running locally when it pairs (mirror plan U1): its
+        // 3. The travel Mac is already running locally when it pairs: its
         // launch refresh probes once, then pairing ends local work.
         await store.start()
         #expect(!store.isMirroring)
@@ -393,7 +393,7 @@ struct MacDirectSyncMirrorTests {
         #expect(tokenStore.loadToken() == .notFound)
     }
 
-    // MARK: - Pairing lifecycle (mirror plan U7, KTD11)
+    // MARK: - Pairing lifecycle (mirror KTD11)
 
     /// A loopback host Mac: a real Direct Sync server with a Claude reading at `percent`.
     @MainActor
@@ -747,7 +747,7 @@ struct MacDirectSyncMirrorTests {
             .pairingKeyNotSaved, .localNetworkDenied, .unreachable("x"),
         ]
         for error in errors {
-            let mac = error.userMessage(on: .mac)
+            let mac = error.userMessage(on: .mirroringMac)
             #expect(!mac.contains("iPhone"), "\(error): \(mac)")
             #expect(!mac.contains("iOS"), "\(error): \(mac)")
             #expect(error.userMessage(on: .phone) == error.userMessage)
@@ -778,7 +778,7 @@ struct MacDirectSyncMirrorTests {
     }
 }
 
-/// Mirror plan U8 (KTD7, KTD8, R14, R15): mirrored cards and the Mac widget show the host's
+/// Mirror KTD7, KTD8, R14, R15: mirrored cards and the Mac widget show the host's
 /// state, typed, and nothing local.
 @MainActor
 @Suite("Mirror host state wins")

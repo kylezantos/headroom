@@ -408,7 +408,7 @@ struct CheckNowCoordinatorTests {
 }
 
 #if os(macOS)
-/// Mirror plan U3 (KTD4; AE3, R1, R2): a mirroring Mac answers no phone request. Intake
+/// Mirror KTD4; AE3, R1, R2: a mirroring Mac answers no phone request. Intake
 /// follows the mode, so neither the iCloud observer, the launch scan nor Direct Sync admits
 /// one, and nothing is probed, published or written as a receipt.
 @MainActor

@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import HeadroomCore
 
-/// Mirror plan U1 (KTD1, KTD2; R1, R4, R14, R22): one operating mode. Display readers follow
+/// Mirror KTD1, KTD2; R1, R4, R14, R22: one operating mode. Display readers follow
 /// it, the engine list stays local, and local work cannot execute while mirroring.
 @MainActor
 @Suite
@@ -248,7 +248,7 @@ struct MirrorModeBoundaryTests {
         let startedGeneration = h.store.modeGeneration
 
         enterMirror(h.store)
-        // Mirror U2 (KTD10): exit runs its own launch-path refresh. Its read is held, so the
+        // Mirror KTD10: exit runs its own launch-path refresh. Its read is held, so the
         // overtaken result is seen alone.
         let resume = h.store.exitMirrorMode()
         defer { h.store.engine?.stop() }

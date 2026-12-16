@@ -3,9 +3,9 @@ import HeadroomCore
 import Testing
 @testable import Headroom
 
-/// Mirror plan U8 (KTD7, KTD8, R14, R15): a mirrored card shows the host's state and nothing
+/// Mirror KTD7, KTD8, R14, R15: a mirrored card shows the host's state and nothing
 /// local. These pin the decisions that pick a card's body (capability notice, setup shells,
-/// Compact fallback) without rendering; the `mirrored` render scenario arrives with U11.
+/// Compact fallback) without rendering; the `mirrored` render scenario draws them.
 @MainActor
 @Suite(.sharedAppState, .serialized)
 struct MirroredCardTests {

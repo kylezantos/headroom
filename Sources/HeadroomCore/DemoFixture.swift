@@ -579,7 +579,7 @@ extension DemoFixture {
         /// in-memory record store seeded by `defaultLoginRecords`, for Claude as for Codex:
         /// a demo launch reads no CLI file (`AppComposition.claudeIdentityReader` is nil).
         case merged
-        /// Mirror U11 (KTD13, R25): this Mac mirrors "Studio Mac" over Tailscale HTTPS, read a
+        /// Mirror KTD13, R25: this Mac mirrors "Studio Mac" over Tailscale HTTPS, read a
         /// minute ago. The host's Claude (Personal, Work), Codex and Anthropic API spend show;
         /// this Mac's own Claude account stays local and is never read. Each mirrored scenario
         /// below poses one more state through `DemoFixture.mirrorPose(for:now:)`.
@@ -604,7 +604,7 @@ extension DemoFixture {
         /// content stay.
         case mirroredDifferentMac = "mirrored-different-mac"
 
-        /// Mirror U11: posed through the KTD13 seam rather than read from local providers.
+        /// Mirror KTD13: posed through the store's seam rather than read from local providers.
         public var isMirrored: Bool {
             switch self {
             case .mirrored, .mirroredDimmed, .mirroredPastReset, .mirroredWaiting, .mirroredUnreachable,

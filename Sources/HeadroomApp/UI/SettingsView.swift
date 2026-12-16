@@ -454,7 +454,7 @@ struct SettingsView: View {
     /// produced a reading. A never-signed-in stale reason — or nothing fetched at all — is the
     /// case Accounts exists to answer, so that is the room the window opens in.
     ///
-    /// Mirror R14/R22 (U10): `snapshot(for:)` is the host's while mirroring, so it is never
+    /// Mirror R14/R22: `snapshot(for:)` is the host's while mirroring, so it is never
     /// paired with local accounts here; a mirroring Mac has nothing to set up and never opens
     /// on Accounts.
     static func hasSignedInAccount(in store: UsageStore) -> Bool {
@@ -611,7 +611,7 @@ struct ClaudeDuplicateLoginScan: View {
         let mergedAway: [AccountKey: AccountKey]
     }
 
-    /// Mirror R14 (U10): local accounts only, compared by their own `.claude.json`. The
+    /// Mirror R14: local accounts only, compared by their own `.claude.json`. The
     /// badges draw only in the local Accounts tile, so nothing is scanned while mirroring, when
     /// the display projection and `snapshot(for:)` are the host's.
     static func scanInput(_ store: UsageStore) -> ScanInput? {

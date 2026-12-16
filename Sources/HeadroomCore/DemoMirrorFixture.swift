@@ -1,7 +1,7 @@
 #if os(macOS)
 import Foundation
 
-/// Mirror U11 (KTD13, R25): the mirrored scenarios' host side. Each pose is a connection
+/// Mirror KTD13, R25: the mirrored scenarios' host side. Each pose is a connection
 /// state plus the content a host would serve, built the way a real host builds it (the
 /// phone projection of its snapshots, a lossless Direct Sync bundle, the resolver), so the
 /// mirroring store projects, ages and attends to it exactly as it does real host content.

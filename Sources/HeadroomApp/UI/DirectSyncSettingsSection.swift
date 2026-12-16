@@ -376,7 +376,7 @@ enum DirectSyncQRCode {
     }
 }
 
-/// Mirror R6, R17 (U10): the tile's one message line. A revocation sets both the store's
+/// Mirror R6, R17: the tile's one message line. A revocation sets both the store's
 /// notice and the manager's error; the notice speaks for both, so dismissing it leaves no
 /// second copy of the same why. A newer pairing attempt's own error wins.
 enum MirrorTileMessage: Equatable {
@@ -413,7 +413,7 @@ struct DirectSyncMirrorSettingsSection: View {
         if let manager = store.directSyncMirrorManager {
             content(manager)
         } else {
-            SettingsHelpText(text: "Mirroring another Mac is inactive in demo or test sessions.")
+            SettingsHelpText(text: MacMirrorPairingError.unavailable.userMessage)
         }
     }
 
@@ -468,7 +468,7 @@ struct DirectSyncMirrorSettingsSection: View {
     }
 }
 
-/// Mirror U11 (R25): the Mirror another Mac tile's drawing, every input handed in, so the
+/// Mirror R25: the Mirror another Mac tile's drawing, every input handed in, so the
 /// render harness poses each state without a mirror manager. `DirectSyncMirrorSettingsSection`
 /// feeds it from the manager.
 struct MirrorSettingsTileBody: View {

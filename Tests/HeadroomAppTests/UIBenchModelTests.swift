@@ -23,7 +23,7 @@ struct UIBenchModelTests {
         #expect(options.resolvedPanes == [.apiSpend])
     }
 
-    /// Mirror U11: `mirrored` poses a live host, so mirror mode's idle popover cost can be
+    /// `mirrored` poses a live host, so mirror mode's idle popover cost can be
     /// measured beside `multi3`.
     @Test func parsesTheMirroredScenario() throws {
         #expect(try parse("popover --scenario mirrored --runs 5").scenario == .mirrored)

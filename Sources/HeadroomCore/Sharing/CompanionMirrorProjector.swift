@@ -32,9 +32,6 @@ public struct MirroredUsageState: Equatable, Sendable {
     /// shows one waiting state and never local readings.
     public let hasHostContent: Bool
 
-    /// Mirror R11: paired, with no host content yet.
-    public var isWaitingForHost: Bool { !hasHostContent }
-
     public init(
         generatedAt: Date,
         providerOrder: [ProviderID],
@@ -114,18 +111,11 @@ public enum CompanionMirrorProjector {
             }
             displayNames[providerID] = provider.displayName
 
-            if let attention = provider.capabilityAttention {
-                capabilityAttention[providerID] = attention
-                capabilities[providerID] = ProviderCapabilityStatus(
-                    state: capabilityState(for: attention),
-                    observedAt: content.generatedAt
-                )
-            } else {
-                capabilities[providerID] = ProviderCapabilityStatus(
-                    state: .available,
-                    observedAt: content.generatedAt
-                )
-            }
+            capabilityAttention[providerID] = provider.capabilityAttention
+            capabilities[providerID] = ProviderCapabilityStatus(
+                state: provider.capabilityAttention.map(capabilityState(for:)) ?? .available,
+                observedAt: content.generatedAt
+            )
 
             var rows: [DisplayAccount] = []
             var primaryKey: AccountKey?
@@ -250,7 +240,7 @@ public enum CompanionMirrorProjector {
                 account.attention, title: account.title, audience: .mirroringMac)
             freshness = .stale(needsAttention ? .needsReauth(message) : .transient(message))
         }
-        let capturedAt: Date? = freshness == .pending ? nil : (account.capturedAt ?? fallbackCapturedAt)
+        let capturedAt: Date? = freshness == .pending ? nil : capturedFallback
         return UsageSnapshot(
             providerID: providerID,
             windows: windows,
@@ -272,46 +262,11 @@ public enum CompanionMirrorProjector {
         if summary.hasDisplayValue,
            let resetAt = CompanionFreshnessRule.pastResetTime(summary, at: now, isRemembered: isRemembered)
         {
-            return usageWindow(from: summary.madeUnavailable(since: resetAt))
+            return UsageWindow(widgetSummary: summary.madeUnavailable(since: resetAt))
         }
-        let window = usageWindow(from: summary)
+        let window = UsageWindow(widgetSummary: summary)
         guard dimmed, window.freshness.isLive else { return window }
         return window.withFreshness(.stale(observedAt: summary.observedAt ?? observedFallback))
-    }
-
-    private static func usageWindow(from summary: WidgetWindowSummary) -> UsageWindow {
-        let kind: WindowKind
-        switch summary.kind {
-        case .fiveHour:
-            kind = .fiveHour
-        case .weekly:
-            kind = .weekly
-        case .other(let name):
-            if let duration = summary.billingPeriodDuration, duration > 0 {
-                kind = .billingPeriod(label: name, duration: duration)
-            } else {
-                kind = .other(name)
-            }
-        }
-        let freshness: UsageWindowFreshness
-        switch summary.freshness {
-        case .live:
-            freshness = .live
-        case .stale(let observedAt):
-            freshness = .stale(observedAt: observedAt)
-        case .unavailable(let since):
-            freshness = .unavailable(since: since)
-        }
-        let utilization = summary.utilization ?? (100 - summary.percentRemaining)
-        return UsageWindow(
-            kind: kind,
-            utilization: utilization,
-            resetSchedule: summary.resetSchedule,
-            resetLabel: summary.resetLabel,
-            resetTimeZoneIdentifier: summary.resetTimeZoneIdentifier,
-            freshness: freshness,
-            observedAt: summary.observedAt
-        )
     }
 
     private static func apiSpendSnapshot(
@@ -338,7 +293,7 @@ public enum CompanionMirrorProjector {
             amount: summary.amount,
             currency: summary.currency,
             periodLabel: summary.periodLabel,
-            kind: summary.kind ?? .periodSpend,
+            kind: summary.semanticKind,
             capturedAt: summary.capturedAt,
             freshness: freshness
         )

@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import HeadroomCore
 
-/// Mirror plan U5 (KTD6, R10–R12, AE4, AE5): host readings age on this Mac by the phone's
+/// Mirror KTD6, R10–R12, AE4, AE5: host readings age on this Mac by the phone's
 /// rule (`CompanionFreshnessRule`, app surface), with the host's `generatedAt` as the dim
 /// clock and the Mac widget file stamped with it.
 @MainActor
@@ -122,6 +122,12 @@ struct MirroredFreshnessTests {
         func coordinate<T>(_ work: () -> T) -> T? { work() }
     }
 
+    private final class UnavailableTokenStore: DirectSyncTokenStoring, @unchecked Sendable {
+        func loadToken() -> DirectSyncTokenLookup { .unavailable }
+        func saveToken(_ token: String) -> Bool { true }
+        func deleteToken() -> Bool { true }
+    }
+
     private final class SavedTokenStore: DirectSyncTokenStoring, @unchecked Sendable {
         func loadToken() -> DirectSyncTokenLookup { .found("mirror-token") }
         func saveToken(_ token: String) -> Bool { true }
@@ -172,6 +178,58 @@ struct MirroredFreshnessTests {
             #expect(Countdown.staleReadLabel(capturedAt: snapshot.capturedAt, now: relaunch) == "Last read 1 hr ago")
         }
         #expect(rig.widgets.exports.last?.generatedAt == published.generatedAt)
+    }
+
+    /// R12: a paired launch writes the Mac widget file once. Cached host content is that one
+    /// write (never a waiting state first); with no cache the waiting state is. The launch
+    /// path's `start()` re-entering mirror mode writes nothing more.
+    @Test(arguments: [true, false])
+    func aPairedLaunchExportsTheWidgetFileOnce(withCachedContent: Bool) async throws {
+        let suite = "headroom.mirror.launch-export.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-launch-export-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let profiles = DirectSyncProfileStore(defaults: defaults)
+        profiles.save(DirectSyncPairedProfile(
+            sourceID: Self.hostSourceID, deviceID: "travel-mac", serverName: "Main Mac",
+            endpoints: [DirectSyncEndpoint(kind: .lanIP, baseURL: "http://127.0.0.1:9")]))
+        var published: CompanionResolvedContent?
+        if withCachedContent {
+            let earlierLaunch = DirectSyncSnapshotStore(
+                cache: CompanionSnapshotCache(
+                    storage: CompanionDirectoryCacheStorage(directory: directory),
+                    coordinator: ImmediateCacheCoordinator(),
+                    scope: DirectSyncAccountScope(profileStore: profiles)),
+                profileStore: profiles, receiptDirectory: directory, now: { Self.t0 })
+            published = try #require(earlierLaunch.ingest(try Self.bundle())?.content)
+        }
+
+        // An unreadable Keychain keeps the pairing and starts no stream, so `start()` stays
+        // off the network.
+        let manager = MacDirectSyncMirrorManager(
+            defaults: defaults, tokenStore: UnavailableTokenStore(), cacheDirectory: directory,
+            deviceNameProvider: { "Travel Mac" }, now: { Self.t0 })
+        defer { manager.stopObserving() }
+        #expect(manager.isPaired)
+        let rig = Rig(at: Self.t0, entersMirror: false)
+        rig.store.bindDirectSyncMirror(manager)
+
+        #expect(rig.widgets.exports.count == 1)
+        let launchExport = try #require(rig.widgets.exports.last)
+        if let published {
+            #expect(launchExport.generatedAt == published.generatedAt)
+            #expect(!rig.store.isWaitingForMirroredContent)
+        } else {
+            #expect(rig.store.isWaitingForMirroredContent)
+        }
+
+        await rig.store.start()
+        #expect(rig.store.isMirroring)
+        #expect(rig.widgets.exports.count == 1)
     }
 
     /// AE4: a cached snapshot past the dim threshold, the app launching with the host

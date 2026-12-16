@@ -574,7 +574,7 @@ struct DemoFixtureTests {
 }
 
 #if os(macOS)
-/// Mirror U11 (KTD13, R25): every mirrored scenario poses its store through the seam, with
+/// Mirror KTD13, R25: every mirrored scenario poses its store through the seam, with
 /// no paired manager, and the pose goes through the real projection, freshness and
 /// attention paths.
 @MainActor

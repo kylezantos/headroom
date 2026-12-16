@@ -1,13 +1,6 @@
 import Foundation
 import Network
 
-/// Which device prints a Direct Sync failure. The phone pairs with "your Mac"; a Mac mirroring
-/// another Mac pairs with "the host Mac" and must never read "iPhone" (mirror plan U7).
-public enum DirectSyncClientAudience: Sendable {
-    case phone
-    case mac
-}
-
 /// Typed failures from `DirectSyncClient` (P0-2: zero occurrences of banned phone words).
 public enum DirectSyncClientError: Error, Equatable, Sendable {
     case invalidURL
@@ -30,10 +23,10 @@ public enum DirectSyncClientError: Error, Equatable, Sendable {
     /// The phone's wording.
     public var userMessage: String { userMessage(on: .phone) }
 
-    public func userMessage(on audience: DirectSyncClientAudience) -> String {
+    public func userMessage(on audience: CompanionAudience) -> String {
         switch audience {
         case .phone: phoneMessage
-        case .mac: macMessage
+        case .mirroringMac: macMessage
         }
     }
 

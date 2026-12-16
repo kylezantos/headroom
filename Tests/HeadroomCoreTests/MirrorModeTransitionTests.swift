@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import HeadroomCore
 
-/// Mirror plan U2 (KTD2, KTD8, KTD10; R5, R6, R9): entering mirror mode leaves nothing local
+/// Mirror KTD2, KTD8, KTD10; R5, R6, R9: entering mirror mode leaves nothing local
 /// running or waiting, and leaving it restores local operation at once.
 @MainActor
 @Suite

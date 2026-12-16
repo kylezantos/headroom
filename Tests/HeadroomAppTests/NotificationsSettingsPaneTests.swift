@@ -58,7 +58,7 @@ struct NotificationsSettingsPaneTests {
 
     // MARK: Mirror R21
 
-    /// Mirror plan U10: reminders and banked-reset notices never run from mirrored data, and
+    /// Mirror mode: reminders and banked-reset notices never run from mirrored data, and
     /// the pane says so only while mirroring.
     @Test func mirroringLineShowsOnlyWhileMirroring() async {
         let fixture = makeFixture()

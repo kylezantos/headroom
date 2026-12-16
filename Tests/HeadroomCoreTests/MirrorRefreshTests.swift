@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import HeadroomCore
 
-/// Mirror plan U6 (KTD9, R13, AE6): the mirror's Refresh runs on the phone's
+/// Mirror KTD9, R13, AE6: the mirror's Refresh runs on the phone's
 /// `CheckNowMachine` and follows only a request this Mac made.
 @MainActor
 @Suite("Mirror refresh")

@@ -336,6 +336,8 @@ struct ProviderCardView: View {
     var hasReadingOnRecord: (AccountKey) -> Bool = { _ in true }
     /// Antigravity's row switches (KTD1), for the same reason.
     var antigravityRowVisibility: AntigravityRowVisibility = .all
+    /// Pure Mirror Mode: suppress local Terminal sign-in and account-removal affordances.
+    var isMirrored: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsConnectedChip = false
@@ -1070,7 +1072,8 @@ struct ProviderCardView: View {
             onRetry: entry.kind.offersRetry ? { (onRetryAccount ?? { _ in onRetrySetup() })(entry.account) } : {},
             showsMark: showsMark,
             claimBankedResetReveal: claimBankedResetReveal,
-            readLoading: { loadingForAccount(entry.account.key) }
+            readLoading: { loadingForAccount(entry.account.key) },
+            isMirrored: isMirrored
         )
     }
 
@@ -1186,6 +1189,10 @@ struct ProviderCardView: View {
         for account: ProviderAccount,
         onRetry: @escaping () -> Void
     ) {
+        if isMirrored {
+            onRetry()
+            return
+        }
         SetupSessions.performRecovery(action, for: account, onRetry: onRetry)
     }
 

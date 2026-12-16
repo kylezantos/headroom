@@ -449,11 +449,12 @@ struct PopoverView: View {
                 // CA-P14: Stop Waiting on a never-signed-in extra can remove the account it
                 // made. The card offers it only where `UsageStore.stopWaitingRemovesAccount`
                 // holds; the removal is the one Settings runs.
-                onRemoveAccount: { account in
+                onRemoveAccount: store.isMirroring ? nil : { account in
                     Task { await AccountsSettingsInteractions.stopWaitingAndRemove(account, from: store) }
                 },
                 hasReadingOnRecord: { store.hasReadingOnRecord($0) },
-                antigravityRowVisibility: store.antigravityRowVisibility
+                antigravityRowVisibility: store.antigravityRowVisibility,
+                isMirrored: store.isMirroring
             )
             .id(meterRecipeKey)
             .transition(.opacity)

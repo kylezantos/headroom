@@ -280,6 +280,9 @@ struct AccountSectionView: View {
     var showsMark: Bool = true
     var claimBankedResetReveal: ((AccountKey, Int?) -> Bool)? = nil
     var readLoading: () -> AccountLoadingState = { .init() }
+    /// Pure Mirror Mode: render stale/reauth messages as read-only status text rather than
+    /// launching local Terminal sign-in on the mirroring Mac.
+    var isMirrored: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.headroomTuning) private var tuning
@@ -629,7 +632,7 @@ struct AccountSectionView: View {
         presentation: ProviderRecoveryPresentation?,
         hasFailureMessage: Bool
     ) -> some View {
-        let chips = setupRowChips(
+        let chips = isMirrored ? [] : setupRowChips(
             state: setupState,
             presentation: presentation,
             hasFailureMessage: hasFailureMessage

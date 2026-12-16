@@ -360,6 +360,18 @@ struct MacDirectSyncMirrorTests {
         #expect(localProbeCounter.count == 0)
         #expect(!store.isRefreshing)
 
+        // 4b. Card-level retries and due dispatches also stay remote-only and never probe locally.
+        store.dispatchDueNow()
+        store.dispatchDueNow(for: .claude)
+        store.refreshProviderNow(.claude)
+        for _ in 0..<40 {
+            if checkNowCounter.count >= 2 && !store.isRefreshing { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(checkNowCounter.count == 2)
+        #expect(localProbeCounter.count == 0)
+        #expect(!store.isRefreshing)
+
         // 5. Unpair cleanly exits Mirror Mode and clears mirrored state.
         await mirrorManager.unpair()
         #expect(!store.isMirroring)

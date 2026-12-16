@@ -1221,10 +1221,22 @@ public final class UsageStore {
     /// setup coordinator's checks (R4, KTD7). A front-of-queue request, so watching one
     /// sign-in never fans out into a full fleet poll.
     public func refreshAccountNow(_ key: AccountKey, origin: UserRefreshOrigin = .accountAction) {
+        #if os(macOS)
+        if isMirroring {
+            triggerMirroredRefresh()
+            return
+        }
+        #endif
         scheduler.requestPriority(key, origin: origin)
     }
 
     func refreshAccount(_ key: AccountKey, origin: UserRefreshOrigin = .accountAction) async {
+        #if os(macOS)
+        if isMirroring {
+            triggerMirroredRefresh()
+            return
+        }
+        #endif
         scheduler.requestPriority(key, origin: origin)
         await scheduler.waitForCompletion(of: key)
     }
@@ -1232,16 +1244,28 @@ public final class UsageStore {
     /// R18: provider capability recovery re-checks every attached account, bypassing
     /// capability-failure backoff without waking any other provider.
     public func refreshProviderNow(_ providerID: ProviderID) {
+        #if os(macOS)
+        if isMirroring {
+            triggerMirroredRefresh()
+            return
+        }
+        #endif
         for account in accounts(for: providerID) { refreshAccountNow(account.key) }
     }
 
     /// Timer tick, popover open, or a Settings surface change: probe whatever is due, one
     /// per CLI lane, without marking anything due that is not (KTD6, KTD11).
     public func dispatchDueNow() {
+        #if os(macOS)
+        if isMirroring { return }
+        #endif
         scheduler.dispatchDue()
     }
 
     public func dispatchDueNow(for providerID: ProviderID) {
+        #if os(macOS)
+        if isMirroring { return }
+        #endif
         scheduler.dispatchDue(for: providerID)
     }
 

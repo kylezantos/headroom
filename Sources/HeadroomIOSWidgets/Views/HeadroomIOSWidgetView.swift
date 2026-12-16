@@ -131,22 +131,28 @@ struct HeadroomIOSWidgetView: View {
     /// The host's `--demo` screenshot presentation hides the capsule (U7).
     private var showsDemoCapsule: Bool { isDemoMode && entry.showsDemoBadge }
 
-    /// R7: the style and color this widget chose in Edit Widget.
+    /// R7: the style and color this widget chose in Edit Widget. Audit B3: an envelope with no
+    /// subscription provider draws the status card instead of an empty body.
+    @ViewBuilder
     private func content(_ envelope: WidgetSnapshotEnvelope) -> some View {
-        HeadroomWidgetStyledBody(
-            style: entry.style,
-            family: coreFamily,
-            envelope: envelope,
-            colorMode: entry.colorMode,
-            now: entry.date,
-            footerPrefix: footerPrefix,
-            freshness: entry.freshnessTreatment
-        )
+        if let status = WidgetStatusState.content(envelope) {
+            statusCard(status)
+        } else {
+            HeadroomWidgetStyledBody(
+                style: entry.style,
+                family: coreFamily,
+                envelope: envelope,
+                colorMode: entry.colorMode,
+                now: entry.date,
+                footerPrefix: footerPrefix,
+                freshness: entry.freshnessTreatment
+            )
+        }
     }
 
     private var displayedEnvelope: WidgetSnapshotEnvelope? {
         switch entry.state {
-        case .demo(let envelope), .content(let envelope): envelope
+        case .demo(let envelope), .content(let envelope): WidgetStatusState.content(envelope) == nil ? envelope : nil
         default: nil
         }
     }

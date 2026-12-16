@@ -28,6 +28,9 @@ public enum WidgetStatusState: Sendable, Equatable, CaseIterable {
     case iosCorrupt
     /// The payload's schema is newer than this build can read.
     case iosIncompatibleSchema
+    /// Audit B3: sharing or sync is on, but every subscription provider is switched off on the
+    /// Mac (a spend-only setup). Both the Mac and the phone widgets show it.
+    case noSubscriptions
 
     public var title: String {
         switch self {
@@ -40,6 +43,7 @@ public enum WidgetStatusState: Sendable, Equatable, CaseIterable {
         case .iosWaitingForMac: "Waiting for your Mac"
         case .iosCorrupt: "Couldn’t read the data"
         case .iosIncompatibleSchema: "Update Headroom"
+        case .noSubscriptions: CompanionCardCopy.noSubscriptionsTitle
         }
     }
 
@@ -57,6 +61,7 @@ public enum WidgetStatusState: Sendable, Equatable, CaseIterable {
         case .iosWaitingForMac: "Open Headroom on your Mac to send a reading."
         case .iosCorrupt: "Open Headroom on your Mac and choose Check Now."
         case .iosIncompatibleSchema: "Update the app on your Mac and iPhone."
+        case .noSubscriptions: CompanionCardCopy.noSubscriptionsAction
         }
     }
 
@@ -68,6 +73,7 @@ public enum WidgetStatusState: Sendable, Equatable, CaseIterable {
         case .macDisabled, .iosDisabled: "Off"
         case .iosCorrupt: "Unreadable"
         case .macIncompatibleSchema, .iosIncompatibleSchema: "Update"
+        case .noSubscriptions: "None"
         }
     }
 
@@ -77,7 +83,17 @@ public enum WidgetStatusState: Sendable, Equatable, CaseIterable {
         switch self {
         case .macPending, .iosWaitingForMac: 0
         case .macSetupNeeded, .macIncompatibleSchema, .macDisabled,
-             .iosDisabled, .iosSetupNeeded, .iosCorrupt, .iosIncompatibleSchema: 0.46
+             .iosDisabled, .iosSetupNeeded, .iosCorrupt, .iosIncompatibleSchema, .noSubscriptions: 0.46
         }
+    }
+}
+
+public extension WidgetStatusState {
+    /// Audit B3: the status an enabled envelope shows in place of its styled body. An empty
+    /// provider list with sync on means the Mac tracks no subscription (sync off arrives as a
+    /// disabled envelope, which the hosts route first), so the tile says that rather than
+    /// drawing nothing. A non-empty list draws as usage: a provider it lacks is not this state.
+    static func content(_ envelope: WidgetSnapshotEnvelope) -> WidgetStatusState? {
+        envelope.status == .enabled && envelope.providers.isEmpty ? .noSubscriptions : nil
     }
 }

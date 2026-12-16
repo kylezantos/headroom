@@ -29,7 +29,7 @@ struct HeadroomWidgetView: View {
             // KTD9 (widget-styles plan): a style's full-bleed layer — Liquid Level's wash —
             // sits under the padded content. It reads the rendering mode itself, so it also
             // draws (as a translucent primary wash) in accented and StandBy.
-            if case .content(let envelope) = entry.state {
+            if case .content(let envelope) = entry.state, WidgetStatusState.content(envelope) == nil {
                 HeadroomWidgetStyledBackground(style: entry.style, family: coreFamily, envelope: envelope, colorMode: entry.colorMode,
                                                freshness: entry.freshnessTreatment)
             }
@@ -68,16 +68,21 @@ struct HeadroomWidgetView: View {
         case .pending:
             statusCard(.macPending)
         case .content(let envelope):
-            // R7: the style and color this widget chose in Edit Widget.
-            HeadroomWidgetStyledBody(
-                style: entry.style,
-                family: coreFamily,
-                envelope: envelope,
-                colorMode: entry.colorMode,
-                now: entry.date,
-                footerPrefix: HeadroomWidgetCopy.macFooterPrefix,
-                freshness: entry.freshnessTreatment
-            )
+            // Audit B3: every subscription switched off on the Mac is a status, not an empty tile.
+            if let status = WidgetStatusState.content(envelope) {
+                statusCard(status)
+            } else {
+                // R7: the style and color this widget chose in Edit Widget.
+                HeadroomWidgetStyledBody(
+                    style: entry.style,
+                    family: coreFamily,
+                    envelope: envelope,
+                    colorMode: entry.colorMode,
+                    now: entry.date,
+                    footerPrefix: HeadroomWidgetCopy.macFooterPrefix,
+                    freshness: entry.freshnessTreatment
+                )
+            }
         }
     }
 

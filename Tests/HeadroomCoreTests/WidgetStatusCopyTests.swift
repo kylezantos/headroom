@@ -37,6 +37,61 @@ struct WidgetStatusCopyTests {
         #expect(WidgetStatusState.iosIncompatibleSchema.message == "Update the app on your Mac and iPhone.")
     }
 
+    /// Audit B3: the no-subscriptions status reads the words kept beside the app's own line.
+    @Test func noSubscriptionsStrings() {
+        #expect(WidgetStatusState.noSubscriptions.title == "No subscriptions")
+        #expect(WidgetStatusState.noSubscriptions.message == "Turn on a provider on your Mac.")
+        #expect(WidgetStatusState.noSubscriptions.title == CompanionCardCopy.noSubscriptionsTitle)
+        #expect(WidgetStatusState.noSubscriptions.message == CompanionCardCopy.noSubscriptionsAction)
+        #expect(WidgetStatusState.noSubscriptions.lockScreenWord == "None")
+        #expect(WidgetStatusState.noSubscriptions.loadingPlaceholder(availableWidth: 44) == nil)
+        for text in [CompanionCardCopy.noSubscriptionsTitle, CompanionCardCopy.noSubscriptionsAction] {
+            #expect(!text.contains("\u{2014}"), "\(text)")
+            #expect(!text.contains("'"), "\(text)")
+        }
+    }
+
+    /// Audit B3: which enabled envelopes draw a status instead of their styled body.
+    @Test func onlyAnEnabledEnvelopeWithNoProvidersIsNoSubscriptions() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let spend = WidgetAPISpendSummary(id: "claude", displayName: "Anthropic API", amount: 142.67, currency: "usd",
+                                          periodLabel: "Current month", capturedAt: now, freshness: .live)
+        let provider = WidgetProviderSummary(id: "claude", displayName: "Claude", planLabel: nil, freshness: .pending,
+                                             windows: [], renewalDate: nil)
+        let empty = WidgetSnapshotEnvelope(generatedAt: now, status: .enabled, providers: [])
+        let spendOnly = WidgetSnapshotEnvelope(generatedAt: now, status: .enabled, providers: [], apiSpendProviders: [spend])
+        let tracked = WidgetSnapshotEnvelope(generatedAt: now, status: .enabled, providers: [provider])
+        #expect(WidgetStatusState.content(empty) == .noSubscriptions)
+        #expect(WidgetStatusState.content(spendOnly) == .noSubscriptions)
+        #expect(WidgetStatusState.content(tracked) == nil)
+        #expect(WidgetStatusState.content(.disabled(generatedAt: now)) == nil)
+    }
+
+    /// Audit B3, the Mac widget's path: the projector's envelope with every subscription off
+    /// reaches the host as content and routes to the status card; sharing off stays disabled.
+    @Test func theMacProjectionWithNoSubscriptionsRoutesToTheStatus() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let on = WidgetSnapshotProjector.project(snapshots: [:], providerOrder: [], displayNames: [:], renewalDate: { _ in nil },
+                                                 widgetsEnabled: true, generatedAt: now)
+        #expect(on.status == .enabled)
+        #expect(WidgetStatusState.content(on) == .noSubscriptions)
+        let off = WidgetSnapshotProjector.project(snapshots: [:], providerOrder: [], displayNames: [:], renewalDate: { _ in nil },
+                                                  widgetsEnabled: false, generatedAt: now)
+        #expect(off.status == .disabled)
+        #expect(WidgetStatusState.content(off) == nil)
+    }
+
+    /// Audit B3, the phone's path: the timeline mapping hands the envelope through as content.
+    @Test func thePhoneMappingWithNoSubscriptionsRoutesToTheStatus() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let empty = WidgetSnapshotEnvelope(generatedAt: now, status: .enabled, providers: [])
+        let state = IOSWidgetSnapshotState.from(cacheRead: .snapshot(empty))
+        #expect(state == .content(empty))
+        if case .content(let envelope) = state {
+            #expect(WidgetStatusState.content(envelope) == .noSubscriptions)
+        }
+    }
+
     /// WCW4: the vessel must not imply a reading. The two "nothing has ever arrived" states
     /// draw an empty mark; every other state draws the same neutral half-full one.
     @Test func onlyTheNoReadingStatesDrawAnEmptyVessel() {

@@ -1,6 +1,21 @@
 #if os(macOS)
 import Foundation
 
+/// Mirror R6/KTD10: why mirror mode ended. Only a revocation leaves a notice.
+public enum MirrorExitReason: Equatable, Sendable {
+    case stopMirroring
+    case revoked(hostName: String?)
+}
+
+/// Mirror R6: the host removed this Mac. Shown until dismissed; names the host when known.
+public struct MirrorRevocationNotice: Equatable, Sendable {
+    public let hostName: String?
+
+    public init(hostName: String?) {
+        self.hostName = hostName
+    }
+}
+
 /// Pure Mirror Mode integration for `UsageStore`.
 ///
 /// When bound to a paired `MacDirectSyncMirrorManager`, `UsageStore` serves all providers,
@@ -17,11 +32,15 @@ extension UsageStore {
 
         manager.onPairingChanged = { [weak self, weak manager] paired in
             guard let self, let manager else { return }
+            // Read before the metadata sync: a revoked pairing has already lost its profile.
+            let hostName = self.mirroredMacName ?? manager.pairedMacName
             self.syncMirrorMetadata(from: manager)
             if paired {
                 self.enterMirrorMode(from: manager)
             } else {
-                self.exitMirrorMode()
+                // R9: only a pairing change ends mirror mode; an unreachable host never
+                // reaches this callback.
+                self.exitMirrorMode(manager.state == .revoked ? .revoked(hostName: hostName) : .stopMirroring)
             }
         }
         manager.onSnapshotIngested = { [weak self, weak manager] resolved in
@@ -48,18 +67,48 @@ extension UsageStore {
         enterMirrorMode()
     }
 
+    /// Mirror KTD2, KTD8: from here on nothing local runs or waits. The mode generation
+    /// moves first, so a probe still in flight finishes unmerged; then the engine stops,
+    /// queued user work is withdrawn and Refresh ends, and every open sign-in handoff gets
+    /// Stop Waiting. Entering again while mirroring changes nothing local.
     func enterMirrorMode() {
+        let leavesLocalMode = runsLocalWork
         setOperatingMode(.mirroring)
-        // Never run local CLI probes or host Direct Sync while mirroring another Mac.
         engine?.stop()
         engine = nil
         if let coordinator = directSyncCoordinator, coordinator.isEnabled {
             coordinator.isEnabled = false
         }
+        if leavesLocalMode {
+            mirrorRevocationNotice = nil
+            endLocalUserWorkForMirrorEntry()
+            stopOpenSetupHandoffs()
+        }
         exportWidgetSnapshot()
     }
 
-    func exitMirrorMode() {
+    /// Mirror KTD8: Stop Waiting on every open handoff, through the app's own path when it
+    /// is wired. The Terminal window stays open for the user; its later exit finds the
+    /// session cancelled and asks for no check.
+    public func stopOpenSetupHandoffs() {
+        guard let setupCoordinator else { return }
+        for key in setupCoordinator.accountsWithOpenSessions {
+            if let stop = setupHandoffStopper,
+               let account = accounts(for: key.providerID).first(where: { $0.key == key }) {
+                stop(account)
+            } else {
+                setupCoordinator.forceCancel(key)
+            }
+        }
+    }
+
+    /// Mirror KTD10: exit is local first, in this order: the mode turns local, the host's
+    /// content leaves every surface, then the launch path runs (one full refresh, then the
+    /// engine) without waiting for the popover. Kept local readings read as last known
+    /// until that refresh lands. Returns the launch-path task; nil when not mirroring.
+    @discardableResult
+    func exitMirrorMode(_ reason: MirrorExitReason = .stopMirroring) -> Task<Void, Never>? {
+        guard isMirroring else { return nil }
         mirrorRefreshTimeoutTask?.cancel()
         mirrorRefreshTimeoutTask = nil
         pendingMirrorRefreshRequestID = nil
@@ -68,8 +117,18 @@ extension UsageStore {
         mirroredMacName = nil
         mirroredRouteKind = nil
         mirroredConnectionState = directSyncMirrorManager?.state ?? .unpaired
+        if case .revoked(let hostName) = reason {
+            mirrorRevocationNotice = MirrorRevocationNotice(hostName: hostName)
+        }
         isRefreshing = false
+        resumeLocalRefreshStateAfterMirrorExit()
+        ageRetainedLocalReadingsForMirrorExit()
         exportWidgetSnapshot()
+        return Task { [weak self] in await self?.start() }
+    }
+
+    public func dismissMirrorRevocationNotice() {
+        mirrorRevocationNotice = nil
     }
 
     /// Projects a resolved Direct Sync snapshot into `mirroredState` and updates macOS widgets.

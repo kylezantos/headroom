@@ -343,6 +343,8 @@ enum SetupSessions {
         // The phone overlay tells a startup question from an approval by this reason, which
         // only the app knows; the coordinator carries the purpose alone.
         store.companionInteractiveReasonLookup = { key in interactiveReason(for: key) }
+        // Mirror KTD8: entering mirror mode runs this Stop Waiting on every open handoff.
+        store.setupHandoffStopper = { account in forceCancel(for: account) }
         for providerID in store.providerOrder {
             for account in store.accounts(for: providerID) {
                 let marker = completionMarker(
@@ -372,6 +374,8 @@ enum SetupSessions {
                 }
             }
         }
+        // Mirror KTD8: a launch already mirroring entered before this coordinator existed.
+        if store.isMirroring { store.stopOpenSetupHandoffs() }
     }
 
     /// A handoff whose Terminal closed while Headroom was quit. Its startup-question reason

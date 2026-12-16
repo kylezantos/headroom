@@ -243,12 +243,15 @@ public final class MacDirectSyncMirrorManager {
         streamTask?.cancel()
         streamTask = nil
         isObserving = false
-        if let profile, let token = tokenStore.loadToken().token {
-            await client.disconnect(
-                endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
-        }
+        let previous = profile
+        let token = tokenStore.loadToken().token
         wipeLocalPairing(nextState: .unpaired)
         onPairingChanged?(false)
+        // Mirror KTD10: the Mac is local before the host is told, best effort.
+        if let previous, let token {
+            await client.disconnect(
+                endpoints: previous.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: previous.sourceID)
+        }
     }
 
     // MARK: - Manual Check & Live Check Now

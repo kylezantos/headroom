@@ -198,6 +198,9 @@ public final class UsageStore {
     /// popover, the launch refresh, a phone's check-now request — awaits it instead of
     /// starting another probe round.
     @ObservationIgnored private var fullRefreshTask: Task<Void, Never>?
+    /// Mirror KTD10: the mode generation `fullRefreshTask` started under. A refresh that a
+    /// mode change overtook merges nothing, so a later caller must not settle for joining it.
+    @ObservationIgnored private var fullRefreshGeneration: UInt64 = 0
     /// When the in-flight full refresh started; nil while none runs.
     public private(set) var fullRefreshStartedAt: Date?
     /// KTD14.4: check-now's cooldown runs from the last completed full refresh, whatever
@@ -300,6 +303,8 @@ public final class UsageStore {
     public internal(set) var mirroredConnectionState: MacDirectSyncMirrorState = .unpaired
     @ObservationIgnored var mirrorRefreshTimeoutTask: Task<Void, Never>?
     @ObservationIgnored var pendingMirrorRefreshRequestID: String?
+    /// Mirror R6/KTD10: set when the host removed this Mac, until the user dismisses it.
+    public internal(set) var mirrorRevocationNotice: MirrorRevocationNotice?
     #endif
     /// Mirror KTD1: the one operating mode. Display readers follow it; the engine list,
     /// account state and every local probe stay this Mac's own. Changed only through
@@ -334,6 +339,10 @@ public final class UsageStore {
     /// or repopulate the continuity cache the detach cleared (code-review finding).
     @ObservationIgnored var attachmentGenerations: [AccountKey: UInt64] = [:]
     @ObservationIgnored var setupCoordinator: SetupSessionCoordinator?
+    /// Mirror KTD8: the app's Stop Waiting for one account (markers cleared, coordinator
+    /// slot released, the Terminal window left to the user). Nil in tests and harnesses,
+    /// where entry stops the coordinator's session directly.
+    @ObservationIgnored public var setupHandoffStopper: (@MainActor (ProviderAccount) -> Void)?
     /// Provider-ID order fixed at composition time. Account add/detach mutates the
     /// instance array at arbitrary positions, so deriving group order from instance
     /// order would demote a provider whose built-in was stop-tracked (code-review
@@ -607,7 +616,13 @@ public final class UsageStore {
         guard engine == nil, !isStarting else { return }
         isStarting = true
         defer { isStarting = false }
-        await refreshAll()
+        // Mirror KTD10: a pairing and its end inside the launch refresh discard what it
+        // read, so the launch path runs its refresh again for the Mac that is local now.
+        var generation: UInt64
+        repeat {
+            generation = modeGeneration
+            await refreshAll()
+        } while runsLocalWork && modeGeneration != generation
         // Mirror KTD2: the mode can change while the launch refresh runs.
         guard runsLocalWork, engine == nil else { return }
         // KTD6: the loop sleeps until the earliest due account in an idle lane (each
@@ -1250,11 +1265,15 @@ public final class UsageStore {
             await performRefreshAll(origin: origin)
             return
         }
-        if let fullRefreshTask {
-            await fullRefreshTask.value
-            return
+        while let running = fullRefreshTask {
+            let joinsCurrentMode = fullRefreshGeneration == modeGeneration
+            await running.value
+            if joinsCurrentMode { return }
+            // Mirror KTD10: the refresh this call waited on began before a mode change.
+            guard runsLocalWork else { return }
         }
         fullRefreshStartedAt = now()
+        fullRefreshGeneration = modeGeneration
         let task = Task { [weak self] in
             guard let self else { return }
             await self.performRefreshAll(origin: .fullRefresh)
@@ -1314,6 +1333,8 @@ public final class UsageStore {
     public func refreshAccountNow(_ key: AccountKey, origin: UserRefreshOrigin = .accountAction) {
         #if os(macOS)
         if isMirroring {
+            // Mirror KTD8: a setup check is about this Mac's own sign-in, never the host's.
+            guard origin != .setupCheck else { return }
             triggerMirroredRefresh()
             return
         }
@@ -1324,6 +1345,7 @@ public final class UsageStore {
     func refreshAccount(_ key: AccountKey, origin: UserRefreshOrigin = .accountAction) async {
         #if os(macOS)
         if isMirroring {
+            guard origin != .setupCheck else { return }
             triggerMirroredRefresh()
             return
         }
@@ -1397,7 +1419,10 @@ public final class UsageStore {
         if pollCadences != next { pollCadences = next }
     }
 
+    /// Mirror KTD9: the local writer of `isRefreshing`. While mirroring the mirror request is
+    /// the only writer, so a local refresh the entry overtook cannot raise it again.
     private func recomputeRefreshing() {
+        guard runsLocalWork else { return }
         recomputeVisibleRefreshWork()
         let next = userWorkPending || apiSpendUserRefreshDepth > 0
         guard isRefreshing != next else { return }
@@ -1417,12 +1442,45 @@ public final class UsageStore {
     }
 
     private func recomputeVisibleRefreshWork() {
+        guard runsLocalWork else { return }
         let pending = userRefreshRun?.entries.values.contains {
             $0.origin != .setupCheck && $0.outcome == nil
         } ?? false
         let next = pending || visibleRefreshOperationDepth > 0
         guard visibleRefreshWork.isInFlight != next else { return }
         visibleRefreshWork = VisibleRefreshWork(isInFlight: next, clearedAt: next ? nil : now())
+    }
+
+    /// Mirror KTD2: entry leaves no local user work showing or waiting. Queued requests are
+    /// withdrawn so their waiters return, and the run, its progress and Refresh end at once.
+    /// The depth counters stay with the refreshes that own them and unwind as they return.
+    func endLocalUserWorkForMirrorEntry() {
+        scheduler.withdrawAllUserWork()
+        refreshRunRetentionTask?.cancel()
+        refreshRunRetentionTask = nil
+        userRefreshRun = nil
+        refreshProgress = nil
+        if isRefreshing {
+            isRefreshing = false
+            refreshingClearedAt = now()
+        }
+        if visibleRefreshWork.isInFlight {
+            visibleRefreshWork = VisibleRefreshWork(isInFlight: false, clearedAt: now())
+        }
+    }
+
+    /// Mirror KTD10: back in local mode, Refresh and the footer follow local work again.
+    func resumeLocalRefreshStateAfterMirrorExit() {
+        recomputeRefreshing()
+    }
+
+    /// Mirror KTD10: a reading kept from before mirror mode reads as last known, as at
+    /// launch, until the exit refresh replaces it.
+    func ageRetainedLocalReadingsForMirrorExit() {
+        let date = now()
+        for (key, snapshot) in snapshots where snapshot.freshness == .live {
+            snapshots[key] = UsageContinuityPolicy.restoredSnapshot(snapshot, for: key.providerID, at: date)
+        }
     }
 
     /// A clock seam for testing the 0.5s hold plus 0.2s retention without a real wait.
@@ -2031,6 +2089,8 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerUserRunDidChange(_ run: UserRefreshRun) {
+        // Mirror KTD2: an overtaken probe landing while mirroring reopens no local run.
+        guard runsLocalWork else { return }
         refreshRunRetentionTask?.cancel()
         userRefreshRun = run
         recomputeVisibleRefreshWork()
@@ -2052,6 +2112,7 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerUserProgressDidChange(total: Int, completed: Int, landed: AccountKey?) {
+        guard runsLocalWork else { return }
         refreshProgress = RefreshProgress(
             total: total,
             completed: completed,

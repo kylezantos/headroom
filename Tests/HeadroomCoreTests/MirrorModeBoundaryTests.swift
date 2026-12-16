@@ -251,18 +251,25 @@ struct MirrorModeBoundaryTests {
         let startedGeneration = h.store.modeGeneration
 
         enterMirror(h.store)
-        h.store.exitMirrorMode()
+        // Mirror U2 (KTD10): exit runs its own launch-path refresh. Its read is held, so the
+        // overtaken result is seen alone.
+        let resume = h.store.exitMirrorMode()
+        defer { h.store.engine?.stop() }
         #expect(h.store.modeGeneration != startedGeneration)
         h.provider.gate.release()
+        h.provider.gate.suspendNextFetch()
         await refresh.value
         await h.coordinator.waitForPendingPosts()
 
         #expect(h.store.snapshots[localCodex]?.freshness == .pending)
         #expect(h.poster.posted.isEmpty)
 
-        // The next local read merges normally.
-        await h.store.refreshAll()
+        // The next local read, the exit's own, merges normally.
+        await h.provider.gate.waitUntilStarted()
+        h.provider.gate.release()
+        await resume?.value
         await h.coordinator.waitForPendingPosts()
+        #expect(h.provider.count == 2)
         #expect(h.store.snapshots[localCodex]?.freshness == .live)
         #expect(h.poster.posted.count == 1)
     }

@@ -289,11 +289,11 @@ enum SettingsCopy {
     static let mirroringTileTitle = "Mirroring another Mac"
 
     static func mirroringAccounts(hostName: String?) -> String {
-        "Showing accounts from \(mirroredHost(hostName)) over Tailscale. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone."
+        "Showing accounts from \(mirroredHost(hostName)). Manage accounts on that Mac, or stop mirroring in Widgets & iPhone."
     }
 
     static func mirroringAPISpend(hostName: String?) -> String {
-        "Showing API spend from \(mirroredHost(hostName)) over Tailscale. Manage API keys on that Mac, or stop mirroring in Widgets & iPhone."
+        "Showing API spend from \(mirroredHost(hostName)). Manage API keys on that Mac, or stop mirroring in Widgets & iPhone."
     }
 
     private static func mirroredHost(_ hostName: String?) -> String { hostName ?? "your main Mac" }

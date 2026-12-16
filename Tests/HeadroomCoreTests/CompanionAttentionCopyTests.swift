@@ -106,6 +106,19 @@ struct CompanionAttentionCopyTests {
         #expect(mirror.contains("main Mac"))
     }
 
+    /// VM acceptance: "Sign in to Main on your main Mac" stuttered. A mirror drops the default
+    /// account's name; a name the person chose stays, and the phone's wording is unchanged.
+    @Test func mirrorDropsTheDefaultAccountNameFromSignInCopy() {
+        #expect(CompanionAttentionCopy.account(.signInRequired, title: "Main", audience: .mirroringMac)
+            == "Sign in on your main Mac")
+        #expect(CompanionAttentionCopy.account(.signInAgain, title: "Main", audience: .mirroringMac)
+            == "Sign in again on your main Mac")
+        #expect(CompanionAttentionCopy.account(.signInRequired, title: "Work", audience: .mirroringMac)
+            == "Sign in to Work on your main Mac")
+        #expect(CompanionAttentionCopy.account(.signInRequired, title: "Main", audience: .phone)
+            == "Sign in to Main on your Mac")
+    }
+
     @Test func mirroringMacCopyExactForms() {
         #expect(CompanionAttentionCopy.account(.workspaceApproval, audience: .mirroringMac)
             == "Approve Headroom’s folder on your main Mac")

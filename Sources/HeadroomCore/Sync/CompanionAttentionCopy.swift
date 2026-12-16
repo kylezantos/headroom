@@ -130,6 +130,11 @@ public enum CompanionAttentionCopy {
         _ attention: CompanionAttention?, title: String?, audience: CompanionAudience = .phone
     ) -> String {
         guard let title, !title.isEmpty else { return account(attention, audience: audience) }
+        // "Sign in to Main on your main Mac" reads as a stutter, so a mirror drops the
+        // default account's name and keeps every name the person chose.
+        if audience == .mirroringMac, title.caseInsensitiveCompare("Main") == .orderedSame {
+            return account(attention, audience: audience)
+        }
         let mac = audience.mac
         switch attention {
         case .signInRequired, .neverOnboarded: return "Sign in to \(title) on \(mac)"

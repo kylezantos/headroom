@@ -283,7 +283,10 @@ struct DirectSyncPairingSheet: View {
                                 Button(copiedLink ? "Copied Link" : "Copy Link") {
                                     if let pairingURL {
                                         NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(pairingURL, forType: .string)
+                                        // A link another Mac can click: the `headroom://` form opens Headroom's
+                                        // confirmation there; the plain form would open a browser.
+                                        NSPasteboard.general.setString(
+                                            DirectSyncPairingURL.buildAppDeepLink(pairingURL: pairingURL), forType: .string)
                                         copiedLink = true
                                     }
                                 }
@@ -505,9 +508,9 @@ struct MirrorSettingsTileBody: View {
                     }
                     if let synced = paired.lastSyncedAt {
                         SettingsHelpText(
-                            text: "Mirroring all accounts and usage over Tailscale. Last synced \(synced.formatted(date: .omitted, time: .shortened)).")
+                            text: "Mirroring all accounts and usage from \(paired.serverName). Last synced \(synced.formatted(date: .omitted, time: .shortened)).")
                     } else {
-                        SettingsHelpText(text: "Mirroring all accounts and usage from this Mac over Tailscale. No local sign-ins are used.")
+                        SettingsHelpText(text: "Mirroring all accounts and usage from \(paired.serverName). Nothing is signed in on this Mac.")
                     }
                     messageLine
                 }
@@ -523,7 +526,7 @@ struct MirrorSettingsTileBody: View {
             } else {
                 VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
                     SettingsHelpText(
-                        text: "Mirror all providers and accounts from your main Mac over Tailscale without signing in on this Mac. Open Pair Device on your main Mac and paste the pairing link or enter its address and code.")
+                        text: "Mirror all providers and accounts from your main Mac, over Tailscale or your local network, without signing in on this Mac. Open Pair Device on your main Mac, then paste its pairing link or enter its address and code.")
                 }
 
                 VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {

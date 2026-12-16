@@ -83,7 +83,7 @@ struct MirrorSettingsLimitsTests {
         enterMirror(fixture.store)
 
         #expect(AccountsPaneContent.resolve(fixture.store) == .mirroring(
-            "Showing accounts from Studio over Tailscale. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone."))
+            "Showing accounts from Studio. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone."))
         let key = claudeMain
         #expect(!fixture.store.canAddAccount(for: .claude))
         #expect(!fixture.store.canPromoteAccount(key))
@@ -97,9 +97,9 @@ struct MirrorSettingsLimitsTests {
 
     @Test func showingFromCopyNamesTheHostOrTheMainMac() {
         #expect(SettingsCopy.mirroringAccounts(hostName: nil)
-            == "Showing accounts from your main Mac over Tailscale. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone.")
+            == "Showing accounts from your main Mac. Manage accounts on that Mac, or stop mirroring in Widgets & iPhone.")
         #expect(SettingsCopy.mirroringAPISpend(hostName: "Studio")
-            == "Showing API spend from Studio over Tailscale. Manage API keys on that Mac, or stop mirroring in Widgets & iPhone.")
+            == "Showing API spend from Studio. Manage API keys on that Mac, or stop mirroring in Widgets & iPhone.")
         #expect(SettingsCopy.mirroringTileTitle == "Mirroring another Mac")
     }
 

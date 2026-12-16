@@ -345,7 +345,7 @@ enum SetupSessions {
         store.companionInteractiveReasonLookup = { key in interactiveReason(for: key) }
         // Mirror KTD8: entering mirror mode runs this Stop Waiting on every open handoff.
         store.setupHandoffStopper = { account in forceCancel(for: account) }
-        for providerID in store.providerOrder {
+        for providerID in store.localProviderOrder {
             for account in store.accounts(for: providerID) {
                 let marker = completionMarker(
                     for: account,

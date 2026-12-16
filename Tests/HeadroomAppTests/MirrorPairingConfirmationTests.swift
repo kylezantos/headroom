@@ -138,6 +138,27 @@ final class MirrorPairingConfirmationTests: XCTestCase {
         XCTAssertTrue(client.calls.isEmpty)
     }
 
+    /// Review #8: the confirmation would name the trusted-looking host before the `@` while
+    /// the exchange went to the host after it.
+    func testALinkWhoseHostCarriesUserInfoParksNoRequest() {
+        let client = FakeMirrorPairingClient()
+        let (center, opens) = makeCenter(client: client)
+        let disguised = [
+            "http://studio-mac.tail1234.ts.net@203.0.113.5:3773",
+            "http://studio-mac.tail1234.ts.net:secret@203.0.113.5:3773",
+        ].map { host in
+            // Built by hand: `buildPairingURL` itself refuses these hosts.
+            let deepLink = DirectSyncPairingURL.buildAppDeepLink(pairingURL: "\(host)/#token=\(Self.codeA)")
+            return URL(string: deepLink)!
+        }
+
+        center.receive(disguised)
+
+        XCTAssertNil(center.pending)
+        XCTAssertEqual(opens.count, 0)
+        XCTAssertTrue(client.calls.isEmpty)
+    }
+
     func testANewerLinkReplacesAPendingConfirmation() {
         let client = FakeMirrorPairingClient()
         let (center, _) = makeCenter(client: client)

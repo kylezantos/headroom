@@ -523,7 +523,14 @@ public final class UsageStore {
         #if os(macOS)
         if isMirroring { return mirroredState.providerOrder }
         #endif
-        return registeredProviderOrder.filter { id in
+        return localProviderOrder
+    }
+
+    /// This Mac's own enabled providers in the saved order, in both modes. Engine-side work
+    /// that walks `accounts(for:)` reads this, never `providerOrder`, which is the host's
+    /// while mirroring (mirror KTD1).
+    public var localProviderOrder: [ProviderID] {
+        registeredProviderOrder.filter { id in
             guard let surface = UsageSurface.subscription(for: id) else { return false }
             return enabledSurfaces.contains(surface)
         }

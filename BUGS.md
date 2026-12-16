@@ -41,6 +41,10 @@ is verified by unit, app-test and headless-render evidence only. What is left:
 - **A host provider this Mac does not register would show its raw id as the card title**
   (`store.displayNames[id] ?? id.raw` in `PopoverView`). Unreachable today: every provider is
   registered in every build, and the resolver drops provider IDs it does not know.
+- **Mac mirror manager and the phone's Direct Sync manager duplicate the paired-session logic**
+  (stream loop, client-error rules, token restore); a fix to one can miss the other. Extract a
+  shared paired session in Core `Sync/` (review finding #14, deferred: it rewrites the shipped
+  phone manager).
 - **The mirror-mode popover bench measures one pose.** `--bench-ui popover --scenario mirrored`
   poses a three-account live host; a twenty-account host is unmeasured.
 - **Design and copy questions open for the design pass** (the review page lists them with

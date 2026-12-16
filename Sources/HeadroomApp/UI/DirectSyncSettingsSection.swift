@@ -53,13 +53,13 @@ struct DirectSyncSettingsSection: View {
                                     .font(SettingsType.help.monospacedDigit())
                                     .foregroundStyle(.secondary)
                                 if coordinator.tailscaleDiagnostic == .portConflict {
-                                    let fallbackPort: UInt16 = coordinator.tailscaleServePort == 443 ? 48713 : coordinator.tailscaleServePort &+ 1
+                                    let fallbackPort = DirectSyncProtocol.fallbackTailscaleServePort(after: coordinator.tailscaleServePort)
                                     Button("Use Port \(fallbackPort)") {
                                         coordinator.tailscaleServePort = fallbackPort
                                     }
                                     .controlSize(.small)
                                 } else if coordinator.tailscaleServePort != DirectSyncProtocol.defaultTailscaleServePort {
-                                    Button("Reset to 443") {
+                                    Button("Reset to \(DirectSyncProtocol.defaultTailscaleServePort)") {
                                         coordinator.tailscaleServePort = DirectSyncProtocol.defaultTailscaleServePort
                                     }
                                     .controlSize(.small)
@@ -436,7 +436,8 @@ struct DirectSyncMirrorSettingsSection: View {
                 notice: store.mirrorRevocationNotice),
             hostOrLinkInput: $hostOrLinkInput,
             codeInput: $codeInput,
-            isPairing: isPairing,
+            // A confirmed pairing link runs its exchange outside this tile.
+            isPairing: isPairing || manager.isExchangingPairing,
             canSubmitPairing: canSubmitPairing,
             onCheckMac: { Task { _ = await manager.checkMacNow() } },
             onStopMirroring: { Task { await manager.unpair() } },
@@ -494,10 +495,10 @@ struct MirrorSettingsTileBody: View {
         VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
             if let paired {
                 VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: SettingsMetrics.withinGroup) {
                         Text(paired.serverName)
-                            .font(.system(size: 13, weight: .semibold))
-                        Spacer(minLength: 8)
+                            .font(SettingsType.groupLabel)
+                        Spacer(minLength: SettingsMetrics.withinGroup)
                         Text(MirrorCopy.connectionState(paired.state, hostName: paired.serverName))
                             .font(SettingsType.help)
                             .foregroundStyle(.secondary)
@@ -525,16 +526,17 @@ struct MirrorSettingsTileBody: View {
                         text: "Mirror all providers and accounts from your main Mac over Tailscale without signing in on this Mac. Open Pair Device on your main Mac and paste the pairing link or enter its address and code.")
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
                     TextField("Pairing link or host (e.g. http://100.x.y.z:48712)", text: $hostOrLinkInput)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: hostOrLinkInput) { _, newValue in
                             if let code = MirrorPairingInput.linkCode(in: newValue) { codeInput = code }
                         }
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: SettingsMetrics.withinGroup) {
                         TextField("One-time code (if not in link)", text: $codeInput)
                             .textFieldStyle(.roundedBorder)
+                            // Monospaced so the code's characters read apart; 12pt as the Pair Device sheet's address.
                             .font(.system(size: 12, design: .monospaced))
                         Button(isPairing ? "Pairing…" : "Pair Mac", action: onPair)
                             .controlSize(.regular)
@@ -555,9 +557,9 @@ struct MirrorSettingsTileBody: View {
         case .error(let message):
             SettingsHelpText(text: message)
         case .revocation(let message):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: SettingsMetrics.withinGroup) {
                 SettingsHelpText(text: message)
-                Spacer(minLength: 8)
+                Spacer(minLength: SettingsMetrics.withinGroup)
                 Button("Dismiss", action: onDismissNotice)
                     .controlSize(.small)
             }

@@ -138,7 +138,7 @@ struct MirrorSettingsLimitsTests {
     // MARK: R6: revocation says why, once
 
     @Test func revocationShowsOneNoticeInsteadOfTheManagersError() {
-        let managerError = "This Mac is no longer paired with the host Mac. Pair again to resume mirroring."
+        let managerError = "This Mac is no longer paired with your main Mac. Pair again to resume mirroring."
         let notice = MirrorRevocationNotice(hostName: "Studio")
         #expect(MirrorTileMessage.resolve(
             localError: nil, linkFailure: nil, managerError: managerError, managerState: .revoked, notice: notice)

@@ -40,9 +40,11 @@ final class ProviderReorderDrag {
         var pointer: CGPoint
         var target: ProviderReorderTarget
         var landing = false
-        /// Keep the hand over the mark, with the label trailing it.
-        var pointerOrigin: CGPoint {
-            CGPoint(x: pointer.x - 20, y: pointer.y - ProviderReorderMetrics.chipHeight / 2)
+        /// Keep the chip before the cursor; clamp when the surface edge prevents that.
+        func pointerOrigin(chipWidth: CGFloat, surfaceWidth: CGFloat) -> CGPoint {
+            // 12pt clears the closed-hand cursor while keeping the chip close to the grab.
+            CGPoint(x: min(max(pointer.x - chipWidth - 12, 0), max(surfaceWidth - chipWidth, 0)),
+                y: pointer.y - ProviderReorderMetrics.chipHeight / 2)
         }
     }
     var lift: Lift?
@@ -173,6 +175,20 @@ extension View {
     }
 }
 
+/// Six 2pt dots, separated by 2pt: a familiar grip, quieter than the provider mark.
+private struct ProviderReorderGrip: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for row in 0..<3 {
+            for column in 0..<2 {
+                path.addEllipse(in: CGRect(x: rect.minX + CGFloat(column) * 4,
+                    y: rect.minY + CGFloat(row) * 4, width: 2, height: 2))
+            }
+        }
+        return path
+    }
+}
+
 /// A handle's frame is reported in the parent's stable gesture space. A split
 /// provider may report two handles; either starts the same provider-wide move.
 struct ProviderReorderHandle: View {
@@ -180,9 +196,9 @@ struct ProviderReorderHandle: View {
     @Environment(\.providerReorderSpace) private var space
     @Environment(\.providerReorderActive) private var active
     var body: some View {
-        Image(systemName: "line.3.horizontal")
-            .font(SettingsType.help)
-            .foregroundStyle(.secondary)
+        ProviderReorderGrip()
+            .fill(.secondary)
+            .frame(width: 6, height: 10)
             // 24pt keeps the small grip easy to grab without covering card controls.
             .frame(width: 24, height: 24)
             .contentShape(Rectangle())
@@ -416,16 +432,20 @@ private struct ProviderReorderLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         let resting = cache.width == bounds.width ? cache.resting ?? arrange(subviews, width: bounds.width, dragging: false)
             : arrange(subviews, width: bounds.width, dragging: false)
+        let chipWidth = subviews.first { $0[ProviderReorderChipKey.self] }?
+            .sizeThatFits(ProposedViewSize(width: nil, height: ProviderReorderMetrics.chipHeight)).width ?? 0
+        let pointerOrigin = lift?.pointerOrigin(chipWidth: chipWidth, surfaceWidth: bounds.width) ?? .zero
         // Release restores the full geometry in the landing transaction. Committing
         // afterward changes neither neighbor positions nor the scroll content height.
-        let drawn = lift?.landing == false ? arrange(subviews, width: bounds.width, dragging: true, measured: resting) : resting
+        let drawn = lift?.landing == false ? arrange(subviews, width: bounds.width, dragging: true,
+            measured: resting, pointerOrigin: pointerOrigin) : resting
         let cardWidth = flexibleWidth ? bounds.width : metrics.columnWidth
         var frames: [String: CGRect] = [:]
         var hitFrames: [String: CGRect] = [:]
         var hitItems: [ProviderReorderItem] = []
         for (index, subview) in subviews.enumerated() {
             if subview[ProviderReorderChipKey.self] {
-                let point = lift.map { $0.landing ? drawn.chip : $0.pointerOrigin } ?? .zero
+                let point = lift.map { $0.landing ? drawn.chip : pointerOrigin } ?? .zero
                 subview.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), anchor: .topLeading,
                     proposal: ProposedViewSize(width: nil, height: ProviderReorderMetrics.chipHeight))
             } else if let frame = drawn.frames[index] {
@@ -444,7 +464,8 @@ private struct ProviderReorderLayout: Layout {
         }
         report(frames, resting.height, hitFrames, hitItems)
     }
-    private func arrange(_ subviews: Subviews, width: CGFloat, dragging: Bool, measured: Arrangement? = nil) -> Arrangement {
+    private func arrange(_ subviews: Subviews, width: CGFloat, dragging: Bool,
+                         measured: Arrangement? = nil, pointerOrigin: CGPoint = .zero) -> Arrangement {
         let cardWidth = flexibleWidth ? width : metrics.columnWidth
         let entries = subviews.enumerated().compactMap { index, view -> (Int, ProviderReorderItem)? in
             view[ProviderReorderItemKey.self].map { (index, $0) }
@@ -470,7 +491,7 @@ private struct ProviderReorderLayout: Layout {
                 if item.providerID == lift.provider {
                     insertChip(in: item.column)
                     // Hidden provider content keeps its identity until after landing.
-                    result.frames[index] = CGRect(origin: lift.pointerOrigin, size: .zero)
+                    result.frames[index] = CGRect(origin: pointerOrigin, size: .zero)
                     continue
                 }
             }

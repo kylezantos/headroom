@@ -5,8 +5,9 @@ import Foundation
 /// another Mac over Direct Sync. Pure value type so projection rules are pinned in unit tests
 /// without standing up a store or network server.
 public struct MirroredUsageState: Equatable, Sendable {
-    public let sourceID: String?
-    public let generation: Int64?
+    /// Mirror R12: the host's publish time. Nothing draws it, but it is part of equality: a
+    /// host heartbeat with unchanged readings still differs here, so the store assigns it and
+    /// re-exports the Mac widget file on the host's newer stamp.
     public let generatedAt: Date
     public let providerOrder: [ProviderID]
     public let projections: [ProviderID: DisplayAccountsProjection]
@@ -17,13 +18,16 @@ public struct MirroredUsageState: Equatable, Sendable {
     public let apiSpendDisplayNames: [ProviderID: String]
     public let capabilities: [ProviderID: ProviderCapabilityStatus]
     public let colabNextRefillDays: [AccountKey: Date]
-    public let displayBlock: CompanionDisplayBlock?
     /// Mirror KTD7: the host's typed attention for each account it reports stale (`.unknown`
     /// when the host named no category). Cards and the widget read this, never a category
     /// rebuilt from the snapshot's reason.
     public let accountAttention: [AccountKey: CompanionAttention]
     /// Mirror KTD7, KTD8: the host's provider-scope capability attention.
     public let capabilityAttention: [ProviderID: CompanionAttention]
+    /// Mirror KTD7, R14: the host's typed attention for each spend row it reports stale
+    /// (`.unknown` when the host named no category). A row with no entry is dimmed only
+    /// because the host went quiet.
+    public let apiSpendAttention: [ProviderID: CompanionSpendAttention]
     /// Mirror R11: false until the host's first content arrives. A paired Mac in that state
     /// shows one waiting state and never local readings.
     public let hasHostContent: Bool
@@ -32,8 +36,6 @@ public struct MirroredUsageState: Equatable, Sendable {
     public var isWaitingForHost: Bool { !hasHostContent }
 
     public init(
-        sourceID: String?,
-        generation: Int64?,
         generatedAt: Date,
         providerOrder: [ProviderID],
         projections: [ProviderID: DisplayAccountsProjection],
@@ -44,13 +46,11 @@ public struct MirroredUsageState: Equatable, Sendable {
         apiSpendDisplayNames: [ProviderID: String],
         capabilities: [ProviderID: ProviderCapabilityStatus],
         colabNextRefillDays: [AccountKey: Date],
-        displayBlock: CompanionDisplayBlock?,
         accountAttention: [AccountKey: CompanionAttention] = [:],
         capabilityAttention: [ProviderID: CompanionAttention] = [:],
+        apiSpendAttention: [ProviderID: CompanionSpendAttention] = [:],
         hasHostContent: Bool = true
     ) {
-        self.sourceID = sourceID
-        self.generation = generation
         self.generatedAt = generatedAt
         self.providerOrder = providerOrder
         self.projections = projections
@@ -61,15 +61,13 @@ public struct MirroredUsageState: Equatable, Sendable {
         self.apiSpendDisplayNames = apiSpendDisplayNames
         self.capabilities = capabilities
         self.colabNextRefillDays = colabNextRefillDays
-        self.displayBlock = displayBlock
         self.accountAttention = accountAttention
         self.capabilityAttention = capabilityAttention
+        self.apiSpendAttention = apiSpendAttention
         self.hasHostContent = hasHostContent
     }
 
     public static let empty = MirroredUsageState(
-        sourceID: nil,
-        generation: nil,
         generatedAt: .distantPast,
         providerOrder: [],
         projections: [:],
@@ -80,7 +78,6 @@ public struct MirroredUsageState: Equatable, Sendable {
         apiSpendDisplayNames: [:],
         capabilities: [:],
         colabNextRefillDays: [:],
-        displayBlock: nil,
         hasHostContent: false
     )
 }
@@ -178,6 +175,7 @@ public enum CompanionMirrorProjector {
         var apiSpendOrder: [ProviderID] = []
         var apiSpendSnapshots: [ProviderID: APISpendSnapshot] = [:]
         var apiSpendDisplayNames: [ProviderID: String] = [:]
+        var apiSpendAttention: [ProviderID: CompanionSpendAttention] = [:]
 
         for spend in content.apiSpend {
             let providerID = ProviderID(spend.id)
@@ -186,11 +184,12 @@ public enum CompanionMirrorProjector {
             }
             apiSpendDisplayNames[providerID] = spend.displayName
             apiSpendSnapshots[providerID] = apiSpendSnapshot(from: spend, providerID: providerID, dimmed: dimmed)
+            if case .stale = spend.freshness {
+                apiSpendAttention[providerID] = spend.attention.map(CompanionSpendAttention.init) ?? .unknown
+            }
         }
 
         return MirroredUsageState(
-            sourceID: content.sourceID,
-            generation: content.generation,
             generatedAt: content.generatedAt,
             providerOrder: providerOrder,
             projections: projections,
@@ -201,9 +200,9 @@ public enum CompanionMirrorProjector {
             apiSpendDisplayNames: apiSpendDisplayNames,
             capabilities: capabilities,
             colabNextRefillDays: colabNextRefillDays,
-            displayBlock: content.display,
             accountAttention: accountAttention,
-            capabilityAttention: capabilityAttention
+            capabilityAttention: capabilityAttention,
+            apiSpendAttention: apiSpendAttention
         )
     }
 
@@ -389,6 +388,36 @@ public enum MirroredCardRecipe {
     /// The host's provider-scope state as one sentence, or nil when the host reports none.
     public static func providerStatus(_ attention: CompanionAttention?) -> String? {
         attention.map { CompanionAttentionCopy.account($0, audience: .mirroringMac) }
+    }
+
+    /// Mirror R14: a mirrored spend row's status. This Mac fetches no spend, so the local
+    /// row's retry sentence ("Headroom tries again on its next check") and its Add Key or
+    /// Replace Key button never appear. A row dimmed only because the host went quiet
+    /// (`attention` nil) keeps its age tag and has no sentence; a row the host reported
+    /// stale takes the host's typed category for its tag and a sentence pointed at the main
+    /// Mac. Live and pending rows are the local row's status.
+    public static func spendStatus(
+        _ snapshot: APISpendSnapshot, attention: CompanionSpendAttention?, now: Date
+    ) -> APISpendRowStatus {
+        let readAt = (capturedAt: snapshot.capturedAt, now: now)
+        guard case .stale(let reason) = snapshot.freshness else {
+            return APISpendPresentation.rowStatus(
+                freshness: snapshot.freshness, providerID: snapshot.providerID,
+                displayName: snapshot.displayName, kind: snapshot.kind, readAt: readAt)
+        }
+        let typed = attention?.apiSpendAttention ?? (reason.isPermanent ? .setupRequired : .retryable)
+        let tag = APISpendPresentation.rowStatus(
+            freshness: .stale(message: "", needsAttention: reason.isPermanent), attention: typed,
+            providerID: snapshot.providerID, displayName: snapshot.displayName, kind: snapshot.kind,
+            readAt: readAt)
+        return APISpendRowStatus(
+            badge: tag.badge,
+            shortBadge: tag.shortBadge,
+            tone: tag.tone,
+            message: attention.map { CompanionAttentionCopy.spend($0, audience: .mirroringMac) },
+            callToAction: nil,
+            remoteHint: nil,
+            keyNeedsAttention: tag.keyNeedsAttention)
     }
 }
 #endif

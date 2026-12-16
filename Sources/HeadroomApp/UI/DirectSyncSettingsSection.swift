@@ -398,7 +398,7 @@ enum MirrorTileMessage: Equatable {
     }
 }
 
-/// Pure Mirror Mode client section in Settings › Widgets & iPhone.
+/// The mirror mode tile in Settings › Widgets & iPhone ("Mirror another Mac").
 /// Lets a secondary or travel Mac mirror every provider, account, and API spend row from a host
 /// Mac over Tailscale without signing into any local CLIs or copying credentials.
 struct DirectSyncMirrorSettingsSection: View {

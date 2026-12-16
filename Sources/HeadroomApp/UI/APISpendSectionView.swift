@@ -223,9 +223,10 @@ struct APISpendSectionView: View {
         )
         // Badge, sub-line and button title all come from one Core decision, so a rejected
         // key can no longer be badged "Needs setup" next to an "Add Key" button.
-        return SpendRowModel(
-            snapshot: snapshot,
-            status: APISpendPresentation.rowStatus(
+        // Mirror R14: a mirrored row is the host's state, with no local retry or key action.
+        let status = store.isMirroring
+            ? MirroredCardRecipe.spendStatus(snapshot, attention: store.displayAPISpendAttention(for: id), now: now)
+            : APISpendPresentation.rowStatus(
                 freshness: snapshot.freshness,
                 providerID: snapshot.providerID,
                 displayName: snapshot.displayName,
@@ -234,7 +235,10 @@ struct APISpendSectionView: View {
                 kind: snapshot.kind,
                 // CA-P3: a retried figure's tag says how old it is.
                 readAt: (snapshot.capturedAt, now)
-            ),
+            )
+        return SpendRowModel(
+            snapshot: snapshot,
+            status: status,
             title: identity.title,
             // X5: a balance row's "Remaining balance" outranks the name's qualifier — it is
             // the one thing that explains what the figure beside it means.

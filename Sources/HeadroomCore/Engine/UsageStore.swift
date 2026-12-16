@@ -307,7 +307,6 @@ public final class UsageStore {
     @ObservationIgnored var mirrorFreshnessTask: Task<Void, Never>?
     @ObservationIgnored var mirrorFreshnessDeadline: Date?
     public internal(set) var mirroredMacName: String?
-    public internal(set) var mirroredRouteKind: DirectSyncRouteKind?
     public internal(set) var mirroredConnectionState: MacDirectSyncMirrorState = .unpaired
     /// Mirror KTD11: the last connection the manager published, to tell a host switch and a
     /// revocation's host name from the next one.
@@ -1766,6 +1765,15 @@ public final class UsageStore {
     public func displayCapabilityAttention(for id: ProviderID) -> CompanionAttention? {
         #if os(macOS)
         if isMirroring { return mirroredState.capabilityAttention[id] }
+        #endif
+        return nil
+    }
+
+    /// Mirror KTD7, R14: the host's typed attention for a spend row it reported stale. Nil
+    /// when not mirroring, and for a row dimmed only because the host went quiet.
+    public func displayAPISpendAttention(for id: ProviderID) -> CompanionSpendAttention? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.apiSpendAttention[id] }
         #endif
         return nil
     }

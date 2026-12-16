@@ -16,12 +16,10 @@ public struct MirrorRevocationNotice: Equatable, Sendable {
     }
 }
 
-/// Pure Mirror Mode integration for `UsageStore`.
-///
-/// When bound to a paired `MacDirectSyncMirrorManager`, `UsageStore` serves all providers,
-/// accounts, remembered rows, windows, API spend, menu bar meters, and macOS desktop widgets
-/// directly from the host Mac's lossless v4 Direct Sync stream without running any local CLI
-/// probes, touching local credentials, or publishing back to iCloud / Direct Sync.
+/// Mirror mode for `UsageStore` (mirror KTD1). While mirroring, the display list (providers,
+/// accounts, remembered rows, windows, API spend, the menu bar and the Mac widget file) reads
+/// the host Mac's v4 Direct Sync content; the engine list stays local and no local provider
+/// work, iCloud publish or Direct Sync hosting runs.
 @MainActor
 extension UsageStore {
     /// Attaches a `MacDirectSyncMirrorManager` and subscribes to its connection, snapshot and
@@ -85,7 +83,6 @@ extension UsageStore {
     private func showMirrorConnection(_ connection: MacMirrorConnection) {
         mirrorConnection = connection
         if mirroredMacName != connection.hostName { mirroredMacName = connection.hostName }
-        if mirroredRouteKind != connection.routeKind { mirroredRouteKind = connection.routeKind }
         if mirroredConnectionState != connection.state { mirroredConnectionState = connection.state }
     }
 
@@ -148,7 +145,6 @@ extension UsageStore {
         setOperatingMode(.local)
         clearMirroredContent()
         mirroredMacName = nil
-        mirroredRouteKind = nil
         mirroredConnectionState = directSyncMirrorManager?.state ?? .unpaired
         phoneSyncExporter?.resume()
         directSyncCoordinator?.isHostingSuspended = false

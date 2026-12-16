@@ -1800,7 +1800,7 @@ enum AppComposition {
     /// as `companionPhoneSync` (P0-6). Inert under `--demo`, harnesses, and XCTest host.
     @MainActor static let directSyncCoordinator: DirectSyncCoordinator? = makeDirectSyncCoordinator()
 
-    /// Direct Sync Pure Mirror Mode client for mirroring another Mac over Tailscale.
+    /// The mirror mode client: pairs with and streams from a host Mac over Direct Sync.
     /// Inert under `--demo`, harnesses, and XCTest host.
     @MainActor static let directSyncMirrorManager: MacDirectSyncMirrorManager? = makeDirectSyncMirrorManager()
 

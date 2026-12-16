@@ -21,7 +21,7 @@ extension DemoFixture {
             store.poseMirror(
                 connection: MacMirrorConnection(
                     state: .revoked, hostSourceID: connection.hostSourceID,
-                    hostName: connection.hostName, routeKind: nil),
+                    hostName: connection.hostName),
                 content: nil)
         }
     }
@@ -36,10 +36,8 @@ extension DemoFixture {
         let live = MacDirectSyncMirrorState.live(.tailscaleHTTPS)
         func pose(_ state: MacDirectSyncMirrorState, _ shape: MirrorHostShape?, publishedAgo: TimeInterval = 60,
                   endsRevoked: Bool = false) -> MirrorPose {
-            let routeKind: DirectSyncRouteKind? = if case .live(let route) = state { route } else { nil }
-            return MirrorPose(
-                connection: MacMirrorConnection(
-                    state: state, hostSourceID: mirrorHostSourceID, hostName: mirrorHostName, routeKind: routeKind),
+            MirrorPose(
+                connection: MacMirrorConnection(state: state, hostSourceID: mirrorHostSourceID, hostName: mirrorHostName),
                 content: shape.flatMap { mirrorHostContent($0, generatedAt: now.addingTimeInterval(-publishedAgo)) },
                 endsRevoked: endsRevoked)
         }

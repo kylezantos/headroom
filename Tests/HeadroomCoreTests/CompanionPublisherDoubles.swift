@@ -243,7 +243,7 @@ final class MirrorSilenceRig {
         let key = AccountKey(providerID: .claude, accountID: hostAccountID)
         let host = ProviderAccount(id: hostAccountID, providerID: .claude, label: "Host Work")
         return MirroredUsageState(
-            sourceID: "host-source", generation: 7, generatedAt: date, providerOrder: [.claude],
+            generatedAt: date, providerOrder: [.claude],
             projections: [
                 .claude: DisplayAccountsProjection(
                     providerID: .claude, rows: [DisplayAccount(account: host, kind: .engine)],
@@ -256,7 +256,7 @@ final class MirrorSilenceRig {
                     planLabel: "Max", capturedAt: date, freshness: .live),
             ],
             apiSpendProviderOrder: [], apiSpendSnapshots: [:], displayNames: [.claude: "Claude"],
-            apiSpendDisplayNames: [:], capabilities: [:], colabNextRefillDays: [:], displayBlock: nil)
+            apiSpendDisplayNames: [:], capabilities: [:], colabNextRefillDays: [:])
     }
 }
 #endif

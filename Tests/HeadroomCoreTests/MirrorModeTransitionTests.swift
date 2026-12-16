@@ -105,8 +105,6 @@ struct MirrorModeTransitionTests {
     private func hostState() -> MirroredUsageState {
         let hostMain = ProviderAccount(id: .primary, providerID: .codex, label: "Host Main", isBuiltIn: true)
         return MirroredUsageState(
-            sourceID: "host-source",
-            generation: 4,
             generatedAt: Self.observed,
             providerOrder: [.codex],
             projections: [
@@ -121,8 +119,7 @@ struct MirrorModeTransitionTests {
             displayNames: [.codex: "Codex"],
             apiSpendDisplayNames: [:],
             capabilities: [:],
-            colabNextRefillDays: [:],
-            displayBlock: nil)
+            colabNextRefillDays: [:])
     }
 
     private struct Harness {
@@ -458,7 +455,7 @@ struct MirrorModeTransitionTests {
             defaults: defaults, tokenStore: InMemoryTokenStore(), cacheDirectory: directory,
             deviceNameProvider: { "Travel Mac" }, now: { clock.now() })
         store.bindDirectSyncMirror(manager)
-        try await manager.pair(linkOrHost: DirectSyncPairingURL.buildPairingURL(
+        try await manager.pair(link: DirectSyncPairingURL.buildPairingURL(
             host: "http://127.0.0.1:\(port)", code: grant.formattedCode))
         return LoopbackHost(server: server, authStore: authStore, manager: manager, clock: clock) {
             manager.stopObserving()

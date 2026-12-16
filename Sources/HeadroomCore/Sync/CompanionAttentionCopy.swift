@@ -136,13 +136,14 @@ public enum CompanionAttentionCopy {
         }
     }
 
-    public static func spend(_ attention: CompanionSpendAttention?) -> String {
-        switch attention {
-        case .missingKey, .setupRequired: "Set up API spend on your Mac"
-        case .keyRejected: "Replace the rejected key on your Mac"
-        case .keyLacksAccess: "Review the API key’s access on your Mac"
-        case .retryable: "Couldn’t read the amount. Your Mac will try again."
-        case .unknown, nil: generic
+    public static func spend(_ attention: CompanionSpendAttention?, audience: Audience = .phone) -> String {
+        let mac = audience.mac
+        return switch attention {
+        case .missingKey, .setupRequired: "Set up API spend on \(mac)"
+        case .keyRejected: "Replace the rejected key on \(mac)"
+        case .keyLacksAccess: "Review the API key’s access on \(mac)"
+        case .retryable: "Couldn’t read the amount. \(audience.leadingMac) will try again."
+        case .unknown, nil: generic(for: audience)
         }
     }
 

@@ -65,8 +65,6 @@ struct MirrorModeBoundaryTests {
         let hostCodexWork = ProviderAccount(id: hostCodexExtra.accountID, providerID: .codex, label: "Host Work")
         let hostClaudeMain = ProviderAccount(id: .primary, providerID: .claude, label: "Host Claude", isBuiltIn: true)
         return MirroredUsageState(
-            sourceID: "host-source",
-            generation: 4,
             generatedAt: observed,
             providerOrder: [.claude, .codex],
             projections: [
@@ -96,8 +94,7 @@ struct MirrorModeBoundaryTests {
             displayNames: [.claude: "Claude", .codex: "Codex"],
             apiSpendDisplayNames: [.claude: "Anthropic API"],
             capabilities: [.claude: ProviderCapabilityStatus(state: .available, observedAt: observed)],
-            colabNextRefillDays: [:],
-            displayBlock: nil)
+            colabNextRefillDays: [:])
     }
 
     private func enterMirror(_ store: UsageStore, state: MirroredUsageState? = nil) {
@@ -373,12 +370,11 @@ struct MirrorModeBoundaryTests {
 
         var hostOnlyCodex = hostState()
         hostOnlyCodex = MirroredUsageState(
-            sourceID: hostOnlyCodex.sourceID, generation: hostOnlyCodex.generation,
             generatedAt: hostOnlyCodex.generatedAt, providerOrder: [.codex],
             projections: hostOnlyCodex.projections.filter { $0.key == .codex },
             snapshots: hostOnlyCodex.snapshots.filter { $0.key.providerID == .codex },
             apiSpendProviderOrder: [], apiSpendSnapshots: [:], displayNames: hostOnlyCodex.displayNames,
-            apiSpendDisplayNames: [:], capabilities: [:], colabNextRefillDays: [:], displayBlock: nil)
+            apiSpendDisplayNames: [:], capabilities: [:], colabNextRefillDays: [:])
         enterMirror(store, state: hostOnlyCodex)
 
         #expect(store.selectedMenuBarProviders == [.codex])

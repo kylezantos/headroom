@@ -3,7 +3,16 @@ import Foundation
 import Testing
 @testable import HeadroomCore
 
-@Suite("Mac Direct Sync Pure Mirror Mode")
+extension MacDirectSyncMirrorManager {
+    /// Pairs from a pasted link the way the Settings tile does (`MirrorPairingInput`): the
+    /// link's host and code.
+    func pair(link: String) async throws(MacMirrorPairingError) {
+        let parsed = DirectSyncPairingURL.parse(link)
+        try await pair(hostInput: parsed.host, code: parsed.code)
+    }
+}
+
+@Suite("Mac Direct Sync mirror mode")
 struct MacDirectSyncMirrorTests {
     private final class InMemoryTokenStore: DirectSyncTokenStoring, @unchecked Sendable {
         private let lock = NSLock()
@@ -345,7 +354,7 @@ struct MacDirectSyncMirrorTests {
             host: "http://127.0.0.1:\(port)",
             code: grant.formattedCode
         )
-        try await mirrorManager.pair(linkOrHost: pairingLink)
+        try await mirrorManager.pair(link: pairingLink)
 
         #expect(store.isMirroring)
         #expect(store.mirroredMacName == "Main Studio Mac")
@@ -494,12 +503,15 @@ struct MacDirectSyncMirrorTests {
         return condition()
     }
 
+    private final class ReceiptCount {
+        var count = 0
+    }
+
     private final class IngestProbe {
         var hostName: String?
         var hadPreviousRows = false
         var wasRefreshing = false
         var hadPendingRequest = false
-        var hadPreviousReceipt = false
         var recorded = false
     }
 
@@ -515,15 +527,21 @@ struct MacDirectSyncMirrorTests {
         let travel = TravelMac()
         defer { travel.tearDown() }
 
-        try await travel.manager.pair(linkOrHost: x.link())
+        try await travel.manager.pair(link: x.link())
         #expect(travel.store.isMirroring)
         #expect(travel.store.mirroredMacName == "Studio Mac")
         #expect(travel.percent == 64)
         #expect(x.pairedDeviceCount == 1)
 
         // X's receipt and a Refresh of this Mac's own waiting on X.
+        let receipts = ReceiptCount()
+        let forwardReceipt = travel.manager.onCheckNowReceipt
+        travel.manager.onCheckNowReceipt = { receipt in
+            receipts.count += 1
+            forwardReceipt?(receipt)
+        }
         _ = await travel.manager.triggerDirectCheckNow()
-        #expect(travel.manager.lastCheckNowReceipt != nil)
+        #expect(receipts.count > 0)
         guard case .requested = travel.store.beginMirroredRefresh(requestID: UUID().uuidString.lowercased()) else {
             Issue.record("expected a new request"); return
         }
@@ -531,25 +549,23 @@ struct MacDirectSyncMirrorTests {
 
         let probe = IngestProbe()
         let forward = travel.manager.onSnapshotIngested
-        travel.manager.onSnapshotIngested = { [store = travel.store, manager = travel.manager] resolved in
+        travel.manager.onSnapshotIngested = { [store = travel.store] resolved in
             if !probe.recorded, resolved.content?.sourceID == y.sourceID {
                 probe.recorded = true
                 probe.hostName = store.mirroredMacName
                 probe.hadPreviousRows = !store.mirroredState.snapshots.isEmpty
                 probe.wasRefreshing = store.isRefreshing
                 probe.hadPendingRequest = store.mirrorRefreshRequest != nil
-                probe.hadPreviousReceipt = manager.lastCheckNowReceipt != nil
             }
             forward?(resolved)
         }
 
-        try await travel.manager.pair(linkOrHost: y.link())
+        try await travel.manager.pair(link: y.link())
         #expect(probe.recorded)
         #expect(probe.hostName == "Office Mac")
         #expect(!probe.hadPreviousRows, "no row from the previous host before the new host's first snapshot")
         #expect(!probe.wasRefreshing)
         #expect(!probe.hadPendingRequest)
-        #expect(!probe.hadPreviousReceipt)
         #expect(travel.store.isMirroring)
         #expect(travel.store.mirroredMacName == "Office Mac")
         #expect(travel.percent == 30)
@@ -576,13 +592,13 @@ struct MacDirectSyncMirrorTests {
         let travel = TravelMac()
         defer { travel.tearDown() }
 
-        try await travel.manager.pair(linkOrHost: x.link())
+        try await travel.manager.pair(link: x.link())
         let profile = travel.manager.profile
         let token = travel.tokenStore.loadToken()
         #expect(travel.percent == 64)
 
         do {
-            try await travel.manager.pair(linkOrHost: y.link(code: "AAAA-BBBB"))
+            try await travel.manager.pair(link: y.link(code: "AAAA-BBBB"))
             Issue.record("expected the pairing to fail")
         } catch {
             #expect(error == .client(.invalidCode))
@@ -612,7 +628,7 @@ struct MacDirectSyncMirrorTests {
         defer { travel.tearDown() }
 
         do {
-            try await travel.manager.pair(linkOrHost: me.link())
+            try await travel.manager.pair(link: me.link())
             Issue.record("expected a refusal")
         } catch {
             #expect(error == .thisMac)
@@ -777,9 +793,17 @@ struct MirrorHostStateTests {
         claude: (attention: CompanionAttention?, needsAttention: Bool)? = nil,
         codex: (attention: CompanionAttention?, needsAttention: Bool)? = nil,
         claudeCapability: CompanionAttention? = nil,
-        extraProviderIDs: [String] = []
+        extraProviderIDs: [String] = [],
+        spend: (freshness: CompanionContentFreshness, attention: CompanionSpendAttention?)? = nil
     ) throws -> CompanionResolvedContent {
         let wireNow = try #require(CompanionWireDate(date: t0))
+        let spendSummary = try spend.map {
+            try CompanionSpendSummary(
+                id: ProviderID.claude.raw, displayName: "Anthropic API", amount: 12, currency: "USD",
+                periodLabel: "Dec", kind: .periodSpend, capturedAt: wireNow, freshness: $0.freshness,
+                attention: $0.attention,
+                needsAttention: $0.freshness == .stale ? $0.attention != .retryable : nil)
+        }
         func account(_ title: String, _ state: (attention: CompanionAttention?, needsAttention: Bool)?) throws
             -> CompanionAccountSummary
         {
@@ -798,7 +822,7 @@ struct MirrorHostStateTests {
         var providers = [
             CompanionCapturedProvider(
                 providerID: ProviderID.claude.raw, mode: .subscription, capabilityAttention: claudeCapability,
-                mainAccount: try account("Personal", claude), effectiveIntervalSeconds: 300),
+                mainAccount: try account("Personal", claude), apiSpend: spendSummary, effectiveIntervalSeconds: 300),
             CompanionCapturedProvider(
                 providerID: ProviderID.codex.raw, mode: .subscription,
                 mainAccount: try account("Work", codex), effectiveIntervalSeconds: 300),
@@ -810,7 +834,8 @@ struct MirrorHostStateTests {
         }
         let capture = CompanionPublishCapture(
             generation: 3, generatedAt: wireNow, status: .enabled, providers: providers,
-            providerOrder: providers.map(\.providerID), spendOrder: [], chosenIntervalSeconds: 300,
+            providerOrder: providers.map(\.providerID), spendOrder: spend == nil ? [] : [ProviderID.claude.raw],
+            chosenIntervalSeconds: 300,
             display: CompanionDisplayBlock(), v3: WidgetSnapshotEnvelope.disabled(generatedAt: t0))
         let bundle = try CompanionPublishImage.losslessDirectBundle(
             capture: capture, sourceID: MirroredFreshnessTests.hostSourceID, serverName: "Main Mac",
@@ -914,6 +939,81 @@ struct MirrorHostStateTests {
         rig.store.exitMirrorMode()
         #expect(rig.store.displayAttention(for: Self.claudeMain) == nil)
         #expect(rig.store.displayCapabilityAttention(for: .claude) == nil)
+    }
+
+    /// The row status a mirrored spend row draws, as of `now`.
+    private func spendStatus(_ rig: MirroredFreshnessTests.Rig, now: Date) -> APISpendRowStatus {
+        MirroredCardRecipe.spendStatus(
+            rig.store.apiSpendSnapshot(for: .claude),
+            attention: rig.store.displayAPISpendAttention(for: .claude), now: now)
+    }
+
+    /// R14: a spend row dimmed only because the host went quiet shows its age and no
+    /// sentence. This Mac fetches no spend, so "Headroom tries again" would be false.
+    @Test func spendDimmedByHostSilenceShowsItsAgeAndNoSentence() throws {
+        let rig = mirror(try Self.content(spend: (.live, nil)))
+        rig.clock.advance(60 * 60)
+        rig.store.handleSystemWake()
+        #expect(rig.store.displayAPISpendAttention(for: .claude) == nil)
+        let status = spendStatus(rig, now: rig.clock.now)
+        #expect(status.badge == Countdown.staleReadLabel(capturedAt: Self.t0, now: rig.clock.now))
+        #expect(status.shortBadge == "1h ago")
+        #expect(status.message == nil)
+        #expect(status.callToAction == nil)
+    }
+
+    /// R14: a retry the host reported is the host's, so the sentence says the main Mac
+    /// tries again, never this one.
+    @Test func aRetryTheHostReportedPointsAtTheMainMac() throws {
+        let rig = mirror(try Self.content(spend: (.stale, .retryable)))
+        #expect(rig.store.displayAPISpendAttention(for: .claude) == .retryable)
+        let status = spendStatus(rig, now: Self.t0)
+        #expect(status.message == "Couldn’t read the amount. Your main Mac will try again.")
+        #expect(status.badge == Countdown.staleReadLabel(capturedAt: Self.t0, now: Self.t0))
+        #expect(status.callToAction == nil)
+    }
+
+    /// R14, R15: the host's typed key problem reaches the row as itself (a missing key was
+    /// read as "Key rejected" when only the permanence flag crossed), pointed at the main
+    /// Mac, with no local Add Key or Replace Key button.
+    @Test func aKeyProblemTheHostReportedIsTypedWithNoLocalAction() throws {
+        let missing = spendStatus(mirror(try Self.content(spend: (.stale, .missingKey))), now: Self.t0)
+        #expect(missing.badge == "Needs setup")
+        #expect(missing.message == "Set up API spend on your main Mac")
+        #expect(missing.callToAction == nil)
+        #expect(!missing.showsCTA(hasAmount: false))
+
+        let rejected = spendStatus(mirror(try Self.content(spend: (.stale, .keyRejected))), now: Self.t0)
+        #expect(rejected.badge == "Key rejected")
+        #expect(rejected.message == "Replace the rejected key on your main Mac")
+        #expect(rejected.callToAction == nil)
+        #expect(rejected.keyNeedsAttention)
+
+        let unnamed = spendStatus(mirror(try Self.content(spend: (.stale, nil))), now: Self.t0)
+        #expect(unnamed.message == "Needs attention on your main Mac")
+    }
+
+    /// A live or pending mirrored spend row is the local row's status, unchanged.
+    @Test func liveMirroredSpendMatchesTheLocalStatus() throws {
+        let rig = mirror(try Self.content(spend: (.live, nil)))
+        let snapshot = rig.store.apiSpendSnapshot(for: .claude)
+        #expect(spendStatus(rig, now: Self.t0) == APISpendPresentation.rowStatus(
+            freshness: snapshot.freshness, providerID: .claude, displayName: snapshot.displayName,
+            kind: snapshot.kind, readAt: (snapshot.capturedAt, Self.t0)))
+    }
+
+    /// The phone's spend sentences are unchanged by the mirror audience.
+    @Test func phoneSpendCopyIsUnchanged() {
+        #expect(CompanionAttentionCopy.spend(.retryable) == "Couldn’t read the amount. Your Mac will try again.")
+        #expect(CompanionAttentionCopy.spend(.keyRejected) == "Replace the rejected key on your Mac")
+        #expect(CompanionAttentionCopy.spend(nil) == "Needs attention on your Mac")
+    }
+
+    /// Local mode has no host spend attention.
+    @Test func localModeHasNoHostSpendAttention() throws {
+        let rig = mirror(try Self.content(spend: (.stale, .keyRejected)))
+        rig.store.exitMirrorMode()
+        #expect(rig.store.displayAPISpendAttention(for: .claude) == nil)
     }
 
     /// The recipe's rule, case by case (the phone's `MirrorPresentation.body`).

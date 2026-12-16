@@ -263,7 +263,7 @@ struct MirrorRefreshTests {
                 defaults: defaults, tokenStore: InMemoryTokenStore(), cacheDirectory: directory,
                 deviceNameProvider: { "Travel Mac" })
             store.bindDirectSyncMirror(manager)
-            try await manager.pair(linkOrHost: DirectSyncPairingURL.buildPairingURL(
+            try await manager.pair(link: DirectSyncPairingURL.buildPairingURL(
                 host: "http://127.0.0.1:\(port)", code: grant.formattedCode))
         }
 

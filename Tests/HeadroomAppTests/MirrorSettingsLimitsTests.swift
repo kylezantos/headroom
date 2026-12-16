@@ -41,8 +41,6 @@ struct MirrorSettingsLimitsTests {
     private func hostState() -> MirroredUsageState {
         let hostClaude = ProviderAccount(id: .primary, providerID: .claude, label: "Host Claude", isBuiltIn: true)
         return MirroredUsageState(
-            sourceID: "host-source",
-            generation: 1,
             generatedAt: observed,
             providerOrder: [.claude],
             projections: [
@@ -57,8 +55,7 @@ struct MirrorSettingsLimitsTests {
             displayNames: [.claude: "Claude"],
             apiSpendDisplayNames: [:],
             capabilities: [:],
-            colabNextRefillDays: [:],
-            displayBlock: nil
+            colabNextRefillDays: [:]
         )
     }
 

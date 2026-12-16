@@ -13,16 +13,6 @@ public enum MacDirectSyncMirrorState: Equatable, Sendable {
     /// Mirror KTD11: another Headroom Mac now answers at the host's address. The pairing stays,
     /// so mirror mode stays; it reconnects when the host answers again.
     case differentMac
-
-    public var popoverBadgeLabel: String? {
-        switch self {
-        case .live(let route): route.shortLabel
-        case .reconnecting: "Reconnecting"
-        case .offline: "Offline"
-        case .revoked: "Unpaired"
-        case .unpaired, .differentMac: nil
-        }
-    }
 }
 
 /// Mirror KTD11, R17: the one error a failed pairing reports. The current pairing, if any,
@@ -52,16 +42,16 @@ public struct MacMirrorConnection: Equatable, Sendable {
     public var state: MacDirectSyncMirrorState
     public var hostSourceID: String?
     public var hostName: String?
-    public var routeKind: DirectSyncRouteKind?
 
-    public static let unpaired = MacMirrorConnection(state: .unpaired, hostSourceID: nil, hostName: nil, routeKind: nil)
+    public static let unpaired = MacMirrorConnection(state: .unpaired, hostSourceID: nil, hostName: nil)
 
     public var isPaired: Bool {
         hostSourceID != nil && state != .unpaired && state != .revoked
     }
 }
 
-/// `@MainActor @Observable` client lifecycle controller for Pure Mirror Mode on macOS.
+/// `@MainActor @Observable` client for mirror mode: this Mac's pairing with a host Mac and
+/// its stream of the host's v4 snapshots.
 ///
 /// Mirrors `PhoneDirectSyncManager`'s hardened security and failover model (`tailscaleHTTPS` >
 /// `tailscaleIP` > `lanIP`, plain-HTTP sourceID identity verification, untrusted route list
@@ -82,7 +72,6 @@ public final class MacDirectSyncMirrorManager {
     /// as they are until it succeeds.
     public private(set) var isExchangingPairing = false
     public private(set) var lastSnapshot: CompanionResolvedSnapshot?
-    public private(set) var lastCheckNowReceipt: CompanionReceipt?
 
     /// Called whenever a fresh mirrored snapshot is ingested or restored from cache.
     @ObservationIgnored public var onSnapshotIngested: ((CompanionResolvedSnapshot) -> Void)?
@@ -179,19 +168,7 @@ public final class MacDirectSyncMirrorManager {
     }
 
     public var connection: MacMirrorConnection {
-        MacMirrorConnection(
-            state: state, hostSourceID: profile?.sourceID, hostName: profile?.serverName,
-            routeKind: activeRouteKind)
-    }
-
-    public var activeRouteLabel: String? {
-        if case .live(let kind) = state { return kind.detailedLabel }
-        return profile?.lastRouteKind?.detailedLabel
-    }
-
-    public var activeRouteKind: DirectSyncRouteKind? {
-        if case .live(let kind) = state { return kind }
-        return profile?.lastRouteKind
+        MacMirrorConnection(state: state, hostSourceID: profile?.sourceID, hostName: profile?.serverName)
     }
 
     // MARK: - Lifecycle
@@ -232,15 +209,6 @@ public final class MacDirectSyncMirrorManager {
     }
 
     // MARK: - Pairing & Unpairing
-
-    /// Pairs from either a pasted pairing link (`headroom://pair?...`, `https://...#token=...`)
-    /// or separate host + code inputs.
-    public func pair(linkOrHost: String, code: String = "") async throws(MacMirrorPairingError) {
-        let parsed = DirectSyncPairingURL.parse(linkOrHost)
-        let effectiveHost = parsed.host.isEmpty ? linkOrHost.trimmingCharacters(in: .whitespacesAndNewlines) : parsed.host
-        let effectiveCode = code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? parsed.code : code
-        try await pair(hostInput: effectiveHost, code: effectiveCode)
-    }
 
     /// Mirror KTD11: a new pairing does not disturb the current one until it succeeds. The
     /// exchange runs beside the live stream; a failure throws one error and leaves the
@@ -303,7 +271,6 @@ public final class MacDirectSyncMirrorManager {
             if leftHost != nil {
                 snapshotStore.clearAll()
                 lastSnapshot = nil
-                lastCheckNowReceipt = nil
             }
             profileStore.save(newProfile)
             profile = newProfile
@@ -497,7 +464,6 @@ public final class MacDirectSyncMirrorManager {
         lastSnapshot = resolved
         onSnapshotIngested?(resolved)
         if let receipt = bundle.checkNowReceipt, profile.accepts(sourceID: receipt.sourceID) {
-            lastCheckNowReceipt = receipt
             onCheckNowReceipt?(receipt)
         }
         return resolved
@@ -506,7 +472,6 @@ public final class MacDirectSyncMirrorManager {
     private func adoptReceipt(_ receipt: CompanionReceipt) {
         guard let profile, profile.accepts(sourceID: receipt.sourceID) else { return }
         snapshotStore.writeReceipt(receipt)
-        lastCheckNowReceipt = receipt
         onCheckNowReceipt?(receipt)
     }
 
@@ -575,7 +540,6 @@ public final class MacDirectSyncMirrorManager {
             snapshotStore.clearAll()
             profile = nil
             lastSnapshot = nil
-            lastCheckNowReceipt = nil
             state = nextState
         }
     }

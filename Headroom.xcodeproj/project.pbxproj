@@ -552,6 +552,7 @@
 		B9A878870C1C3582F1BBFB7D /* CompanionPhoneSnapshotSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234C84CD80D9C60D9F90CABF /* CompanionPhoneSnapshotSource.swift */; };
 		BA3072EDE1B23A6F7E100BB7 /* AccountRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F81B2B4E053B23EBFA0DBCD /* AccountRegistry.swift */; };
 		BAA0B4FCCEB2537768033FC5 /* BrandIcons.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 32391FD1576132EBDE6FD4D3 /* BrandIcons.xcassets */; };
+		BAD217BF3981E08A577426BA /* MirrorPairingConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59E35AF603B0319155C2D7F8 /* MirrorPairingConfirmation.swift */; };
 		BB938FF01ED9B897FE87CA07 /* AccountColumnsPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7493B61EA41DC37041196C73 /* AccountColumnsPlan.swift */; };
 		BBA4810865B29C46A518F02E /* InAppDisplayTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33F01DBC9403CF9C5E718EEC /* InAppDisplayTile.swift */; };
 		BBF76C4A903C0E4733388C5F /* IdentityRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 137A0387F87A7EB3FE66ED83 /* IdentityRow.swift */; };
@@ -664,6 +665,7 @@
 		E29E2B87772530D886E3F94F /* SettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = C025DD0467C17BEED8A13DCE /* SettingsPane.swift */; };
 		E2E48C47641BDC1DEC131303 /* OpenCodeDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 203F62D3B1CF38D4B51DBA56 /* OpenCodeDTOs.swift */; };
 		E31594A887EB6AD213385D29 /* CopilotConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C264BB97758E6C201EA36563 /* CopilotConnection.swift */; };
+		E346DFCE90FDD699A38A03F9 /* MirrorPairingConfirmationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92CB134C29ED4311F4533178 /* MirrorPairingConfirmationTests.swift */; };
 		E34A369D991B59A298AFC73A /* HeadroomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B51A9D5A1F8B1C3217B253 /* HeadroomApp.swift */; };
 		E3DAD680F61370E67E369D19 /* AccountProbeScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8427EA4FFB9BD0AD0835F8B /* AccountProbeScheduler.swift */; };
 		E41E57E19A4E079471F68C92 /* ProviderSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = F42AEA52BDB76CEB404D7C9A /* ProviderSetup.swift */; };
@@ -978,6 +980,7 @@
 		57D5D1B66560A107D0339933 /* PlanCapsulePresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanCapsulePresentation.swift; sourceTree = "<group>"; };
 		58BC98FEFB1B6841B9079A75 /* MiniPillPreviewHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniPillPreviewHarness.swift; sourceTree = "<group>"; };
 		598AABEACCA6416D2117F1DA /* PhoneSettingsPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSettingsPresentation.swift; sourceTree = "<group>"; };
+		59E35AF603B0319155C2D7F8 /* MirrorPairingConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorPairingConfirmation.swift; sourceTree = "<group>"; };
 		5B3D491D8D8B855C6182DF43 /* HeadroomWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HeadroomWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5C15B215ACD18FF444ECDC90 /* OpticalLeadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpticalLeadingTests.swift; sourceTree = "<group>"; };
 		5CE0E57DA490DE713389C83A /* AccountsSettingsWaitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountsSettingsWaitTests.swift; sourceTree = "<group>"; };
@@ -1069,6 +1072,7 @@
 		925946EA0A296F96CEAC8239 /* SettingsSheetUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheetUITests.swift; sourceTree = "<group>"; };
 		925D38A1B5F4B62C12EFECF2 /* HeadroomWidgetFooter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadroomWidgetFooter.swift; sourceTree = "<group>"; };
 		926228C877EF61458BB10B50 /* ResponsiveLayoutUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponsiveLayoutUITests.swift; sourceTree = "<group>"; };
+		92CB134C29ED4311F4533178 /* MirrorPairingConfirmationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorPairingConfirmationTests.swift; sourceTree = "<group>"; };
 		9501B828B59C64F77A8A184A /* CompactAccountRowRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompactAccountRowRecipe.swift; sourceTree = "<group>"; };
 		95F71D7456DE99AA9C47DA5B /* CheckNowProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckNowProtocol.swift; sourceTree = "<group>"; };
 		978F48660B10AF971A6E76E4 /* SetupSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSessions.swift; sourceTree = "<group>"; };
@@ -1282,6 +1286,7 @@
 				4BF35817C4883CC85B58CA6D /* MeterRecipeKeyTests.swift */,
 				763735EF16F2593857131203 /* MiniPillTests.swift */,
 				39F7C14E5F70C323E794E4AF /* MirroredCardTests.swift */,
+				92CB134C29ED4311F4533178 /* MirrorPairingConfirmationTests.swift */,
 				782638CBD6A15B5240AFCD53 /* NotificationClientTests.swift */,
 				B9A62B3CF647A963A2EFB71F /* NotificationsSettingsPaneTests.swift */,
 				06774567BEEB1F8575CD66F0 /* OpenCodeCompositionTests.swift */,
@@ -1649,6 +1654,7 @@
 				C95A760A881E08EB16385330 /* MeterStyleTile+Settings.swift */,
 				3C73C3208893C9C4FF63DBAD /* MiniPill.swift */,
 				58BC98FEFB1B6841B9079A75 /* MiniPillPreviewHarness.swift */,
+				59E35AF603B0319155C2D7F8 /* MirrorPairingConfirmation.swift */,
 				83D22F57070B5794BFECADE3 /* NotificationsSettingsPane.swift */,
 				31E898AC2EE39858F1970170 /* OpticalLeading.swift */,
 				F7CAA390DFD7EF58405BEEE1 /* PopoverColumnsLayout.swift */,
@@ -2270,6 +2276,7 @@
 				66E4583ADD507D5406CD36C5 /* MenuBarSloshTests.swift in Sources */,
 				56BC0DD96F23154A14FBE2A8 /* MeterRecipeKeyTests.swift in Sources */,
 				68B150A448ABB34FED5F186B /* MiniPillTests.swift in Sources */,
+				E346DFCE90FDD699A38A03F9 /* MirrorPairingConfirmationTests.swift in Sources */,
 				3B0F9E4D2C8426E56EA38776 /* MirroredCardTests.swift in Sources */,
 				063561C489DFDA04C68585D0 /* NotificationClientTests.swift in Sources */,
 				ACC540E16ED16A81A4B6D0BD /* NotificationsSettingsPaneTests.swift in Sources */,
@@ -2726,6 +2733,7 @@
 				869C5F92595339B9C91B9B62 /* MeterStyleTile.swift in Sources */,
 				8C16B48BAD7657B67AB0DE4C /* MiniPill.swift in Sources */,
 				B07D78FADBF33B095E43091F /* MiniPillPreviewHarness.swift in Sources */,
+				BAD217BF3981E08A577426BA /* MirrorPairingConfirmation.swift in Sources */,
 				2E7C9D7AE7AE1AF08FF431F6 /* NotificationsSettingsPane.swift in Sources */,
 				D2AFD603422063F0D8C5566A /* OpticalLeading.swift in Sources */,
 				0A7E6FC306A8B682679DB334 /* PlanCapsule.swift in Sources */,
@@ -3123,6 +3131,7 @@
 					"\".xcode-derived/SourcePackages/artifacts/sparkle/Sparkle\"",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Sources/HeadroomApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Headroom;
 				INFOPLIST_KEY_CFBundleName = Headroom;
 				INFOPLIST_KEY_CFBundleShortVersionString = 1.8.4;
@@ -3225,6 +3234,7 @@
 					"\".xcode-derived/SourcePackages/artifacts/sparkle/Sparkle\"",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Sources/HeadroomApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Headroom;
 				INFOPLIST_KEY_CFBundleName = Headroom;
 				INFOPLIST_KEY_CFBundleShortVersionString = 1.8.4;

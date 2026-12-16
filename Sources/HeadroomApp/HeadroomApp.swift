@@ -790,6 +790,8 @@ struct HeadroomApp: App {
                 .preferredColorScheme(resolvedScheme)
                 .task { await store.start() }
                 .task { PopoverTuningModel.shared.showPinnedPopover(store: store) }
+                // Mirror KTD12: a parked pairing link opens Settings. Reads no state here.
+                .task { MirrorPairingConfirmation.shared.installSettingsOpener { openSettings() } }
                 // Attach to the status item's own window once the scene exists (L1A). The menu
                 // bar's appearance is not the process appearance: a light system appearance over
                 // a dark wallpaper still gets a dark menu bar, which is exactly the case the old
@@ -1038,17 +1040,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Self.startUsageStore?()
     }
 
+    /// Mirror KTD12: a pairing link never pairs from here. It parks for Settings to confirm.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let mirror = AppComposition.directSyncMirrorManager else { return }
-        for url in urls {
-            guard let pairingURL = DirectSyncPairingURL.extractDeepLinkPairingURL(from: url.absoluteString) else {
-                continue
-            }
-            Task { @MainActor in
-                try? await mirror.pair(linkOrHost: pairingURL)
-            }
-            break
-        }
+        MirrorPairingConfirmation.shared.receive(urls)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

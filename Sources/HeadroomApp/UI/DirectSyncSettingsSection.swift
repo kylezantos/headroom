@@ -385,6 +385,7 @@ struct DirectSyncMirrorSettingsSection: View {
     @State private var codeInput = ""
     @State private var isPairing = false
     @State private var errorMessage: String?
+    private let pairingLinks = MirrorPairingConfirmation.shared
 
     var body: some View {
         if let manager = store.directSyncMirrorManager {
@@ -413,7 +414,8 @@ struct DirectSyncMirrorSettingsSection: View {
                     } else {
                         SettingsHelpText(text: "Mirroring all accounts and usage from this Mac over Tailscale. No local sign-ins are used.")
                     }
-                    if let message = manager.lastErrorMessage, !message.isEmpty {
+                    // R17: a failed link keeps the current pairing; its one error shows here.
+                    if let message = pairingLinks.failureMessage ?? manager.lastErrorMessage, !message.isEmpty {
                         SettingsHelpText(text: message)
                     }
                 }
@@ -440,10 +442,7 @@ struct DirectSyncMirrorSettingsSection: View {
                     TextField("Pairing link or host (e.g. http://100.x.y.z:48712)", text: $hostOrLinkInput)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: hostOrLinkInput) { _, newValue in
-                            let parsed = DirectSyncPairingURL.parse(newValue)
-                            if !parsed.code.isEmpty, codeInput.isEmpty {
-                                codeInput = DirectSyncPairingURL.formatCodeForDisplay(parsed.code)
-                            }
+                            if let code = MirrorPairingInput.linkCode(in: newValue) { codeInput = code }
                         }
 
                     HStack(spacing: 8) {
@@ -458,7 +457,9 @@ struct DirectSyncMirrorSettingsSection: View {
                     }
                 }
 
-                if let message = errorMessage ?? manager.lastErrorMessage, !message.isEmpty {
+                if let message = errorMessage ?? pairingLinks.failureMessage ?? manager.lastErrorMessage,
+                   !message.isEmpty
+                {
                     SettingsHelpText(text: message)
                 }
             }
@@ -466,23 +467,19 @@ struct DirectSyncMirrorSettingsSection: View {
     }
 
     private var canSubmitPairing: Bool {
-        let trimmedHost = hostOrLinkInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedHost.isEmpty else { return false }
-        let parsed = DirectSyncPairingURL.parse(trimmedHost)
-        let effectiveCode = codeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? parsed.code
-            : codeInput
-        return !DirectSyncPairingURL.normalizeCode(effectiveCode).isEmpty
+        MirrorPairingInput.submission(linkOrHost: hostOrLinkInput, typedCode: codeInput) != nil
     }
 
     private func submitPairing(manager: MacDirectSyncMirrorManager) {
+        guard let submission = MirrorPairingInput.submission(linkOrHost: hostOrLinkInput, typedCode: codeInput) else {
+            return
+        }
         isPairing = true
         errorMessage = nil
-        let linkOrHost = hostOrLinkInput
-        let code = codeInput
+        pairingLinks.clearFailure()
         Task {
             do throws(MacMirrorPairingError) {
-                try await manager.pair(linkOrHost: linkOrHost, code: code)
+                try await manager.pair(hostInput: submission.host, code: submission.code)
                 hostOrLinkInput = ""
                 codeInput = ""
             } catch {

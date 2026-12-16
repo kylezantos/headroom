@@ -216,6 +216,13 @@ struct SettingsView: View {
             ))
         }
         .builtInSignInConfirmation()
+        // Mirror KTD12: an opened pairing link is confirmed here, on Widgets & iPhone. Before
+        // `loadPreferences` picks the first pane, it picks this one (LP1).
+        .mirrorPairingConfirmation {
+            guard sidebarSelection != nil else { return }
+            paneSwitchIsInstant = false
+            sidebarSelection = .widgets
+        }
     }
 
     /// The pane on screen. `sidebarSelection` is optional because `List(selection:)` demands
@@ -470,7 +477,9 @@ struct SettingsView: View {
         // R4: reopen on the last-visited destination; an unknown stored value already
         // decodes to General in `Preferences`. R2B1: on the *first* open — nothing stored —
         // a Mac with no account signed in opens on Accounts instead, where all of its work is.
-        let storedPane = preferences.initialSettingsPane(hasSignedInAccount: hasSignedInAccount)
+        let storedPane = MirrorPairingConfirmation.shared.pending != nil
+            ? .widgets
+            : preferences.initialSettingsPane(hasSignedInAccount: hasSignedInAccount)
         // LP1: the opening pane arrives with the window, not as a pane switch.
         paneSwitchIsInstant = true
         sidebarSelection = storedPane

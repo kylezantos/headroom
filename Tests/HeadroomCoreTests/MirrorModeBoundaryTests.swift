@@ -142,6 +142,23 @@ struct MirrorModeBoundaryTests {
         #expect(store.menuBarSummary.providerID == .codex)
         #expect(store.desktopAccountName(for: store.displayAccounts(for: .codex)[0].account) == "Host Work")
 
+        // Colab: the host applied its own switch before publishing, so its balance and refill
+        // day show although this Mac's switch is off.
+        let hostAntigravity = AccountKey(providerID: .antigravity, accountID: .primary)
+        let refill = observed.addingTimeInterval(3 * 86_400)
+        let host = hostState()
+        var colabSnapshots = host.snapshots
+        colabSnapshots[hostAntigravity] = weekly(.antigravity, used: 20).withColabComputeUnits(42)
+        store.mirroredState = MirroredUsageState(
+            generatedAt: host.generatedAt, providerOrder: host.providerOrder, projections: host.projections,
+            snapshots: colabSnapshots, apiSpendProviderOrder: host.apiSpendProviderOrder,
+            apiSpendSnapshots: host.apiSpendSnapshots, displayNames: host.displayNames,
+            apiSpendDisplayNames: host.apiSpendDisplayNames, capabilities: host.capabilities,
+            colabNextRefillDays: [hostAntigravity: refill])
+        #expect(!store.showsAntigravityColabCredits)
+        #expect(store.appDisplaySnapshot(for: hostAntigravity).colabComputeUnits == 42)
+        #expect(store.nextColabRefillDay(for: .primary) == refill)
+
         // Leaving restores every display reader to this Mac's own data.
         store.exitMirrorMode()
         #expect(store.operatingMode == .local)
@@ -149,6 +166,8 @@ struct MirrorModeBoundaryTests {
         #expect(store.displayPrimaryKey(for: .codex) == localCodex)
         #expect(store.snapshot(for: localCodex).windows.first?.utilization == 10)
         #expect(store.providerOrder == [.codex])
+        #expect(store.appDisplaySnapshot(for: hostAntigravity).colabComputeUnits == nil)
+        #expect(store.nextColabRefillDay(for: .primary) == nil)
     }
 
     // MARK: Execution gate (KTD2)
@@ -285,6 +304,49 @@ struct MirrorModeBoundaryTests {
 
         #expect(h.store.engine == nil)
         #expect(h.store.snapshots[localCodex]?.freshness == .pending)
+    }
+
+    /// Mirror KTD10: a pairing that begins and ends inside the launch refresh discards what
+    /// it read, and the exit's own `start()` returns at once because a start is running, so
+    /// the running start reads again for the Mac that is local now and installs the engine.
+    @Test func startReadsAgainWhenAMirrorSessionBeganAndEndedInsideItsLaunchRefresh() async {
+        let h = notifyingHarness()
+        h.provider.gate.suspendNextFetch()
+        let start = Task { await h.store.start() }
+        await h.provider.gate.waitUntilStarted()
+
+        enterMirror(h.store)
+        let resume = h.store.exitMirrorMode()
+        h.provider.gate.release()
+        await start.value
+        await resume?.value
+        defer { h.store.engine?.stop() }
+
+        #expect(h.provider.count == 2)
+        #expect(h.store.snapshots[localCodex]?.freshness == .live)
+        #expect(h.store.engine != nil)
+    }
+
+    /// KTD2: a refused reading inside a user refresh is queued again only while local work
+    /// runs. Mirror mode entered while it is held leaves no second read.
+    @Test func anIdentityRefusalHeldWhileMirroringBeginsIsNotReadAgain() async {
+        let probe = LaneProbe(
+            id: .codex, accountID: .primary, lane: .concurrent, order: ProbeOrder(),
+            result: { .identityUnreadable(for: .codex) })
+        let store = UsageStore(
+            providers: [probe], preferences: Preferences(defaults: freshDefaults()),
+            accounts: [.builtIn(for: .codex)])
+        probe.suspendNextFetch()
+        let refresh = Task { await store.refreshAccount(localCodex) }
+        await probe.waitUntilStarted()
+
+        enterMirror(store)
+        probe.release()
+        await refresh.value
+        await store.scheduler.waitUntilLanesIdle()
+
+        #expect(probe.fetchCount == 1)
+        #expect(store.scheduler.identityRefusalTotals[localCodex] == 1)
     }
 
     // MARK: Account mutators (R4, R21)

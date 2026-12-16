@@ -31,7 +31,7 @@ public enum MacMirrorPairingError: Error, Equatable, Sendable {
         case .unavailable: "Mirroring another Mac is inactive in demo or test sessions."
         case .exchangeInProgress: "Headroom is already pairing with a Mac. Try again when it finishes."
         case .thisMac: "That pairing link is for this Mac. Open Pair Device on the Mac you want to mirror."
-        case .client(let error): error.userMessage(on: .mirroringMac)
+        case .client(let error): MirrorCopy.clientError(error)
         }
     }
 }
@@ -93,6 +93,12 @@ public final class MacDirectSyncMirrorManager {
     @ObservationIgnored private var connectionBatchDepth = 0
     @ObservationIgnored private var publishedConnection: MacMirrorConnection?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var streamLoopID = 0
+    /// Mirror KTD11: which pairing a request belongs to. It changes whenever the token and
+    /// profile are replaced or wiped, so a late answer to an earlier pairing's request (the
+    /// same host re-paired, the old token's 401 arriving after the new one is saved) never
+    /// touches the current pairing.
+    @ObservationIgnored private var sessionGeneration = 0
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var isObserving = false
 
@@ -169,6 +175,9 @@ public final class MacDirectSyncMirrorManager {
 
     public func startObserving() {
         guard !isInert else { return }
+        // `UsageStore.start()` runs on every popover open: a running stream is left alone, and
+        // reconnects come from popover open, wake and the path monitor.
+        if isObserving, streamTask != nil { return }
         isObserving = true
         client.forgetVerifiedRoutes()
         installPathMonitorIfNeeded()
@@ -242,6 +251,7 @@ public final class MacDirectSyncMirrorManager {
         guard tokenStore.saveToken(response.accessToken) else {
             throw .client(.pairingKeyNotSaved)
         }
+        sessionGeneration &+= 1
 
         var newProfile = DirectSyncPairedProfile(
             sourceID: response.sourceID,
@@ -306,27 +316,28 @@ public final class MacDirectSyncMirrorManager {
     @discardableResult
     public func checkMacNow() async -> Bool {
         guard !isInert, profile != nil, let token = currentToken(), let profile else { return false }
+        let session = sessionGeneration
         isCheckingMac = true
         defer { isCheckingMac = false }
         do {
             let (health, winner) = try await client.fetchHealth(
                 endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
-            guard updateProfileAfterContact(
+            guard isCurrent(session), updateProfileAfterContact(
                 sourceID: health.sourceID, endpoint: winner, serverName: health.serverName,
                 advertised: health.advertisedEndpoints)
             else { return false }
             state = .live(winner.kind)
             lastErrorMessage = nil
             _ = await fetchSnapshotNow()
-            if isObserving && streamTask == nil {
+            if isCurrent(session), isObserving, streamTask == nil {
                 startStreamLoop()
             }
             return true
         } catch let error as DirectSyncClientError {
-            handleClientError(error, pairedWith: profile.sourceID)
+            handleClientError(error, session: session)
             return false
         } catch {
-            handleClientError(.unreachable(error.localizedDescription), pairedWith: profile.sourceID)
+            handleClientError(.unreachable(error.localizedDescription), session: session)
             return false
         }
     }
@@ -338,10 +349,11 @@ public final class MacDirectSyncMirrorManager {
 
     private func fetchSnapshotReachingRoute() async -> (snapshot: CompanionResolvedSnapshot?, route: DirectSyncEndpoint?) {
         guard !isInert, profile != nil, let token = currentToken(), let profile else { return (nil, nil) }
+        let session = sessionGeneration
         do {
             let (bundle, winner) = try await client.fetchSnapshot(
                 endpoints: profile.orderedCandidateEndpoints, bearerToken: token, pairedSourceID: profile.sourceID)
-            guard updateProfileAfterContact(
+            guard isCurrent(session), updateProfileAfterContact(
                 sourceID: bundle.sourceID, endpoint: winner, serverName: bundle.serverName,
                 advertised: bundle.advertisedEndpoints)
             else { return (nil, nil) }
@@ -349,10 +361,10 @@ public final class MacDirectSyncMirrorManager {
             lastErrorMessage = nil
             return (adoptBundle(bundle), winner)
         } catch let error as DirectSyncClientError {
-            handleClientError(error, pairedWith: profile.sourceID)
+            handleClientError(error, session: session)
             return (nil, nil)
         } catch {
-            handleClientError(.unreachable(error.localizedDescription), pairedWith: profile.sourceID)
+            handleClientError(.unreachable(error.localizedDescription), session: session)
             return (nil, nil)
         }
     }
@@ -360,13 +372,14 @@ public final class MacDirectSyncMirrorManager {
     /// Triggers an immediate Check Now on the host Mac via `POST /api/v1/check-now`.
     public func triggerDirectCheckNow(requestID: String = UUID().uuidString.lowercased()) async -> DirectSyncCheckNowResponse? {
         guard !isInert, profile != nil, let token = currentToken(), let profile else { return nil }
+        let session = sessionGeneration
         let stamp = CompanionWireDate(date: Date()) ?? CompanionWireDate(epochSeconds: 0)!
         let req = DirectSyncCheckNowRequest(requestID: requestID, deviceID: profile.deviceID, requestedAt: stamp)
         do {
             let (response, winner) = try await client.triggerCheckNow(
                 endpoints: profile.orderedCandidateEndpoints, bearerToken: token,
                 pairedSourceID: profile.sourceID, request: req)
-            guard updateProfileAfterContact(
+            guard isCurrent(session), updateProfileAfterContact(
                 sourceID: profile.sourceID, endpoint: winner, serverName: nil, advertised: nil)
             else { return nil }
             state = .live(winner.kind)
@@ -376,10 +389,10 @@ public final class MacDirectSyncMirrorManager {
             }
             return response
         } catch let error as DirectSyncClientError {
-            handleClientError(error, pairedWith: profile.sourceID)
+            handleClientError(error, session: session)
             return nil
         } catch {
-            if self.profile?.sourceID == profile.sourceID { state = .offline }
+            if isCurrent(session) { state = .offline }
             return nil
         }
     }
@@ -388,11 +401,17 @@ public final class MacDirectSyncMirrorManager {
 
     private func startStreamLoop() {
         streamTask?.cancel()
+        streamLoopID &+= 1
+        let loopID = streamLoopID
         streamTask = Task { [weak self] in
             guard let self else { return }
+            // A loop that ends on its own leaves no task behind, so the next successful check
+            // or `startObserving()` starts a new one.
+            defer { if self.streamLoopID == loopID { self.streamTask = nil } }
             var retry = DirectSyncStreamRetry()
 
             while !Task.isCancelled, self.isObserving, let loopProfile = self.profile, let token = self.currentToken() {
+                let session = self.sessionGeneration
                 guard DirectSyncRoutePolicy.hasUsableRoute(
                     loopProfile.orderedCandidateEndpoints, under: self.networkConditions.current)
                 else {
@@ -401,9 +420,7 @@ public final class MacDirectSyncMirrorManager {
                 }
 
                 let reached = await self.fetchSnapshotReachingRoute().route
-                guard !Task.isCancelled, self.isObserving, let activeProfile = self.profile,
-                    activeProfile.sourceID == loopProfile.sourceID
-                else { break }
+                guard self.isCurrent(session), self.isObserving, let activeProfile = self.profile else { break }
 
                 if let endpoint = DirectSyncStreamRetry.streamRoute(
                     afterSnapshotReached: reached,
@@ -414,8 +431,7 @@ public final class MacDirectSyncMirrorManager {
                         let stream = self.client.streamEvents(
                             endpoint: endpoint, bearerToken: token, pairedSourceID: activeProfile.sourceID)
                         for try await message in stream {
-                            if Task.isCancelled { break }
-                            guard self.profile?.sourceID == activeProfile.sourceID else { break }
+                            guard self.isCurrent(session) else { break }
                             retry.streamDeliveredMessage()
                             self.state = .live(endpoint.kind)
                             self.lastErrorMessage = nil
@@ -431,14 +447,14 @@ public final class MacDirectSyncMirrorManager {
                             }
                         }
                     } catch let error as DirectSyncClientError {
-                        self.handleClientError(error, pairedWith: activeProfile.sourceID)
+                        self.handleClientError(error, session: session)
                         if error == .unauthorized { break }
                     } catch {
                         if Task.isCancelled { break }
                     }
                 }
 
-                if Task.isCancelled || !self.isObserving || !self.isPaired { break }
+                if !self.isCurrent(session) || !self.isObserving || !self.isPaired { break }
                 let base = retry.streamEnded()
                 // A different Mac at the address stays named until the host answers again.
                 if self.state != .differentMac {
@@ -491,25 +507,28 @@ public final class MacDirectSyncMirrorManager {
         return true
     }
 
-    private func handleClientError(_ error: DirectSyncClientError, pairedWith sourceID: String) {
-        guard profile?.sourceID == sourceID else { return }
+    /// A cancelled request (a restarted stream, a request whose task ended) or one sent under
+    /// an earlier pairing reports nothing: not offline, and never a revocation of the pairing
+    /// that replaced it.
+    private func isCurrent(_ session: Int) -> Bool {
+        !Task.isCancelled && session == sessionGeneration
+    }
+
+    private func handleClientError(_ error: DirectSyncClientError, session: Int) {
+        guard isCurrent(session), profile != nil else { return }
         switch error {
         case .unauthorized:
             // The client confirmed the 401 on a route that proved the host's identity.
-            lastErrorMessage = error.userMessage(on: .mirroringMac)
+            lastErrorMessage = MirrorCopy.clientError(error)
             wipeLocalPairing(nextState: .revoked)
         case DirectSyncClient.otherMacAnswered:
-            lastErrorMessage = Self.differentMacMessage
+            lastErrorMessage = MirrorCopy.differentMac
             state = .differentMac
         default:
-            lastErrorMessage = error.userMessage(on: .mirroringMac)
+            lastErrorMessage = MirrorCopy.clientError(error)
             state = .offline
         }
     }
-
-    /// Public for the render harness's tile poses, which have no manager.
-    public static let differentMacMessage =
-        "A different Mac answered at the host Mac’s address. Headroom keeps the last reading and reconnects when the host Mac answers."
 
     private func currentToken() -> String? {
         let lookup = tokenStore.loadToken()
@@ -529,6 +548,7 @@ public final class MacDirectSyncMirrorManager {
     }
 
     private func wipeLocalPairing(nextState: MacDirectSyncMirrorState) {
+        sessionGeneration &+= 1
         changingConnection {
             tokenStore.deleteToken()
             snapshotStore.clearAll()

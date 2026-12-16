@@ -20,17 +20,8 @@ public enum DirectSyncClientError: Error, Equatable, Sendable {
     case localNetworkDenied
     case unreachable(String)
 
-    /// The phone's wording.
-    public var userMessage: String { userMessage(on: .phone) }
-
-    public func userMessage(on audience: CompanionAudience) -> String {
-        switch audience {
-        case .phone: phoneMessage
-        case .mirroringMac: macMessage
-        }
-    }
-
-    private var phoneMessage: String {
+    /// The phone's wording. A mirroring Mac's is `MirrorCopy.clientError(_:)`.
+    public var userMessage: String {
         switch self {
         case .invalidURL:
             "Enter a valid Tailscale or local address for your Mac."
@@ -69,41 +60,6 @@ public enum DirectSyncClientError: Error, Equatable, Sendable {
             "Local Network access is off for Headroom. Allow it in iOS Settings or use Tailscale."
         case .unreachable:
             "Couldn’t reach your Mac. Check that Headroom is open and Tailscale is running."
-        }
-    }
-
-    private var macMessage: String {
-        switch self {
-        case .invalidURL:
-            "Enter a valid Tailscale or local address for the host Mac."
-        case .incompatibleProtocol:
-            "Update Headroom on both Macs so they speak the same protocol."
-        case .unauthorized:
-            "This Mac is no longer paired with the host Mac. Pair again to resume mirroring."
-        case .pairingClosed:
-            "Open Pair Device in Headroom on the host Mac to get a pairing code."
-        case .pairingExpired:
-            "That pairing code expired. Generate a new code on the host Mac."
-        case .invalidCode:
-            "That pairing code didn’t match. Check the code on the host Mac and try again."
-        case .rateLimited, .funnelForbidden, .pairingKeyNotSaved:
-            // The phone's wording for these names no device.
-            phoneMessage
-        case .snapshotUnavailable:
-            "The host Mac hasn’t published a reading yet. Try again in a moment."
-        case .httpError(_, let code):
-            switch code {
-            case "too_many_streams":
-                "The host Mac is sending to too many devices right now. Try again in a moment."
-            case "bad_request", "invalid_request", "not_found", "payload_too_large", "headers_too_large":
-                "The host Mac didn’t understand the request. Update Headroom on both Macs."
-            default:
-                "The host Mac returned an unexpected response."
-            }
-        case .localNetworkDenied:
-            "Local Network access is off for Headroom. Allow it in System Settings or use Tailscale."
-        case .unreachable:
-            "Couldn’t reach the host Mac. Check that Headroom is open there and Tailscale is running."
         }
     }
 }

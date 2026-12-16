@@ -45,5 +45,19 @@ struct MirrorCopyTests {
         #expect(MirrorCopy.revocationNotice(hostName: "")
             == MirrorCopy.revocationNotice(hostName: nil))
     }
+
+    /// CONCEPTS.md: mirror copy calls the host "your main Mac".
+    @Test func clientErrorsCallTheHostYourMainMac() {
+        #expect(MirrorCopy.clientError(.unreachable("x"))
+            == "Couldn’t reach your main Mac. Check that Headroom is open there and Tailscale is running.")
+        #expect(MirrorCopy.clientError(.unauthorized)
+            == "This Mac is no longer paired with your main Mac. Pair again to resume mirroring.")
+        #expect(MirrorCopy.clientError(.snapshotUnavailable)
+            == "Your main Mac hasn’t published a reading yet. Try again in a moment.")
+        #expect(MirrorCopy.clientError(.rateLimited(retryAfterSeconds: 5))
+            == DirectSyncClientError.rateLimited(retryAfterSeconds: 5).userMessage)
+        #expect(MirrorCopy.differentMac
+            == "A different Mac answered at your main Mac’s address. Headroom keeps the last reading and reconnects when your main Mac answers.")
+    }
 }
 #endif

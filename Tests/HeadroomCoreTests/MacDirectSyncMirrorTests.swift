@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import Network
 import Testing
 @testable import HeadroomCore
 
@@ -17,10 +18,18 @@ struct MacDirectSyncMirrorTests {
     private final class InMemoryTokenStore: DirectSyncTokenStoring, @unchecked Sendable {
         private let lock = NSLock()
         private var token: String?
+        private var unavailable = false
+
+        /// A locked store: the token is there but cannot be read yet.
+        var isUnavailable: Bool {
+            get { lock.withLock { unavailable } }
+            set { lock.withLock { unavailable = newValue } }
+        }
 
         func loadToken() -> DirectSyncTokenLookup {
             lock.lock()
             defer { lock.unlock() }
+            if unavailable { return .unavailable }
             if let token { return .found(token) }
             return .notFound
         }
@@ -425,11 +434,12 @@ struct MacDirectSyncMirrorTests {
                 sourceID: sourceID, name: name, percent: percent, generation: generation))
         }
 
-        /// Opens a pairing grant; `code` overrides the grant's own code (a wrong code).
-        func link(code: String? = nil) -> String {
+        /// Opens a pairing grant; `code` overrides the grant's own code (a wrong code), and
+        /// `relayPort` sends the pairing, and so every later request, through a relay.
+        func link(code: String? = nil, through relayPort: UInt16? = nil) -> String {
             let grant = authStore.mintPairingGrant()
             return DirectSyncPairingURL.buildPairingURL(
-                host: "http://127.0.0.1:\(port)", code: code ?? grant.formattedCode)
+                host: "http://127.0.0.1:\(relayPort ?? port)", code: code ?? grant.formattedCode)
         }
 
         var pairedDeviceCount: Int { authStore.pairedDevices().count }
@@ -747,14 +757,32 @@ struct MacDirectSyncMirrorTests {
             .pairingKeyNotSaved, .localNetworkDenied, .unreachable("x"),
         ]
         for error in errors {
-            let mac = error.userMessage(on: .mirroringMac)
+            let mac = MirrorCopy.clientError(error)
             #expect(!mac.contains("iPhone"), "\(error): \(mac)")
             #expect(!mac.contains("iOS"), "\(error): \(mac)")
-            #expect(error.userMessage(on: .phone) == error.userMessage)
+            #expect(!mac.contains("host Mac"), "\(error): \(mac)")
             #expect(MacMirrorPairingError.client(error).userMessage == mac)
         }
-        #expect(DirectSyncClientError.unauthorized.userMessage
-            == "This iPhone is no longer paired with your Mac. Pair again to resume syncing.")
+        #expect(!MirrorCopy.differentMac.contains("host Mac"))
+        // The phone's wording, pinned character for character.
+        #expect(errors.map(\.userMessage) == [
+            "Enter a valid Tailscale or local address for your Mac.",
+            "Update Headroom on your Mac and iPhone so both speak the same protocol.",
+            "This iPhone is no longer paired with your Mac. Pair again to resume syncing.",
+            "Open Pair iPhone in Headroom on your Mac to get a pairing code.",
+            "That pairing code expired. Generate a new code on your Mac.",
+            "That pairing code didn’t match. Check the code on your Mac and try again.",
+            "Too many attempts. Try again in 5 seconds.",
+            "Too many attempts. Try again in a minute.",
+            "Headroom refuses Tailscale Funnel traffic. Use your private tailnet address instead.",
+            "Your Mac hasn’t published a reading yet. Try again in a moment.",
+            "Your Mac is sending to too many devices right now. Try again in a moment.",
+            "Your Mac didn’t understand the request. Update Headroom on your Mac and iPhone.",
+            "Your Mac returned an unexpected response.",
+            "Couldn’t save the pairing key on this device.",
+            "Local Network access is off for Headroom. Allow it in iOS Settings or use Tailscale.",
+            "Couldn’t reach your Mac. Check that Headroom is open and Tailscale is running.",
+        ])
     }
 
     @Test("DirectSyncFileTokenStore persists and deletes with 0600 permissions")
@@ -775,6 +803,239 @@ struct MacDirectSyncMirrorTests {
 
         #expect(store.deleteToken())
         #expect(store.loadToken() == .notFound)
+    }
+
+    /// Mirror KTD11: a save that cannot complete leaves the current pairing's token as it was.
+    @Test("A failed DirectSyncFileTokenStore save leaves the previous token in place")
+    func fileTokenStoreFailureKeepsTheOldToken() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-token-test-\(UUID().uuidString)", isDirectory: true)
+        let file = dir.appendingPathComponent("token.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DirectSyncFileTokenStore(fileURL: file)
+        #expect(store.saveToken("current-token"))
+        // An immutable folder refuses the staging file and the rename.
+        #expect(chflags(dir.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(dir.path, 0) }
+
+        #expect(!store.saveToken("replacement-token"))
+        #expect(store.loadToken() == .found("current-token"))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(leftovers == ["token.json"])
+        let perms = (try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+    }
+
+    // MARK: Pairing sessions and the stream task (mirror KTD11)
+
+    /// Covers review #4: re-pairing the same host replaces its session, so an earlier
+    /// request's 401 must not wipe the replacement token and profile.
+    @Test("A late 401 for the replaced token leaves a same-host re-pairing in place")
+    @MainActor
+    func aLateUnauthorizedFromTheReplacedSessionKeepsTheNewPairing() async throws {
+        let host = try await LoopbackHost(name: "Studio Mac", percent: 64)
+        let relay = HoldingRelay(upstreamPort: host.port)
+        let relayPort = try await relay.start()
+        defer { relay.stop(); host.server.stop() }
+        let travel = TravelMac()
+        defer { travel.tearDown() }
+
+        try await travel.manager.pair(link: host.link(through: relayPort))
+        #expect(await Self.settle { relay.count(of: "/api/v1/events") == 1 })
+        let oldToken = travel.tokenStore.loadToken()
+
+        relay.holdNextSnapshot()
+        let late = Task { await travel.manager.fetchSnapshotNow() }
+        #expect(await Self.settle { relay.isHolding })
+
+        try await travel.manager.pair(link: host.link(through: relayPort))
+        let newToken = travel.tokenStore.loadToken()
+        let newProfile = travel.manager.profile
+        #expect(newToken != oldToken)
+        #expect(host.pairedDeviceCount == 1, "the exchange replaced the old session")
+
+        relay.release()
+        #expect(await late.value == nil)
+        #expect(relay.unauthorizedCount == 1, "the held request reached the host and was refused")
+
+        #expect(travel.tokenStore.loadToken() == newToken)
+        // The stream updates the profile's contact fields; the pairing itself is the new one.
+        #expect(travel.manager.profile?.sourceID == host.sourceID)
+        #expect(travel.manager.profile?.pairedAt == newProfile?.pairedAt)
+        #expect(travel.manager.isPaired)
+        #expect(travel.store.isMirroring)
+        #expect(travel.store.mirrorRevocationNotice == nil)
+        try host.publish(percent: 50, generation: 2)
+        #expect(await Self.settle { travel.percent == 50 }, "the replacement's stream still runs")
+    }
+
+    /// Covers review #11: `UsageStore.start()` runs on every popover open.
+    @Test("A second store start while mirroring leaves the stream and the verified routes alone")
+    @MainActor
+    func startingAgainWhileMirroringKeepsTheStream() async throws {
+        let host = try await LoopbackHost(name: "Studio Mac", percent: 64)
+        let relay = HoldingRelay(upstreamPort: host.port)
+        let relayPort = try await relay.start()
+        defer { relay.stop(); host.server.stop() }
+        let travel = TravelMac()
+        defer { travel.tearDown() }
+
+        try await travel.manager.pair(link: host.link(through: relayPort))
+        await travel.store.start()
+        #expect(await Self.settle { relay.count(of: "/api/v1/events") == 1 })
+        let requests = relay.requestCount
+
+        await travel.store.start()
+        await travel.store.start()
+        try? await Task.sleep(for: .milliseconds(500))
+
+        #expect(relay.requestCount == requests, "no new identity check, snapshot or stream")
+        #expect(relay.count(of: "/api/v1/events") == 1)
+        try host.publish(percent: 50, generation: 2)
+        #expect(await Self.settle { travel.percent == 50 })
+    }
+
+    /// A stream loop that ends on its own must not leave a finished task that keeps a later
+    /// successful check, or `startObserving()`, from starting a new one.
+    @Test("A successful check after the stream loop ended on its own starts a new stream")
+    @MainActor
+    func aCheckAfterTheLoopEndedRestartsTheStream() async throws {
+        let host = try await LoopbackHost(name: "Studio Mac", percent: 64)
+        defer { host.server.stop() }
+        let travel = TravelMac()
+        defer { travel.tearDown() }
+
+        try await travel.manager.pair(link: host.link())
+        // A locked token store ends the restarted loop at once: it waits for the store.
+        travel.tokenStore.isUnavailable = true
+        travel.manager.handleSystemWake()
+        #expect(await Self.settle { travel.manager.state == .offline })
+        try? await Task.sleep(for: .milliseconds(200))
+
+        travel.tokenStore.isUnavailable = false
+        #expect(await travel.manager.checkMacNow())
+        try host.publish(percent: 50, generation: 2)
+        #expect(await Self.settle { travel.percent == 50 }, "the check started a new stream")
+    }
+}
+
+/// A loopback relay in front of a host that passes every byte through both ways, except that
+/// once armed it holds the next `/api/v1/snapshot` request until `release()`. Records each
+/// relayed request's path and counts 401 answers.
+final class HoldingRelay: @unchecked Sendable { // guarded by `lock`
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "MacDirectSyncMirrorTests.relay")
+    private let upstreamPort: UInt16
+    private var listener: NWListener?
+    private var connections: [NWConnection] = []
+    private var armed = false
+    private var held: (() -> Void)?
+    private var paths: [String] = []
+    private var unauthorized = 0
+
+    init(upstreamPort: UInt16) {
+        self.upstreamPort = upstreamPort
+    }
+
+    var isHolding: Bool { lock.withLock { held != nil } }
+    var requestCount: Int { lock.withLock { paths.count } }
+    var unauthorizedCount: Int { lock.withLock { unauthorized } }
+    func count(of path: String) -> Int { lock.withLock { paths.filter { $0 == path }.count } }
+
+    func holdNextSnapshot() { lock.withLock { armed = true } }
+
+    func release() {
+        let pending = lock.withLock { () -> (() -> Void)? in
+            defer { held = nil }
+            return held
+        }
+        if let pending { queue.async(execute: pending) }
+    }
+
+    func start() async throws -> UInt16 {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        lock.withLock { self.listener = listener }
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return }
+            connection.start(queue: self.queue)
+            self.readHead(connection, buffer: Data())
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            let resumed = ResumeOnce()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if resumed.claim() { continuation.resume(returning: listener.port?.rawValue ?? 0) }
+                case .failed(let error):
+                    if resumed.claim() { continuation.resume(throwing: error) }
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        lock.withLock {
+            listener?.cancel()
+            connections.forEach { $0.cancel() }
+            connections.removeAll()
+            held = nil
+        }
+    }
+
+    private func readHead(_ client: NWConnection, buffer: Data) {
+        client.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            var buffer = buffer
+            if let data { buffer.append(data) }
+            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if error != nil || isComplete { client.cancel() } else { self.readHead(client, buffer: buffer) }
+                return
+            }
+            let requestLine = String(decoding: buffer[buffer.startIndex..<end.lowerBound], as: UTF8.self)
+                .components(separatedBy: "\r\n").first ?? ""
+            let parts = requestLine.split(separator: " ")
+            let path = parts.count > 1 ? String(parts[1]) : "/"
+            let holds = self.lock.withLock { () -> Bool in
+                self.paths.append(path)
+                guard self.armed, path == "/api/v1/snapshot" else { return false }
+                self.armed = false
+                self.held = { [weak self] in self?.relay(client, head: buffer) }
+                return true
+            }
+            if !holds { self.relay(client, head: buffer) }
+        }
+    }
+
+    private func relay(_ client: NWConnection, head: Data) {
+        let upstream = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: upstreamPort)!, using: .tcp)
+        lock.withLock { connections.append(contentsOf: [client, upstream]) }
+        upstream.start(queue: queue)
+        upstream.send(content: head, completion: .contentProcessed { _ in })
+        pump(from: client, to: upstream, countsUnauthorized: false)
+        pump(from: upstream, to: client, countsUnauthorized: true)
+    }
+
+    private func pump(from source: NWConnection, to destination: NWConnection, countsUnauthorized: Bool, first: Bool = true) {
+        source.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            if let data, !data.isEmpty {
+                if countsUnauthorized, first, data.starts(with: Data("HTTP/1.1 401".utf8)) {
+                    self?.lock.withLock { self?.unauthorized += 1 }
+                }
+                destination.send(content: data, completion: .contentProcessed { _ in })
+            }
+            if isComplete || error != nil {
+                destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                return
+            }
+            self?.pump(from: source, to: destination, countsUnauthorized: countsUnauthorized, first: first && (data?.isEmpty ?? true))
+        }
     }
 }
 

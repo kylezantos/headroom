@@ -1040,7 +1040,7 @@ extension PopoverRenderHarness {
         }
 
         @MainActor static var all: [MirrorTilePose] {
-            let unreachable = DirectSyncClientError.unreachable("").userMessage(on: .mirroringMac)
+            let unreachable = MirrorCopy.clientError(.unreachable(""))
             let wrongCode = MacMirrorPairingError.client(.invalidCode).userMessage
             return [
                 MirrorTilePose(name: "unpaired", paired: nil, message: .none),
@@ -1052,7 +1052,7 @@ extension PopoverRenderHarness {
                 MirrorTilePose(name: "offline", paired: paired(.offline, syncedAgo: 40 * 60), message: .error(unreachable)),
                 MirrorTilePose(
                     name: "different-mac", paired: paired(.differentMac, syncedAgo: 3 * 60),
-                    message: .error(MacDirectSyncMirrorManager.differentMacMessage)),
+                    message: .error(MirrorCopy.differentMac)),
                 MirrorTilePose(
                     name: "revocation", paired: nil,
                     message: .revocation(MirrorCopy.revocationNotice(hostName: host))),

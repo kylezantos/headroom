@@ -130,16 +130,23 @@ public final class DirectSyncFileTokenStore: DirectSyncTokenStoring, @unchecked 
         lock.lock()
         defer { lock.unlock() }
         let directory = fileURL.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-            let data = try JSONEncoder().encode(PersistedToken(format: 1, token: token))
-            try data.write(to: fileURL, options: [.atomic])
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            return true
-        } catch {
+        guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
+            let data = try? JSONEncoder().encode(PersistedToken(format: 1, token: token))
+        else { return false }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        // Mirror KTD11: the staging file is created 0600 and renamed over the token in one
+        // step, so the token is never readable by others and any failure leaves the current
+        // pairing's token as it was.
+        let staging = directory.appendingPathComponent(".\(fileURL.lastPathComponent).\(UUID().uuidString).tmp")
+        let descriptor = open(staging.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else { return false }
+        let written = data.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+        let closed = close(descriptor) == 0
+        guard written == data.count, closed, rename(staging.path, fileURL.path) == 0 else {
+            unlink(staging.path)
             return false
         }
+        return true
     }
 
     @discardableResult

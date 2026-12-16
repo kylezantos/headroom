@@ -73,6 +73,22 @@ struct ProviderReorderTests {
         #expect(b.lift?.provider == .claude)
     }
 
+    @Test func aSplitProviderStartsItsMorphAtTheGrabbedFragment() throws {
+        let drag = ProviderReorderDrag()
+        let first = CGRect(x: 0, y: 0, width: 100, height: 80)
+        let second = CGRect(x: 110, y: 0, width: 100, height: 60)
+        drag.frames = ["claude#0": first, "claude#1": second]
+        drag.handles = [.claude: [CGRect(x: 0, y: 0, width: 24, height: 24),
+            CGRect(x: 110, y: 0, width: 24, height: 24)]]
+        let items = [ProviderReorderItem(id: "claude#0", providerID: .claude, column: 0),
+            ProviderReorderItem(id: "claude#1", providerID: .claude, column: 1)]
+        drag.begin(at: CGPoint(x: 120, y: 12), items: items)
+        let lift = try #require(drag.lift)
+        #expect(lift.sourceFrame == second)
+        #expect(lift.target.column == 1)
+        #expect(drag.frozenFrames["claude#0"] == first)
+    }
+
     @Test func oneColumnTargetsResolveEndAndSpendToEnd() {
         let (drag, items) = oneColumnFixture()
         drag.begin(at: CGPoint(x: 12, y: 12), items: items) // lift Claude
@@ -211,6 +227,164 @@ struct ProviderReorderTests {
         #expect(store.providerOrder == [.codex, .claude])
     }
 
+    @Test(arguments: [false, true])
+    func theLiftHoldsItsSpaceUntilThePointerCrossesANeighbor(_ reduceMotion: Bool) async throws {
+        let defaults = UserDefaults(suiteName: "headroom.lift-host.\(UUID().uuidString)")!
+        let store = UsageStore(providers: [
+            DemoUsageProvider(id: .claude, displayName: "Claude", snapshot: DemoFixture.claudeSnapshot),
+            DemoUsageProvider(id: .codex, displayName: "Codex", snapshot: DemoFixture.codexSnapshot)
+        ], preferences: Preferences(defaults: defaults), persistsProviderOrder: false,
+            accountStorage: DemoAccountStorage())
+        await store.refreshAll()
+        let drag = ProviderReorderDrag()
+        drag.reduceMotionOverride = reduceMotion
+        let hosting = NSHostingView(rootView: PopoverView(store: store, onOpenSettings: {}, reorderDriver: drag))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 1100),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        window.contentView = hosting; window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        func draw() async {
+            hosting.layoutSubtreeIfNeeded(); hosting.displayIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        for _ in 0..<15 { await draw() }
+        let before = try #require(drag.hitFrames["codex#0"]?.minY)
+        let source = try #require(drag.frames["claude#0"])
+        let point = CGPoint(x: source.maxX - 12, y: source.minY + 12)
+        drag.handles = [.claude: [CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)]]
+        drag.begin(at: point, items: drag.hitItems)
+        var samples: [CGFloat] = []
+        for _ in 0..<20 {
+            await draw()
+            samples.append(try #require(drag.hitFrames["codex#0"]?.minY))
+        }
+        #expect(samples.allSatisfy { abs($0 - before) < 0.5 })
+        // A nearby no-op target (before the next provider) also keeps the original hole.
+        drag.updatePointer(CGPoint(x: point.x, y: point.y + 5), items: drag.frozenItems,
+            columns: 1, width: 346, visibleRect: CGRect(x: 0, y: 0, width: 346, height: 1000),
+            reduceMotion: reduceMotion)
+        for _ in 0..<3 { await draw() }
+        #expect(drag.projection?.retainsSourceSpace == true)
+        #expect(drag.hitFrames["codex#0"]?.minY == before)
+        let neighbor = try #require(drag.hitFrames["codex#0"])
+        drag.updatePointer(CGPoint(x: point.x, y: neighbor.midY + 1), items: drag.frozenItems,
+            columns: 1, width: 346, visibleRect: CGRect(x: 0, y: 0, width: 346, height: 1000),
+            reduceMotion: reduceMotion)
+        #expect(drag.projection?.retainsSourceSpace == false)
+        samples = []
+        for _ in 0..<30 {
+            await draw()
+            samples.append(try #require(drag.hitFrames["codex#0"]?.minY))
+        }
+        let after = try #require(samples.last)
+        #expect(after < before - 20)
+        // Layout reports target hit frames; presentation interpolation is checked
+        // in the native frame captures rather than inferred from those hit targets.
+        #expect(drag.projection?.order(among: store.providerOrder) == [.codex, .claude])
+        #expect(store.providerOrder == [.claude, .codex]) // Presentation never saves a move.
+        drag.cancel()
+        for _ in 0..<3 { await draw() }
+        #expect(drag.lift == nil)
+        #expect(drag.hitFrames["codex#0"]?.minY == before)
+    }
+
+    @Test func aLivePollCannotResizeTheRetainedSourceHole() async throws {
+        let source = ReorderPollingProvider()
+        let defaults = UserDefaults(suiteName: "headroom.poll-drag.\(UUID().uuidString)")!
+        let preferences = Preferences(defaults: defaults)
+        preferences.expandAccountsHorizontally = false
+        let store = UsageStore(providers: [source,
+            DemoUsageProvider(id: .codex, displayName: "Codex", snapshot: DemoFixture.codexSnapshot)
+        ], preferences: preferences, persistsProviderOrder: false, accountStorage: DemoAccountStorage())
+        await store.refreshAll()
+        let drag = ProviderReorderDrag()
+        let hosting = NSHostingView(rootView: PopoverView(store: store, onOpenSettings: {}, reorderDriver: drag))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 1100),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        window.contentView = hosting; window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        func settle() async {
+            for _ in 0..<16 {
+                hosting.layoutSubtreeIfNeeded(); hosting.displayIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        await settle()
+        let before = try #require(drag.hitFrames["codex#0"])
+        let original = try #require(drag.frames["claude#0"])
+        let point = CGPoint(x: original.maxX - 12, y: original.minY + 12)
+        drag.handles = [.claude: [CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)]]
+        drag.begin(at: point, items: drag.hitItems)
+        await settle()
+        await source.addRows()
+        await store.refreshAll()
+        await settle()
+        #expect(drag.lift != nil) // Same account and IDs; a normal poll doesn't cancel.
+        let measured = try #require(drag.frames["claude#0"])
+        #expect(measured.height > original.height + 20) // Actual card content grew.
+        #expect(drag.frozenFrames["claude#0"] == original)
+        #expect(drag.hitFrames["codex#0"] == before) // Its reserved space did not.
+        drag.cancel()
+        await settle()
+        #expect(drag.hitFrames["codex#0"]!.minY > before.minY + 20) // Adopt the fresh size afterward.
+    }
+
+    @Test func aNoOpSplitDropKeepsBothFragmentsThroughLanding() async throws {
+        let store = PopoverRenderHarness.multiStore(for: .envelope)
+        await store.refreshAll()
+        let drag = ProviderReorderDrag()
+        let hosting = NSHostingView(rootView: PopoverView(store: store, onOpenSettings: {}, reorderDriver: drag))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 1100),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        window.contentView = hosting; window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        func settle() async {
+            for _ in 0..<16 {
+                hosting.layoutSubtreeIfNeeded(); hosting.displayIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        await settle()
+        let originalItems = drag.hitItems
+        let originalFrames = drag.frames
+        let split = try #require(originalItems.first { candidate in
+            candidate.providerID != nil && originalItems.contains {
+                $0.providerID == candidate.providerID && $0.column != candidate.column
+            }
+        }?.providerID)
+        let second = try #require(originalItems.first { $0.providerID == split && $0.column == 1 })
+        let source = try #require(originalFrames[second.id])
+        let point = CGPoint(x: source.maxX - 12, y: source.minY + 12)
+        drag.handles = [split: [CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)]]
+        drag.begin(at: point, items: originalItems)
+        await settle()
+        #expect(drag.projection?.retainsSourceSpace == true)
+        drag.beginLanding()
+        await settle()
+        #expect(drag.frames.keys.sorted() == originalFrames.keys.sorted())
+        for item in originalItems where item.providerID == split {
+            #expect(drag.frames[item.id] == originalFrames[item.id])
+        }
+        var moves = 0
+        drag.finishLanding(generation: drag.generation) { moves += 1 }
+        await settle()
+        #expect(moves == 0)
+        #expect(drag.lift == nil && drag.projection == nil)
+        #expect(drag.frames.keys.sorted() == originalFrames.keys.sorted())
+        for item in originalItems where item.providerID == split {
+            #expect(drag.frames[item.id] == originalFrames[item.id])
+        }
+    }
+
     @Test func pointerPreviewKeepsNonmovingFragmentsInTheirOriginalColumns() async throws {
         let store = PopoverRenderHarness.multiStore(for: .envelope)
         await store.refreshAll()
@@ -267,6 +441,28 @@ struct ProviderReorderTests {
         let target = try #require(drag.target(at: CGPoint(x: 20, y: 140), items: items, columns: 1, width: 100))
         #expect(target.placement == .before(.grok))
         #expect(drag.lift?.pointer == CGPoint(x: 8, y: 8))
+    }
+
+    @Test func onlyARealCurrentLandingWritesOnce() {
+        let (drag, items) = oneColumnFixture()
+        var moves = 0
+        drag.begin(at: CGPoint(x: 12, y: 12), items: items)
+        let first = drag.generation
+        drag.finishLanding(generation: first) { moves += 1 }
+        #expect(drag.lift != nil && moves == 0) // Not released yet.
+        drag.beginLanding()
+        drag.finishLanding(generation: first) { moves += 1 }
+        #expect(drag.lift == nil && moves == 0) // A no-op release only clears the lift.
+        drag.begin(at: CGPoint(x: 12, y: 12), items: items)
+        drag.updatePointer(CGPoint(x: 12, y: 150), items: items, columns: 1, width: 100,
+            visibleRect: CGRect(x: 0, y: 0, width: 100, height: 300), reduceMotion: true)
+        drag.beginLanding()
+        let second = drag.generation
+        drag.finishLanding(generation: first) { moves += 1 }
+        #expect(drag.lift != nil && moves == 0) // An old animation cannot finish this one.
+        drag.finishLanding(generation: second) { moves += 1 }
+        drag.finishLanding(generation: second) { moves += 1 }
+        #expect(drag.lift == nil && moves == 1)
     }
 
     @Test func onlyTheCurrentLandingCanCommit() {
@@ -331,5 +527,21 @@ struct ProviderReorderTests {
         #expect(plan?.columnCount == 2)                              // still two columns
         #expect(plan?.generation == generation)                     // in place, not a new open
         #expect(plan.map { Set($0.itemIDs) } == Set(reordered.map(\.id)))
+    }
+}
+
+/// A real store poll can add model windows while account identity and slot IDs stay the same.
+private actor ReorderPollingProvider: UsageProvider {
+    nonisolated let id = ProviderID.claude
+    nonisolated let displayName = "Claude"
+    private var snapshot = DemoFixture.claudeSnapshot
+    func fetchSnapshot() async -> UsageSnapshot { snapshot }
+    func addRows() {
+        let extra = (0..<4).map { index in
+            UsageWindow(kind: .other("Polling row \(index)"), utilization: 42,
+                resetsAt: Date().addingTimeInterval(86_400))
+        }
+        snapshot = UsageSnapshot(providerID: .claude, windows: snapshot.windows + extra,
+            planLabel: snapshot.planLabel, capturedAt: .now, freshness: .live)
     }
 }

@@ -21,6 +21,7 @@ struct ProviderReorderProjection: Equatable, Sendable {
     let provider: ProviderID
     let target: ProviderReorderTarget
     var landing = false
+    var retainsSourceSpace = false
     func order(among ids: [ProviderID]) -> [ProviderID] {
         var order = ProviderOrder(builtIn: ids)
         order.move(provider, to: target.placement)
@@ -36,7 +37,9 @@ final class ProviderReorderDrag {
     struct Lift: Equatable, Sendable {
         let provider: ProviderID
         let generation: Int
-        let origin: CGPoint
+        let sourceID: String
+        let sourceFrame: CGRect
+        let sourceColumn: Int
         var pointer: CGPoint
         var target: ProviderReorderTarget
         var landing = false
@@ -60,6 +63,8 @@ final class ProviderReorderDrag {
     @ObservationIgnored var restingHeight: CGFloat = 0
     @ObservationIgnored var frozenHeight: CGFloat = 0
     @ObservationIgnored var currentVisibleRect: @MainActor () -> CGRect = { .zero }
+    /// Native hosts can exercise the system read-only accessibility value without changing macOS settings.
+    @ObservationIgnored var reduceMotionOverride: Bool?
     @ObservationIgnored var generation = 0
     @ObservationIgnored var rejectedGesture = false
 
@@ -67,15 +72,17 @@ final class ProviderReorderDrag {
         guard lift == nil, !rejectedGesture else { return }
         guard let id = items.compactMap(\.providerID).first(where: { id in
             handles[id, default: []].contains { $0.contains(point) }
-        }), let source = items.first(where: { $0.providerID == id }),
-        let frame = frames[source.id] else { rejectedGesture = true; return }
+        }) else { rejectedGesture = true; return }
+        let source = items.first { $0.providerID == id && frames[$0.id]?.contains(point) == true }
+            ?? items.first { $0.providerID == id }
+        guard let source, let frame = frames[source.id] else { rejectedGesture = true; return }
         generation += 1
         frozenFrames = frames
         frozenItems = items
         frozenHeight = restingHeight
-        lift = Lift(provider: id, generation: generation, origin: CGPoint(x: frame.minX, y: frame.minY),
+        lift = Lift(provider: id, generation: generation, sourceID: source.id, sourceFrame: frame, sourceColumn: source.column,
             pointer: point, target: ProviderReorderTarget(placement: .before(id), column: source.column))
-        projection = ProviderReorderProjection(provider: id, target: lift!.target)
+        projection = ProviderReorderProjection(provider: id, target: lift!.target, retainsSourceSpace: true)
     }
 
     func target(at point: CGPoint, items: [ProviderReorderItem], columns: Int, width: CGFloat) -> ProviderReorderTarget? {
@@ -105,7 +112,10 @@ final class ProviderReorderDrag {
         if let target = target(at: point, items: items, columns: columns, width: width), target != lift.target {
             withAnimation(HeadroomMotion.resolved(HeadroomMotion.reorder, .movement, reduceMotion: reduceMotion)) {
                 self.lift?.target = target
-                projection = ProviderReorderProjection(provider: lift.provider, target: target)
+                var originalOrder = ProviderOrder(builtIn: frozenItems.compactMap(\.providerID))
+                let changesOrder = originalOrder.move(lift.provider, to: target.placement)
+                projection = ProviderReorderProjection(provider: lift.provider, target: target,
+                    retainsSourceSpace: !changesOrder && target.column == lift.sourceColumn)
             }
         }
         let clip = visibleRect
@@ -124,6 +134,15 @@ final class ProviderReorderDrag {
     func canCommit(generation: Int) -> Bool {
         self.generation == generation && lift?.generation == generation
             && lift?.landing == true && projection?.landing == true
+    }
+
+    func finishLanding(generation: Int, onMove: () -> Void) {
+        guard canCommit(generation: generation) else { return }
+        if projection?.retainsSourceSpace != true { onMove() }
+        lift = nil
+        projection = nil
+        frozenFrames = [:]
+        frozenItems = []
     }
 
     func cancel() {
@@ -279,20 +298,25 @@ struct ProviderReorderSurface<Content: View>: View {
         self.validityIDs = validityIDs
         self.content = content()
     }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { drag.reduceMotionOverride ?? systemReduceMotion }
     @State private var ownDrag = ProviderReorderDrag()
     private var drag: ProviderReorderDrag { controller ?? ownDrag }
     @State private var viewport = ProviderReorderViewport()
     @State private var space = UUID()
     @State private var escapeMonitor: Any?
     @State private var width: CGFloat = 0
+    @State private var liftPhase: CGFloat = 0
+    @State private var liftPhaseStart: CGFloat = 0
     @GestureState private var pressing = false
 
     var body: some View {
         let _ = BenchCounters.hit("ProviderReorderSurface")
         let lift = drag.lift
+        let phase = reduceMotion ? liftPhaseStart + 1 : liftPhase
         ProviderReorderLayout(columns: columnCount, metrics: metrics, flexibleWidth: flexibleWidth,
-            lift: lift, frozenHeight: drag.frozenHeight,
+            lift: lift, frozenHeight: drag.frozenHeight, liftPhase: phase, liftPhaseStart: liftPhaseStart,
+            sourceFrames: drag.frozenFrames, retainsSourceSpace: drag.projection?.retainsSourceSpace == true,
             report: { [drag] frames, height, hitFrames, hitItems in
                 MainActor.assumeIsolated {
                     drag.frames = frames
@@ -310,9 +334,12 @@ struct ProviderReorderSurface<Content: View>: View {
                         Text(name(id)).font(SettingsType.groupLabel)
                     }
                 }
+                .modifier(ProviderReorderLiftFade(phase: phase, start: liftPhaseStart))
+                .animation(HeadroomMotion.resolved(HeadroomMotion.settle, .movement,
+                    reduceMotion: reduceMotion), value: liftPhase)
                 // Local drag chrome: 10pt inset fits the short mark/name label, and an
                 // 8pt corner keeps this temporary chip compact beside the full card.
-                .padding(.horizontal, 10).frame(height: ProviderReorderMetrics.chipHeight)
+                .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 // A single soft 8pt shadow, 3pt below, separates the lift from neighbors.
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
@@ -346,6 +373,15 @@ struct ProviderReorderSurface<Content: View>: View {
             if !pressed {
                 if drag.lift?.landing == false { cancel() }
                 drag.rejectedGesture = false
+            }
+        }
+        .onChange(of: lift?.generation) { _, generation in
+            guard generation != nil else { return }
+            // Advance a phase instead of resetting to zero: a cancel and second lift
+            // may coalesce into one frame. Each generation still gets its own morph.
+            liftPhaseStart = liftPhase
+            withAnimation(HeadroomMotion.resolved(HeadroomMotion.settle, .movement, reduceMotion: reduceMotion)) {
+                liftPhase += 1
             }
         }
         .onChange(of: validityIDs) { _, _ in cancel() }
@@ -389,11 +425,9 @@ struct ProviderReorderSurface<Content: View>: View {
         let commit = {
             guard drag.canCommit(generation: lift.generation) else { return }
             withAnimation(HeadroomMotion.resolved(HeadroomMotion.reorder, .movement, reduceMotion: reduceMotion)) {
-                onMove(lift.provider, lift.target)
-                drag.lift = nil
-                drag.projection = nil
-                drag.frozenFrames = [:]
-                drag.frozenItems = []
+                drag.finishLanding(generation: lift.generation) {
+                    onMove(lift.provider, lift.target)
+                }
             }
         }
         if reduceMotion {
@@ -408,6 +442,19 @@ struct ProviderReorderSurface<Content: View>: View {
     private func cancel() { drag.cancel(); drag.rejectedGesture = pressing }
 }
 
+/// Only the label fades; the persistent surface owns the rectangle throughout the morph.
+private struct ProviderReorderLiftFade: @preconcurrency AnimatableModifier {
+    var phase: CGFloat
+    let start: CGFloat
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+    func body(content: Content) -> some View {
+        content.opacity(Double(min(max(phase - start, 0), 1)))
+    }
+}
+
 /// The chip is a persistent layout subview: release clears its pointer input in one
 /// animated transaction. No .offset-to-layout handover, and no delayed store writes
 /// survive a cancellation or account-set change.
@@ -417,6 +464,14 @@ private struct ProviderReorderLayout: Layout {
     let flexibleWidth: Bool
     let lift: ProviderReorderDrag.Lift?
     let frozenHeight: CGFloat
+    var liftPhase: CGFloat
+    let liftPhaseStart: CGFloat
+    let sourceFrames: [String: CGRect]
+    let retainsSourceSpace: Bool
+    var animatableData: CGFloat {
+        get { liftPhase }
+        set { liftPhase = newValue }
+    }
     let report: @Sendable ([String: CGRect], CGFloat, [String: CGRect], [ProviderReorderItem]) -> Void
 
     struct Arrangement { var frames: [Int: CGRect]; var height: CGFloat; var chip: CGPoint }
@@ -435,19 +490,31 @@ private struct ProviderReorderLayout: Layout {
         let chipWidth = subviews.first { $0[ProviderReorderChipKey.self] }?
             .sizeThatFits(ProposedViewSize(width: nil, height: ProviderReorderMetrics.chipHeight)).width ?? 0
         let pointerOrigin = lift?.pointerOrigin(chipWidth: chipWidth, surfaceWidth: bounds.width) ?? .zero
+        let progress = min(max(liftPhase - liftPhaseStart, 0), 1)
+        let chipFrame = lift.map { lift -> CGRect in
+            let target = CGRect(origin: pointerOrigin, size: CGSize(width: chipWidth,
+                height: ProviderReorderMetrics.chipHeight))
+            let source = lift.sourceFrame
+            return CGRect(x: source.minX + (target.minX - source.minX) * progress,
+                y: source.minY + (target.minY - source.minY) * progress,
+                width: source.width + (target.width - source.width) * progress,
+                height: source.height + (target.height - source.height) * progress)
+        } ?? .zero
         // Release restores the full geometry in the landing transaction. Committing
         // afterward changes neither neighbor positions nor the scroll content height.
         let drawn = lift?.landing == false ? arrange(subviews, width: bounds.width, dragging: true,
-            measured: resting, pointerOrigin: pointerOrigin) : resting
+            measured: resting, pointerOrigin: chipFrame.origin) : resting
         let cardWidth = flexibleWidth ? bounds.width : metrics.columnWidth
         var frames: [String: CGRect] = [:]
         var hitFrames: [String: CGRect] = [:]
         var hitItems: [ProviderReorderItem] = []
         for (index, subview) in subviews.enumerated() {
             if subview[ProviderReorderChipKey.self] {
-                let point = lift.map { $0.landing ? drawn.chip : pointerOrigin } ?? .zero
-                subview.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), anchor: .topLeading,
-                    proposal: ProposedViewSize(width: nil, height: ProviderReorderMetrics.chipHeight))
+                let landingPoint = retainsSourceSpace ? lift?.sourceFrame.origin ?? drawn.chip : drawn.chip
+                let frame = lift?.landing == false ? chipFrame
+                    : CGRect(origin: landingPoint, size: CGSize(width: chipWidth, height: ProviderReorderMetrics.chipHeight))
+                subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: frame.width, height: frame.height))
             } else if let frame = drawn.frames[index] {
                 subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                     anchor: .topLeading, proposal: ProposedViewSize(width: cardWidth, height: nil))
@@ -489,7 +556,18 @@ private struct ProviderReorderLayout: Layout {
         for (index, item) in entries {
             if dragging, let lift {
                 if item.providerID == lift.provider {
-                    insertChip(in: item.column)
+                    if retainsSourceSpace {
+                        // A lift alone does not move neighbors or their hit targets.
+                        let height = sourceFrames[item.id]?.height ?? measured?.frames[index]?.height
+                            ?? subviews[index].sizeThatFits(ProposedViewSize(width: cardWidth, height: nil)).height
+                        let origin = append(item.column, height: height)
+                        if item.id != lift.sourceID {
+                            result.frames[index] = CGRect(origin: origin, size: .zero)
+                            continue
+                        }
+                    } else {
+                        insertChip(in: item.column)
+                    }
                     // Hidden provider content keeps its identity until after landing.
                     result.frames[index] = CGRect(origin: pointerOrigin, size: .zero)
                     continue

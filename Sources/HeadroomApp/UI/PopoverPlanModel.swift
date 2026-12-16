@@ -259,11 +259,13 @@ struct PopoverCardFragment: Identifiable, Equatable {
 
     var isSpend: Bool { providerID == nil }
 
-    /// Neighbors keep their original account ranges and columns until release.
-    /// The lifted provider becomes one hidden whole card at its proposed destination.
+    /// A lift alone preserves every original fragment. After a real move, neighbors
+    /// keep their account ranges and columns while the lifted provider becomes one
+    /// hidden whole card at its proposed destination.
     static func draggingFragments(slots: [PopoverColumnSlot], plan: AccountColumnsPlan,
                                   projection: ProviderReorderProjection) -> [PopoverCardFragment] {
         let original = fragments(slots: slots, plan: plan)
+        guard !projection.retainsSourceSpace else { return original }
         let order = projection.order(among: original.compactMap(\.providerID))
         let providers = order.flatMap { id -> [PopoverCardFragment] in
             let pieces = original.filter { $0.providerID == id }

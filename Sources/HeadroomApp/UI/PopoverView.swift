@@ -212,7 +212,8 @@ struct PopoverView: View {
                 }
             )
             let columnPlan = providerDrag.projection.map {
-                restingPlan.movingProvider($0.provider, to: $0.target.placement,
+                if $0.retainsSourceSpace { return restingPlan }
+                return restingPlan.movingProvider($0.provider, to: $0.target.placement,
                     in: sourceSlots.map(\.placeholderItem), destinationColumn: $0.target.column)
             } ?? restingPlan
             let fragments: [PopoverCardFragment] = {

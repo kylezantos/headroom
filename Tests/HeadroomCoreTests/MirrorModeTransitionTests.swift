@@ -312,7 +312,7 @@ struct MirrorModeTransitionTests {
 
         h.store.refreshAccountNow(codexMain, origin: .setupCheck)
         #expect(!h.store.isRefreshing)
-        #expect(h.store.pendingMirrorRefreshRequestID == nil)
+        #expect(h.store.mirrorRefreshRequest == nil)
     }
 
     // MARK: Exit (KTD10)
@@ -386,12 +386,14 @@ struct MirrorModeTransitionTests {
         h.store.bindDirectSyncMirror(manager)
         h.store.enterMirrorMode()
         let requestID = UUID().uuidString.lowercased()
-        h.store.pendingMirrorRefreshRequestID = requestID
+        h.store.mirrorRefreshRequest = CheckNowRequestState(
+            requestID: requestID, sourceID: UUID().uuidString.lowercased(), askedAt: Date(),
+            largestLaneAccountCount: 1)
         h.store.isRefreshing = true
 
         let resume = try #require(h.store.exitMirrorMode())
         defer { h.store.engine?.stop() }
-        #expect(h.store.pendingMirrorRefreshRequestID == nil)
+        #expect(h.store.mirrorRefreshRequest == nil)
         await resume.value
         #expect(!h.store.isRefreshing)
 

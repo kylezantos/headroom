@@ -51,7 +51,7 @@ extension UsageStore {
         manager.onCheckNowReceipt = { [weak self, weak manager] receipt in
             guard let self, let manager else { return }
             self.syncMirrorMetadata(from: manager)
-            self.handleMirroredCheckNowReceipt(receipt)
+            self.receiveMirroredCheckNowReceipt(receipt)
         }
 
         if manager.isPaired {
@@ -113,9 +113,7 @@ extension UsageStore {
     @discardableResult
     func exitMirrorMode(_ reason: MirrorExitReason = .stopMirroring) -> Task<Void, Never>? {
         guard isMirroring else { return nil }
-        mirrorRefreshTimeoutTask?.cancel()
-        mirrorRefreshTimeoutTask = nil
-        pendingMirrorRefreshRequestID = nil
+        clearMirroredRefreshRequest()
         setOperatingMode(.local)
         clearMirroredContent()
         mirroredMacName = nil
@@ -152,11 +150,8 @@ extension UsageStore {
             mirroredContent = content
         }
         reprojectMirroredContent()
-        if let content = snapshot.content,
-           let pendingID = pendingMirrorRefreshRequestID,
-           content.answeredRequests.contains(where: { $0.requestID == pendingID })
-        {
-            completeMirroredRefresh()
+        if let state = mirrorRefreshRequest {
+            settleMirroredRefresh(CheckNowMachine.receive(snapshot, into: state, now: now()))
         }
     }
 
@@ -214,52 +209,119 @@ extension UsageStore {
         mirroredState = .empty
     }
 
+    /// Mirror KTD9: Refresh, per-card retry and provider recovery all ask the host through
+    /// one request. A request already outstanding absorbs the next ask (the phone's pull
+    /// coalescing), so a retry while Refresh runs sends nothing. With no host content yet
+    /// there is no generation to finish against, so the Mac only re-reads, as the phone does.
     func triggerMirroredRefresh() {
         guard isMirroring, let manager = directSyncMirrorManager, manager.isPaired else { return }
-        let requestID = UUID().uuidString.lowercased()
-        pendingMirrorRefreshRequestID = requestID
-        isRefreshing = true
-        mirrorRefreshTimeoutTask?.cancel()
-        mirrorRefreshTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(45))
-            guard !Task.isCancelled, let self, self.pendingMirrorRefreshRequestID == requestID else { return }
-            self.completeMirroredRefresh()
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            let response = await manager.triggerDirectCheckNow(requestID: requestID)
-            self.syncMirrorMetadata(from: manager)
-            if response == nil || response?.accepted == false {
-                // Fall back to pulling the latest snapshot immediately if check-now was
-                // throttled/rejected or unreachable, then settle the Refresh button.
+        switch beginMirroredRefresh(requestID: UUID().uuidString.lowercased()) {
+        case .pending:
+            return
+        case .rereadOnly:
+            Task { [weak self, weak manager] in
+                guard let manager else { return }
                 _ = await manager.fetchSnapshotNow()
-                if self.pendingMirrorRefreshRequestID == requestID {
-                    self.completeMirroredRefresh()
+                self?.syncMirrorMetadata(from: manager)
+            }
+        case .requested(let state, _):
+            let requestID = state.requestID
+            Task { [weak self, weak manager] in
+                guard let manager else { return }
+                let response = await manager.triggerDirectCheckNow(requestID: requestID)
+                guard let self else { return }
+                self.syncMirrorMetadata(from: manager)
+                self.mirroredRefreshSendDidReturn(response, requestID: requestID)
+                if response?.accepted == false {
+                    _ = await manager.fetchSnapshotNow()
                 }
             }
         }
     }
 
-    private func handleMirroredCheckNowReceipt(_ receipt: CompanionReceipt) {
-        guard isMirroring else { return }
-        if let pendingID = pendingMirrorRefreshRequestID {
-            let matchesPending = receipt.requestIDs.contains(pendingID)
-                || receipt.answeredRequests.contains(where: { $0.requestID == pendingID })
-            guard matchesPending else { return }
+    /// Mirror KTD9: starts this Mac's request against the kept host content, whose source ID
+    /// is the paired host's (the manager adopts nothing from another source). Raises Refresh
+    /// and arms the 45-second ceiling only for a new request.
+    func beginMirroredRefresh(requestID: String) -> CheckNowBegin {
+        guard isMirroring else { return .rereadOnly }
+        let snapshot = CompanionResolvedSnapshot(state: mirroredContent.map { .content($0) } ?? .waiting(nil))
+        let date = now()
+        let begin = CheckNowMachine.begin(
+            snapshot: snapshot, current: mirrorRefreshRequest, requestID: requestID, now: date)
+        guard case .requested(let state, _) = begin else { return begin }
+        mirrorRefreshRequest = state
+        isRefreshing = true
+        mirrorRefreshCeilingTask?.cancel()
+        mirrorRefreshCeilingTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.mirrorRefreshCeiling))
+            guard !Task.isCancelled else { return }
+            self?.mirrorRefreshCeilingDidFire(requestID: requestID)
         }
-        switch receipt.state {
-        case .accepted, .running:
-            isRefreshing = true
-        case .finished, .cooldown, .unknown:
-            completeMirroredRefresh()
+        return begin
+    }
+
+    /// Mirror KTD9: the host's reply to this Mac's request. No reply (the host unreachable,
+    /// the manager already offline) ends the request at once; a decline settles it quietly.
+    /// An acceptance's receipt also arrives through the manager's receipt callback; folding
+    /// it in twice changes nothing.
+    func mirroredRefreshSendDidReturn(_ response: DirectSyncCheckNowResponse?, requestID: String) {
+        guard isMirroring, mirrorRefreshRequest?.requestID == requestID else { return }
+        guard let response, response.accepted else {
+            endMirroredRefresh()
+            return
+        }
+        if let receipt = response.receipt {
+            receiveMirroredCheckNowReceipt(receipt)
+        } else if let state = mirrorRefreshRequest {
+            settleMirroredRefresh(state)
         }
     }
 
-    private func completeMirroredRefresh() {
-        mirrorRefreshTimeoutTask?.cancel()
-        mirrorRefreshTimeoutTask = nil
-        pendingMirrorRefreshRequestID = nil
-        isRefreshing = false
+    /// Mirror KTD9, AE6: own-ID evidence only. A receipt naming another device's request, or
+    /// any receipt while nothing is pending, changes nothing. The kept content supplies the
+    /// assembled generation, so a finished receipt ends Refresh only once its generation is in.
+    func receiveMirroredCheckNowReceipt(_ receipt: CompanionReceipt) {
+        guard isMirroring, var state = mirrorRefreshRequest else { return }
+        let date = now()
+        state = CheckNowMachine.receive(receipt, into: state, now: date)
+        if let content = mirroredContent {
+            state = CheckNowMachine.receive(CompanionResolvedSnapshot(state: .content(content)), into: state, now: date)
+        }
+        settleMirroredRefresh(state)
+    }
+
+    /// Mirror KTD9: the ceiling stays 45 seconds, shorter than every machine timeout, so it
+    /// is the one that ends an unanswered request (check-now timing is provisional; nothing
+    /// new derives from it).
+    static let mirrorRefreshCeiling: TimeInterval = 45
+
+    func mirrorRefreshCeilingDidFire(requestID: String) {
+        guard mirrorRefreshRequest?.requestID == requestID else { return }
+        endMirroredRefresh()
+    }
+
+    private func settleMirroredRefresh(_ state: CheckNowRequestState) {
+        guard mirrorRefreshRequest?.requestID == state.requestID else { return }
+        mirrorRefreshRequest = state
+        let date = now()
+        let inFlight: Bool
+        switch CheckNowMachine.phase(of: state, now: date) {
+        case .asking, .checking: inFlight = date.timeIntervalSince(state.askedAt) < Self.mirrorRefreshCeiling
+        case .noAnswer, .notFinished, .finished, .cooldown: inFlight = false
+        }
+        if !inFlight { endMirroredRefresh() }
+    }
+
+    private func endMirroredRefresh() {
+        clearMirroredRefreshRequest()
+        if isRefreshing { isRefreshing = false }
+    }
+
+    /// Mirror KTD9: entry and exit leave no request behind, so a late receipt finds nothing.
+    func clearMirroredRefreshRequest() {
+        mirrorRefreshCeilingTask?.cancel()
+        mirrorRefreshCeilingTask = nil
+        mirrorRefreshRequest = nil
     }
 
     func syncMirrorMetadata(from manager: MacDirectSyncMirrorManager) {

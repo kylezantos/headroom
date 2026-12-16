@@ -309,8 +309,10 @@ public final class UsageStore {
     public internal(set) var mirroredMacName: String?
     public internal(set) var mirroredRouteKind: DirectSyncRouteKind?
     public internal(set) var mirroredConnectionState: MacDirectSyncMirrorState = .unpaired
-    @ObservationIgnored var mirrorRefreshTimeoutTask: Task<Void, Never>?
-    @ObservationIgnored var pendingMirrorRefreshRequestID: String?
+    /// Mirror KTD9: this Mac's one outstanding Refresh request to the host, run on the
+    /// phone's `CheckNowMachine`. While mirroring it is the only writer of `isRefreshing`.
+    @ObservationIgnored var mirrorRefreshRequest: CheckNowRequestState?
+    @ObservationIgnored var mirrorRefreshCeilingTask: Task<Void, Never>?
     /// Mirror R6/KTD10: set when the host removed this Mac, until the user dismisses it.
     public internal(set) var mirrorRevocationNotice: MirrorRevocationNotice?
     #endif

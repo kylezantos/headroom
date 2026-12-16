@@ -22,6 +22,13 @@ struct AccountProbeSchedulerTests {
             if condition() { return }
             await Task.yield()
         }
+        // 400 yields ran out on the 3-core CI runner with the whole suite in parallel (main,
+        // 2026-12-09: the awaited probe had not started yet). Keep waiting on the clock so a
+        // starved test waits instead of asserting early; a passing test never gets here.
+        for _ in 0..<400 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     /// Called from the doubles' `@Sendable` result closures off the main actor.

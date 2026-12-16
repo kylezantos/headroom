@@ -194,7 +194,7 @@ struct MacDirectSyncMirrorTests {
             return
         }
 
-        let projected = CompanionMirrorProjector.project(content)
+        let projected = CompanionMirrorProjector.project(content, now: now)
         #expect(projected.providerOrder == [ProviderID.claude, .antigravity])
         #expect(projected.apiSpendProviderOrder == [ProviderID.claude])
 

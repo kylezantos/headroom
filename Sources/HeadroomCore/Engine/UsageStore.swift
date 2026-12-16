@@ -297,7 +297,15 @@ public final class UsageStore {
     #if os(macOS)
     @ObservationIgnored public var directSyncCoordinator: DirectSyncCoordinator?
     @ObservationIgnored public var directSyncMirrorManager: MacDirectSyncMirrorManager?
+    /// Mirror KTD6: what the store shows while mirroring, projected from `mirroredContent`
+    /// as of the last re-projection. Assigned only when the projection changes.
     public internal(set) var mirroredState: MirroredUsageState = .empty
+    /// Mirror KTD6, KTD11: the host's last content, with its freshness inputs, kept beside
+    /// the projection so it can age without a new snapshot. A non-content snapshot keeps it.
+    @ObservationIgnored var mirroredContent: CompanionResolvedContent?
+    /// Mirror KTD6: the one bounded task armed for the projection's next transition moment.
+    @ObservationIgnored var mirrorFreshnessTask: Task<Void, Never>?
+    @ObservationIgnored var mirrorFreshnessDeadline: Date?
     public internal(set) var mirroredMacName: String?
     public internal(set) var mirroredRouteKind: DirectSyncRouteKind?
     public internal(set) var mirroredConnectionState: MacDirectSyncMirrorState = .unpaired
@@ -665,6 +673,7 @@ public final class UsageStore {
     public func refreshOnPopoverOpen() {
         #if os(macOS)
         if isMirroring {
+            reprojectMirroredContent()
             directSyncMirrorManager?.refreshOnPopoverOpen()
             return
         }
@@ -1808,9 +1817,19 @@ public final class UsageStore {
         )
     }
 
-    func exportWidgetSnapshot(generatedAt: Date = .now) {
+    func exportWidgetSnapshot(generatedAt: Date? = nil) {
         guard let widgetExporter else { return }
-        widgetExporter.export(widgetSnapshot(widgetsEnabled: preferences.widgetsEnabled, generatedAt: generatedAt))
+        widgetExporter.export(
+            widgetSnapshot(widgetsEnabled: preferences.widgetsEnabled, generatedAt: generatedAt ?? widgetStamp))
+    }
+
+    /// Mirror R12: while mirroring the Mac widget file carries the host's own publish time,
+    /// so the widget's 120-minute dim runs on the host's age even with this app quit.
+    private var widgetStamp: Date {
+        #if os(macOS)
+        if isMirroring, let mirroredContent { return mirroredContent.generatedAt }
+        #endif
+        return .now
     }
 
     /// KTD8 (iPhone parity plan): marks the phone path dirty with a fresh capture. The

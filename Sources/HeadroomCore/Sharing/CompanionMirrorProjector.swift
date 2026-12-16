@@ -18,6 +18,12 @@ public struct MirroredUsageState: Equatable, Sendable {
     public let capabilities: [ProviderID: ProviderCapabilityStatus]
     public let colabNextRefillDays: [AccountKey: Date]
     public let displayBlock: CompanionDisplayBlock?
+    /// Mirror R11: false until the host's first content arrives. A paired Mac in that state
+    /// shows one waiting state and never local readings.
+    public let hasHostContent: Bool
+
+    /// Mirror R11: paired, with no host content yet.
+    public var isWaitingForHost: Bool { !hasHostContent }
 
     public init(
         sourceID: String?,
@@ -32,7 +38,8 @@ public struct MirroredUsageState: Equatable, Sendable {
         apiSpendDisplayNames: [ProviderID: String],
         capabilities: [ProviderID: ProviderCapabilityStatus],
         colabNextRefillDays: [AccountKey: Date],
-        displayBlock: CompanionDisplayBlock?
+        displayBlock: CompanionDisplayBlock?,
+        hasHostContent: Bool = true
     ) {
         self.sourceID = sourceID
         self.generation = generation
@@ -47,6 +54,7 @@ public struct MirroredUsageState: Equatable, Sendable {
         self.capabilities = capabilities
         self.colabNextRefillDays = colabNextRefillDays
         self.displayBlock = displayBlock
+        self.hasHostContent = hasHostContent
     }
 
     public static let empty = MirroredUsageState(
@@ -62,13 +70,27 @@ public struct MirroredUsageState: Equatable, Sendable {
         apiSpendDisplayNames: [:],
         capabilities: [:],
         colabNextRefillDays: [:],
-        displayBlock: nil
+        displayBlock: nil,
+        hasHostContent: false
     )
 }
 
 /// Converts a resolved Direct Sync / Companion snapshot into macOS `UsageStore` domain models.
+///
+/// Mirror KTD6: freshness is applied here, as of `now`, by the phone's rule for the app
+/// surface (`CompanionFreshnessRule`), so host readings age on this Mac exactly as they do on
+/// the iPhone. The dim clock is the host's `generatedAt` (through the rule's `dimBase`); the
+/// connection state never enters. Past the dim moment every live reading turns last-read with
+/// the observation time the host gave it; a window past its reset (plus the grace, none for a
+/// remembered row) with no newer reading turns unavailable since that reset. Windows the host
+/// already sent stale or unavailable keep their own freshness and observation times.
 public enum CompanionMirrorProjector {
-    public static func project(_ content: CompanionResolvedContent) -> MirroredUsageState {
+    /// Mirror KTD6: the reason a dimmed host reading carries. The card says "Last read <age>"
+    /// from its capture time; this is never shown as a sentence of its own.
+    public static let hostSilentReason = FailureReason.transient("Last known usage")
+
+    public static func project(_ content: CompanionResolvedContent, now: Date) -> MirroredUsageState {
+        let dimmed = CompanionFreshnessRule.isDimmed(content.freshness, surface: .app, at: now)
         var providerOrder: [ProviderID] = []
         var projections: [ProviderID: DisplayAccountsProjection] = [:]
         var snapshots: [AccountKey: UsageSnapshot] = [:]
@@ -120,7 +142,9 @@ public enum CompanionMirrorProjector {
                 snapshots[key] = usageSnapshot(
                     from: resolvedAccount,
                     providerID: providerID,
-                    fallbackCapturedAt: content.generatedAt
+                    fallbackCapturedAt: content.generatedAt,
+                    dimmed: dimmed,
+                    now: now
                 )
                 if let refillDay = resolvedAccount.colabNextRefillDay {
                     colabNextRefillDays[key] = refillDay
@@ -145,7 +169,7 @@ public enum CompanionMirrorProjector {
                 apiSpendOrder.append(providerID)
             }
             apiSpendDisplayNames[providerID] = spend.displayName
-            apiSpendSnapshots[providerID] = apiSpendSnapshot(from: spend, providerID: providerID)
+            apiSpendSnapshots[providerID] = apiSpendSnapshot(from: spend, providerID: providerID, dimmed: dimmed)
         }
 
         return MirroredUsageState(
@@ -165,16 +189,40 @@ public enum CompanionMirrorProjector {
         )
     }
 
+    /// Mirror KTD6: the next moment `project(_:now:)` would return something different with
+    /// no new snapshot: the app surface's dim moment, or a shown window's reset plus the grace
+    /// (`CompanionTimelineSchedule`'s crossings, on every account). Nil when nothing is left to
+    /// cross after `now`.
+    public static func nextTransition(in content: CompanionResolvedContent, after now: Date) -> Date? {
+        var moments: [Date] = [CompanionFreshnessRule.dimsAt(content.freshness, surface: .app)]
+        for account in content.providers.flatMap(\.accounts) {
+            let grace = account.isRemembered ? 0 : CompanionFreshnessRule.pastResetGrace
+            for window in account.widgetWindows where window.hasDisplayValue {
+                guard let deadline = window.resetSchedule.deadline else { continue }
+                if let observed = window.observedAt ?? window.freshness.observedAt, !(observed < deadline) { continue }
+                moments.append(deadline.addingTimeInterval(grace))
+            }
+        }
+        return moments.filter { $0 > now }.min()
+    }
+
     private static func usageSnapshot(
         from account: CompanionResolvedAccount,
         providerID: ProviderID,
-        fallbackCapturedAt: Date
+        fallbackCapturedAt: Date,
+        dimmed: Bool,
+        now: Date
     ) -> UsageSnapshot {
-        let windows = account.windows.map { usageWindow(from: $0) }
+        let capturedFallback = account.capturedAt ?? fallbackCapturedAt
+        let windows = account.windows.map {
+            agedWindow(
+                $0.summary, isRemembered: account.isRemembered, dimmed: dimmed,
+                observedFallback: capturedFallback, now: now)
+        }
         let freshness: Freshness
         switch account.freshness {
         case .live:
-            freshness = .live
+            freshness = dimmed ? .stale(hostSilentReason) : .live
         case .pending:
             freshness = .pending
         case .stale(let message, let needsAttention):
@@ -197,8 +245,23 @@ public enum CompanionMirrorProjector {
         )
     }
 
-    private static func usageWindow(from resolved: CompanionResolvedWindow) -> UsageWindow {
-        let summary = resolved.summary
+    /// The phone's per-row rule (`CompanionCardPresentation.meterRows`) followed by its
+    /// surface dimming: a window past its reset is unavailable since that reset, otherwise a
+    /// live window on a dimmed surface is last-read at the host's own observation time.
+    private static func agedWindow(
+        _ summary: WidgetWindowSummary, isRemembered: Bool, dimmed: Bool, observedFallback: Date, now: Date
+    ) -> UsageWindow {
+        if summary.hasDisplayValue,
+           let resetAt = CompanionFreshnessRule.pastResetTime(summary, at: now, isRemembered: isRemembered)
+        {
+            return usageWindow(from: summary.madeUnavailable(since: resetAt))
+        }
+        let window = usageWindow(from: summary)
+        guard dimmed, window.freshness.isLive else { return window }
+        return window.withFreshness(.stale(observedAt: summary.observedAt ?? observedFallback))
+    }
+
+    private static func usageWindow(from summary: WidgetWindowSummary) -> UsageWindow {
         let kind: WindowKind
         switch summary.kind {
         case .fiveHour:
@@ -235,12 +298,13 @@ public enum CompanionMirrorProjector {
 
     private static func apiSpendSnapshot(
         from summary: WidgetAPISpendSummary,
-        providerID: ProviderID
+        providerID: ProviderID,
+        dimmed: Bool
     ) -> APISpendSnapshot {
         let freshness: Freshness
         switch summary.freshness {
         case .live:
-            freshness = .live
+            freshness = dimmed ? .stale(hostSilentReason) : .live
         case .pending:
             freshness = .pending
         case .stale(let message, let needsAttention):

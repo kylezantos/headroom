@@ -709,6 +709,7 @@ struct HeadroomApp: App {
         _store = State(initialValue: store)
         _appearancePreference = State(initialValue: preferences.appearancePreference)
         _systemIsDark = State(initialValue: SystemAppearance.isDark())
+        AppDelegate.systemDidWake = { store.handleSystemWake() }
         AppDelegate.startUsageStore = {
             if demoController?.loading == true { demoController?.start() }
             else {
@@ -1002,6 +1003,9 @@ enum SystemAppearance {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var startUsageStore: (() -> Void)?
+    /// Mirror KTD6: the store hears the system wake first, so mirrored readings age before
+    /// the mirror reconnects.
+    static var systemDidWake: (() -> Void)?
     static var stopDemo: (@MainActor () async -> Void)?
     /// KTD8: pending phone writes flush before the app quits.
     static var flushPhoneSync: (@MainActor () async -> Void)?
@@ -1028,7 +1032,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { _ in
             MainActor.assumeIsolated {
-                AppComposition.directSyncMirrorManager?.handleSystemWake()
+                AppDelegate.systemDidWake?()
             }
         }
         Self.startUsageStore?()

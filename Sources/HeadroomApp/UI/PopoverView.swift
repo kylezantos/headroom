@@ -267,6 +267,9 @@ struct PopoverView: View {
                     // CS1: the list below no longer clips itself, so the header and footer sit
                     // above it and a card scrolled out of view can never take their clicks.
                     .zIndex(1)
+                if store.isMirroring {
+                    MirrorWaitingLine(store: store)
+                }
                 // Cards scroll once many accounts push past a comfortable popover
                 // height; below the cap the height tracks the measured stack, so the
                 // common case is untouched. Header and footer stay pinned.
@@ -949,6 +952,23 @@ struct PopoverView: View {
 
 /// KTD17/KTD18: only the small footer observes fast work signals and redraws its clock.
 /// The card stack and PopoverView's minute timeline never receive per-frame state writes.
+/// Mirror R11: a paired Mac with no host content yet says it is waiting, once, in place of
+/// cards. A leaf, so only it reads the mirrored state's waiting flag (plan risk: popover cost).
+/// Unstyled beyond the status ink; the design pass owns its look.
+private struct MirrorWaitingLine: View {
+    let store: UsageStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if store.isWaitingForMirroredContent {
+            Text(CompanionFreshnessCopy.waitingForMac)
+                .font(.system(size: 11))
+                .foregroundStyle(ProviderStyle.shellStatusInk(scheme: colorScheme))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 private struct RefreshFooter: View {
     let store: UsageStore
     let freshness: PopoverHeaderStatus

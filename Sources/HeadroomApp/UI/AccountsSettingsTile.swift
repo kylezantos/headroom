@@ -80,6 +80,10 @@ struct AccountsSettingsTile: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @State private var providerDrag = ProviderReorderDrag()
+    private var displayedProviderOrder: [ProviderID] {
+        providerDrag.projection?.order(among: store.registeredProviderOrder) ?? store.registeredProviderOrder
+    }
     @State private var labelDrafts: [AccountKey: String] = [:]
     /// KTD8: a display row, so the confirmed removal follows the row's kind.
     @State private var removalCandidate: DisplayAccount?
@@ -109,9 +113,32 @@ struct AccountsSettingsTile: View {
         // CA-S4 (SET-10, COPY-04): the pane opens with its subject. The intro paragraph and
         // the display switch used to sit above the first provider; the switch now follows
         // the groups it applies to, and the trust promise is the tile's one footer sentence.
-        SettingsTile {
-            ForEach(store.registeredProviderOrder, id: \.self) { providerID in
-                providerGroup(providerID)
+        let sourceOrder = store.registeredProviderOrder
+        return SettingsTile {
+            ProviderReorderSurface(
+                items: displayedProviderOrder.map { ProviderReorderItem(id: $0.raw, providerID: $0, column: 0) },
+                metrics: AccountColumnsMetrics(cardPadding: 0, cardGap: Double(SettingsMetrics.groupToGroup),
+                    accountGap: 0, columnWidth: 400), flexibleWidth: true,
+                name: { store.displayNames[$0] ?? $0.displayName },
+                onMove: { id, target in
+                    guard store.registeredProviderOrder == sourceOrder else { return }
+                    store.moveProvider(id, to: target.placement, replayOnNextOpen: true)
+                }, controller: providerDrag, validityIDs: store.registeredProviderOrder.map(\.raw)
+            ) {
+                ForEach(displayedProviderOrder, id: \.self) { providerID in
+                    ProviderReorderCard(store: store, providerID: providerID,
+                        visible: store.registeredProviderOrder, inSettings: true) {
+                        providerGroup(providerID)
+                    }
+                    .providerReorderItem(ProviderReorderItem(id: providerID.raw, providerID: providerID, column: 0))
+                }
+            }
+            HStack {
+                SettingsHelpText(text: "Drag a provider's handle to change its order in Headroom.")
+                Spacer(minLength: 8)
+                if store.hasCustomProviderOrder {
+                    SettingsInlineLink("Reset Order") { store.resetProviderOrder(replayOnNextOpen: true) }
+                }
             }
 
             VStack(alignment: .leading, spacing: SettingsMetrics.labelToControl) {
@@ -282,6 +309,7 @@ struct AccountsSettingsTile: View {
         VStack(alignment: .leading, spacing: SettingsMetrics.withinGroup) {
             HStack(spacing: 12) {
                 HStack(spacing: 7) {
+                    ProviderReorderHandle(providerID: providerID)
                     ProviderLogoView(providerID: providerID, size: 15)
                     SettingsGroupLabel(displayName)
                 }
@@ -298,7 +326,16 @@ struct AccountsSettingsTile: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 12)
-                mergedBuiltInMenu(for: providerID)
+                if AccountsSettingsInteractions.mergedBuiltInActions(for: providerID, in: store) == .unavailable {
+                    Menu {
+                        ProviderOrderMenu(store: store, providerID: providerID,
+                            visible: store.registeredProviderOrder, inSettings: true)
+                    } label: { AccountActionsMenuGlyph() }
+                    .accountActionsMenuChrome()
+                    .accessibilityLabel("Actions for \(displayName)")
+                } else {
+                    mergedBuiltInMenu(for: providerID)
+                }
                 if presentation.showsAddAction {
                     // L11A: an off group dims as one unit, Add included. Both the enabled
                     // and disabled reasons come from `ProviderGroupPresentation` so the
@@ -423,6 +460,8 @@ struct AccountsSettingsTile: View {
         if actions != .unavailable,
            let builtIn = AccountsSettingsInteractions.mergedBuiltIn(for: providerID, in: store) {
             Menu {
+                ProviderOrderMenu(store: store, providerID: providerID,
+                    visible: store.registeredProviderOrder, inSettings: true)
                 // CA-S5: "Default login", the name CONCEPTS.md and the row badge use.
                 Section(AccountsSettingsInteractions.defaultLoginSection) {
                     Button("Sign Out & Set Up Again") { requestReset(builtIn) }
@@ -1417,3 +1456,6 @@ private extension View {
             .fixedSize()
     }
 }
+
+/// What the pointer carries while a provider is dragged in Settings › Accounts: the
+/// provider's mark and name on a small raised chip, so the drag reads as moving that group.

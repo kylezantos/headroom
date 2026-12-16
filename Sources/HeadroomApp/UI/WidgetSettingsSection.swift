@@ -42,9 +42,9 @@ struct MacWidgetSettingsSection: View {
         Menu {
             Button { store.setWidgetPrioritySource(.auto) } label: {
                 if store.widgetPrioritySource == .auto {
-                    Label("Automatic (first two enabled)", systemImage: "checkmark")
+                    Label("Automatic (in your provider order)", systemImage: "checkmark")
                 } else {
-                    Text("Automatic (first two enabled)")
+                    Text("Automatic (in your provider order)")
                 }
             }
             Divider()

@@ -132,7 +132,8 @@ extension UsageStore {
             chosenIntervalSeconds: chosen,
             display: CompanionDisplayBlock(
                 meterStyle: meterStyle, percentageMode: usagePercentageMode,
-                accountTitleInk: accountTitleInk, appSparkEnabled: showCodexSparkCountersInApp),
+                accountTitleInk: accountTitleInk, appSparkEnabled: showCodexSparkCountersInApp,
+                menuBarProviderOrder: menuBarProviderOrder.map(\.raw)),
             // The same normalized selection the schema-3 export carries (KTD13).
             widgetProviderSelection: v3.widgetProviderSelection,
             widgetSparkEnabled: showCodexSparkCountersInWidgets,

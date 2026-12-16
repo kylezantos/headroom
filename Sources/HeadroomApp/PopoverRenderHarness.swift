@@ -160,10 +160,17 @@ enum PopoverRenderHarness {
             // U8 (popover account layout plan): one popover scenario in both appearances, so a
             // multi-20 or multi-7 check doesn't wait on every other capture.
             if let name = renderScenarioArgument() {
-                let scenario = MultiAccountScenario(rawValue: name)
-                let state = State(rawValue: name)
+                // U12 (provider order): `--render-scenario reordered` poses the six-providers
+                // fixture in the order given by `--reorder a,b,c`, so the popover draws the seeded
+                // provider order deterministically (PO1/PO2/PO8/PO9/PO10). It is a harness alias,
+                // not a `MultiAccountScenario` case, so no exhaustive switch outside this file
+                // changes; the `--reorder` seed below also applies to other multi-account scenarios.
+                let isReordered = name == "reordered"
+                let scenario: MultiAccountScenario? = isReordered ? .sixProviders : MultiAccountScenario(rawValue: name)
+                let state = isReordered ? nil : State(rawValue: name)
                 if scenario == nil, state == nil {
-                    let valid = State.allCases.map(\.rawValue) + MultiAccountScenario.allCases.map(\.rawValue)
+                    let valid = ["reordered"] + State.allCases.map(\.rawValue)
+                        + MultiAccountScenario.allCases.map(\.rawValue)
                     FileHandle.standardError.write(Data("✗ Unknown --render-scenario '\(name)'. Valid: \(valid.joined(separator: ", "))\n".utf8))
                     exit(2)
                 }
@@ -175,6 +182,13 @@ enum PopoverRenderHarness {
                         await render(state: state ?? .connected, percentageMode: .remaining, dark: dark, to: url)
                     }
                     if ok { print("✓ \(url.path)") } else { failedPaths.append(url.path) }
+                    if isReordered {
+                        let settingsURL = outDir.appendingPathComponent("settings-accounts-reordered-\(dark ? "dark" : "light").png")
+                        if await renderSettings(pane: .accounts, percentageMode: .remaining, dark: dark,
+                            multiAccount: true, providerScenario: .sixProviders, to: settingsURL) {
+                            print("✓ \(settingsURL.path)")
+                        } else { failedPaths.append(settingsURL.path) }
+                    }
                 }
                 for path in failedPaths { print("✗ Failed to render \(path)") }
                 exit(failedPaths.isEmpty ? 0 : 1)
@@ -346,6 +360,7 @@ enum PopoverRenderHarness {
         ClaudeSetupSession.openedSetupAt = nil
         CodexSetupSession.openedSetupAt = nil
         let store = multiStore(for: scenario)
+        applyReorderSeed(to: store)
         store.refreshNow()
         try? await Task.sleep(for: .milliseconds(700))
         await awaitSettledRefresh(store)
@@ -376,11 +391,33 @@ enum PopoverRenderHarness {
             providers: pairs.map(\.provider),
             apiSpendProviders: spendProviders,
             preferences: preferences,
+            // U12: a seeded `--reorder` lives only in memory for the render, never in the
+            // isolated render suite or the user's defaults (demo persistence isolation).
+            persistsProviderOrder: false,
             accounts: pairs.map(\.account),
             // Default-login U11: the fixture's in-memory records (`remembered` poses its
             // remembered rows from them); never the user's `defaultLoginRecords.v1`.
             defaultLoginRecords: multiFixture(for: scenario).makeDefaultLoginRecordStore()
         )
+    }
+
+    /// U12: the provider order posed by `--reorder claude,codex,…`, empty when the flag is
+    /// absent (so every other scenario and the no-arg sweep are unaffected). Only CommandLine
+    /// arguments are read — no defaults, network, providers or services.
+    static func reorderSeed(arguments: [String] = CommandLine.arguments) -> [ProviderID] {
+        guard let index = arguments.firstIndex(of: "--reorder"),
+              arguments.indices.contains(index + 1) else { return [] }
+        return arguments[index + 1]
+            .split(separator: ",")
+            .map { ProviderID(String($0).trimmingCharacters(in: .whitespaces)) }
+            .filter { !$0.raw.isEmpty }
+    }
+
+    /// Applies `reorderSeed` by moving each named provider to the end in turn, which makes the
+    /// store's saved registered order equal the seed (PO8B append semantics). The store does not
+    /// persist its order, so nothing is written anywhere.
+    static func applyReorderSeed(to store: UsageStore) {
+        for id in reorderSeed() { store.moveProvider(id, before: nil) }
     }
 
     private static func render(state: State, percentageMode: UsagePercentageMode, dark: Bool, to url: URL) async -> Bool {
@@ -651,6 +688,7 @@ enum PopoverRenderHarness {
         percentageMode: UsagePercentageMode,
         dark: Bool,
         multiAccount: Bool = false,
+        providerScenario: MultiAccountScenario? = nil,
         height heightOverride: CGFloat? = nil,
         width widthOverride: CGFloat? = nil,
         menuBarPercentages: Bool? = nil,
@@ -707,7 +745,7 @@ enum PopoverRenderHarness {
         }
         let store: UsageStore
         if multiAccount {
-            let fixture = multiFixture(for: .multiMixed)
+            let fixture = multiFixture(for: providerScenario ?? .multiMixed)
             // A live registry + factory so account management renders enabled (the real
             // app always has both); seeded with the fixture accounts. The registry MUST
             // live in its own suite — seeding .standard would clobber the user's real
@@ -732,7 +770,7 @@ enum PopoverRenderHarness {
                     DemoSpendProvider(id: .claude, displayName: "Anthropic API", snapshot: DemoFixture.anthropicSpend),
                     DemoSpendProvider(id: .codex, displayName: "OpenAI API", snapshot: DemoFixture.openAISpend),
                 ],
-                preferences: preferences,
+                preferences: preferences, persistsProviderOrder: false,
                 accounts: fixture.accounts,
                 accountRegistry: registry,
                 providerFactory: factory
@@ -770,10 +808,11 @@ enum PopoverRenderHarness {
                     DemoSpendProvider(id: .claude, displayName: "Anthropic API", snapshot: DemoFixture.anthropicSpend),
                     DemoSpendProvider(id: .codex, displayName: "OpenAI API", snapshot: DemoFixture.openAISpend),
                 ],
-                preferences: preferences
+                preferences: preferences, persistsProviderOrder: false
             )
         }
         if pane == .menuBar { await store.refreshAll() }
+        applyReorderSeed(to: store)
         let width = widthOverride ?? SettingsView.windowWidth
         let root = SettingsView(
             store: store,

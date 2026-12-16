@@ -54,7 +54,11 @@ public enum PhoneMenuBarStripModel {
         surfaceDimmed: Bool,
         now: Date
     ) -> [PhoneMenuBarPill] {
-        content.providers.map { provider in
+        // PO1/PO10: cards retain provider order; only the strip follows Mac pill order.
+        let order = content.display?.menuBarProviderOrder ?? content.providers.map(\.id)
+        let ordered = order.compactMap { id in content.providers.first { $0.id == id } }
+            + content.providers.filter { !order.contains($0.id) }
+        return ordered.map { provider in
             pill(
                 for: provider,
                 percentageMode: percentageMode,

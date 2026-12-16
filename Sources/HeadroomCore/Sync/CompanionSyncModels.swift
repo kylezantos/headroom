@@ -506,17 +506,25 @@ public struct CompanionDisplayBlock: Codable, Equatable, Sendable {
     public let percentageMode: UsagePercentageMode
     public let accountTitleInk: AccountTitleInk
     public let appSparkEnabled: Bool
+    /// PO10: the Mac's independent pill order. Absent on older Macs; the phone then
+    /// uses provider order. This orders the strip without changing its inclusion rule.
+    public let menuBarProviderOrder: [String]?
 
     public init(
         meterStyle: MeterStyle = .default,
         percentageMode: UsagePercentageMode = .remaining,
         accountTitleInk: AccountTitleInk = .neutral,
-        appSparkEnabled: Bool = false
+        appSparkEnabled: Bool = false,
+        menuBarProviderOrder: [String]? = nil
     ) {
         self.meterStyle = meterStyle
         self.percentageMode = percentageMode
         self.accountTitleInk = accountTitleInk
         self.appSparkEnabled = appSparkEnabled
+        var seen = Set<String>()
+        self.menuBarProviderOrder = menuBarProviderOrder.map { order in
+            order.filter { CompanionSyncKeys.isKnownProvider($0) && seen.insert($0).inserted }
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -524,6 +532,7 @@ public struct CompanionDisplayBlock: Codable, Equatable, Sendable {
         case percentageMode = "p"
         case accountTitleInk = "i"
         case appSparkEnabled = "s"
+        case menuBarProviderOrder = "o"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -536,7 +545,8 @@ public struct CompanionDisplayBlock: Codable, Equatable, Sendable {
             percentageMode: mode.flatMap(UsagePercentageMode.init(rawValue:)) ?? .remaining,
             accountTitleInk: ink.flatMap(AccountTitleInk.init(rawValue:)) ?? .neutral,
             appSparkEnabled: try c.companionDecodeIfAbsent(Bool.self, forKey: .appSparkEnabled)
-                ?? false
+                ?? false,
+            menuBarProviderOrder: try c.companionDecodeIfAbsent([String].self, forKey: .menuBarProviderOrder)
         )
     }
 
@@ -550,6 +560,7 @@ public struct CompanionDisplayBlock: Codable, Equatable, Sendable {
         try c.encode(percentageMode.rawValue, forKey: .percentageMode)
         try c.encode(accountTitleInk.rawValue, forKey: .accountTitleInk)
         if appSparkEnabled { try c.encode(true, forKey: .appSparkEnabled) }
+        try c.encodeIfPresent(menuBarProviderOrder, forKey: .menuBarProviderOrder)
     }
 }
 

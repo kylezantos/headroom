@@ -94,6 +94,29 @@ struct CompanionAttentionCopyTests {
         #expect(CompanionAttentionCopy.account(nil, title: "Work") == "Needs attention on your Mac")
     }
 
+    /// Mirror KTD7: a mirroring Mac is itself "your Mac", so its copy points at the host. Every
+    /// phone sentence above stays exact; only "your Mac" becomes "your main Mac".
+    @Test(arguments: accounts)
+    func mirroringMacCopyPointsAtTheMainMac(attention: CompanionAttention, phone: String) {
+        let mirror = CompanionAttentionCopy.account(attention, audience: .mirroringMac)
+        #expect(CompanionAttentionCopy.account(attention, audience: .phone) == phone)
+        #expect(mirror == phone
+            .replacingOccurrences(of: "your Mac", with: "your main Mac")
+            .replacingOccurrences(of: "Your Mac", with: "Your main Mac"))
+        #expect(mirror.contains("main Mac"))
+    }
+
+    @Test func mirroringMacCopyExactForms() {
+        #expect(CompanionAttentionCopy.account(.workspaceApproval, audience: .mirroringMac)
+            == "Approve Headroom’s folder on your main Mac")
+        #expect(CompanionAttentionCopy.account(.retrying, audience: .mirroringMac)
+            == "Couldn’t read usage. Your main Mac will try again.")
+        #expect(CompanionAttentionCopy.account(.signInAgain, title: "Work", audience: .mirroringMac)
+            == "Sign in to Work again on your main Mac")
+        #expect(CompanionAttentionCopy.account(nil, audience: .mirroringMac) == "Needs attention on your main Mac")
+        #expect(CompanionAttentionCopy.generic == "Needs attention on your Mac")
+    }
+
     @Test(arguments: ["123", "1.5", "false", "null", "[]", "{}"])
     func wrongPrimitivesAreNotUnknownStringFallbacks(json: String) {
         let data = Data(json.utf8)

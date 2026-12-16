@@ -761,4 +761,179 @@ struct MacDirectSyncMirrorTests {
         #expect(store.loadToken() == .notFound)
     }
 }
+
+/// Mirror plan U8 (KTD7, KTD8, R14, R15): mirrored cards and the Mac widget show the host's
+/// state, typed, and nothing local.
+@MainActor
+@Suite("Mirror host state wins")
+struct MirrorHostStateTests {
+    nonisolated static let t0 = MirroredFreshnessTests.t0
+    nonisolated static let claudeMain = AccountKey(providerID: .claude, accountID: .primary)
+    nonisolated static let codexMain = AccountKey(providerID: .codex, accountID: .primary)
+
+    /// One host publish. `claude` and `codex` are each main account's freshness on the wire:
+    /// nil is live, otherwise stale with that typed attention and permanence.
+    nonisolated static func content(
+        claude: (attention: CompanionAttention?, needsAttention: Bool)? = nil,
+        codex: (attention: CompanionAttention?, needsAttention: Bool)? = nil,
+        claudeCapability: CompanionAttention? = nil,
+        extraProviderIDs: [String] = []
+    ) throws -> CompanionResolvedContent {
+        let wireNow = try #require(CompanionWireDate(date: t0))
+        func account(_ title: String, _ state: (attention: CompanionAttention?, needsAttention: Bool)?) throws
+            -> CompanionAccountSummary
+        {
+            try CompanionAccountSummary(
+                id: AccountID.primary.raw, title: title, planName: "Max",
+                freshness: state == nil ? .live : .stale, capturedAt: wireNow,
+                attention: state?.attention, needsAttention: state?.needsAttention,
+                windows: [
+                    CompanionSlimWindow(
+                        kind: .weekly, percentRemaining: 40, utilization: 60, resetKind: .scheduled,
+                        resetDeadline: CompanionWireDate(date: t0.addingTimeInterval(3 * 86_400)),
+                        freshness: state == nil ? .live : .stale,
+                        observedAtOverride: state == nil ? nil : wireNow),
+                ])
+        }
+        var providers = [
+            CompanionCapturedProvider(
+                providerID: ProviderID.claude.raw, mode: .subscription, capabilityAttention: claudeCapability,
+                mainAccount: try account("Personal", claude), effectiveIntervalSeconds: 300),
+            CompanionCapturedProvider(
+                providerID: ProviderID.codex.raw, mode: .subscription,
+                mainAccount: try account("Work", codex), effectiveIntervalSeconds: 300),
+        ]
+        for id in extraProviderIDs {
+            providers.append(CompanionCapturedProvider(
+                providerID: id, mode: .subscription, mainAccount: try account("Future", nil),
+                effectiveIntervalSeconds: 300))
+        }
+        let capture = CompanionPublishCapture(
+            generation: 3, generatedAt: wireNow, status: .enabled, providers: providers,
+            providerOrder: providers.map(\.providerID), spendOrder: [], chosenIntervalSeconds: 300,
+            display: CompanionDisplayBlock(), v3: WidgetSnapshotEnvelope.disabled(generatedAt: t0))
+        let bundle = try CompanionPublishImage.losslessDirectBundle(
+            capture: capture, sourceID: MirroredFreshnessTests.hostSourceID, serverName: "Main Mac",
+            macAppVersion: "1.9 (53)")
+        let resolution = CompanionSnapshotResolver.resolve(
+            CompanionResolverInput(
+                manifest: bundle.manifestData, providerKeys: bundle.providerPayloads, v3: nil,
+                cache: .empty, now: t0))
+        return try #require(resolution.snapshot.content)
+    }
+
+    private func mirror(
+        _ content: CompanionResolvedContent, localProviders: [any UsageProvider] = []
+    ) -> MirroredFreshnessTests.Rig {
+        let rig = MirroredFreshnessTests.Rig(localProviders: localProviders)
+        rig.store.applyMirroredSnapshot(MirroredFreshnessTests.resolved(content))
+        return rig
+    }
+
+    private func widgetFreshness(_ rig: MirroredFreshnessTests.Rig, _ id: ProviderID) -> WidgetProviderFreshness? {
+        rig.widgets.exports.last?.providers.first { $0.id == id.raw }?.freshness
+    }
+
+    /// Host reports workspace approval on an account: the store and the widget carry that
+    /// attention, never the "sign in again" a rebuilt `needsReauth` used to map to.
+    @Test func workspaceApprovalReachesTheCardAndTheWidgetTyped() throws {
+        let rig = mirror(try Self.content(claude: (.workspaceApproval, true)))
+        #expect(rig.store.displayAttention(for: Self.claudeMain) == .workspaceApproval)
+        let snapshot = rig.store.snapshot(for: Self.claudeMain)
+        let body = MirroredCardRecipe.accountBody(
+            snapshot: snapshot, attention: rig.store.displayAttention(for: Self.claudeMain),
+            title: "Personal", isRemembered: false)
+        #expect(body == .hostStatus("Approve Headroom’s folder on your main Mac", keepsMeters: true))
+        #expect(widgetFreshness(rig, .claude)
+            == .stale(message: "Approve Headroom’s folder on your main Mac", needsAttention: true))
+        let printed = [CompanionAttentionCopy.account(.signInAgain), CompanionAttentionCopy.account(
+            .signInAgain, audience: .mirroringMac)]
+        guard case .hostStatus(let text, _) = body else { return }
+        #expect(!printed.contains(text))
+    }
+
+    /// A transient host problem keeps its dimmed meters, as on the phone, and its widget line
+    /// is the host's typed retry sentence pointed at the main Mac.
+    @Test func aTransientHostProblemKeepsDimmedMetersAndTypedWidgetCopy() throws {
+        let rig = mirror(try Self.content(codex: (.retrying, false)))
+        #expect(MirroredCardRecipe.accountBody(
+            snapshot: rig.store.snapshot(for: Self.codexMain), attention: rig.store.displayAttention(for: Self.codexMain),
+            title: "Work", isRemembered: false) == .meters(dimmed: true))
+        #expect(widgetFreshness(rig, .codex)
+            == .stale(message: "Couldn’t read usage. Your main Mac will try again.", needsAttention: false))
+        #expect(widgetFreshness(rig, .claude) == .live)
+    }
+
+    /// Host reports a missing CLI: the card's notice is the host's state, with no local
+    /// install or sign-in recovery behind it.
+    @Test func aMissingCLIOnTheHostIsStatusOnly() throws {
+        let rig = mirror(try Self.content(claudeCapability: .cliMissing))
+        #expect(rig.store.displayCapabilityAttention(for: .claude) == .cliMissing)
+        #expect(rig.store.displayCapabilityAttention(for: .codex) == nil)
+        #expect(MirroredCardRecipe.providerStatus(rig.store.displayCapabilityAttention(for: .claude))
+            == "Install the official CLI on your main Mac")
+        #expect(MirroredCardRecipe.providerStatus(nil) == nil)
+    }
+
+    /// Local capability says Claude is missing and the host's Claude is live: the mirrored card
+    /// reads the host's capability and shows live meters.
+    @Test func localCapabilityNeverReachesAMirroredCard() async throws {
+        let rig = MirroredFreshnessTests.Rig(
+            localProviders: [
+                CapabilityStubProvider(
+                    id: .claude, accountID: .primary, displayName: "Claude",
+                    result: UsageProviderFetchResult(
+                        snapshot: .stale(for: .claude, reason: .transient("x")), capability: .confirmedAbsent)),
+            ],
+            entersMirror: false)
+        await rig.store.refreshAll()
+        #expect(rig.store.providerCapabilities[.claude]?.state == .confirmedAbsent)
+        rig.store.enterMirrorMode()
+        rig.store.applyMirroredSnapshot(MirroredFreshnessTests.resolved(try Self.content()))
+        #expect(rig.store.displayCapability(for: .claude)?.state == .available)
+        #expect(rig.store.displayCapabilityAttention(for: .claude) == nil)
+        #expect(MirroredCardRecipe.accountBody(
+            snapshot: rig.store.snapshot(for: Self.claudeMain), attention: rig.store.displayAttention(for: Self.claudeMain),
+            title: "Personal", isRemembered: false) == .meters(dimmed: false))
+    }
+
+    /// A mirrored snapshot naming a provider this build does not know decodes, and that
+    /// provider is dropped from every surface.
+    @Test func anUnknownProviderDecodesAndIsDropped() throws {
+        let content = try Self.content(extraProviderIDs: ["futurebot"])
+        #expect(!content.providers.contains { $0.id == "futurebot" })
+        let rig = mirror(content)
+        #expect(rig.store.providerOrder == [.claude, .codex])
+        #expect(rig.store.displayAccounts(for: ProviderID("futurebot")).isEmpty)
+        #expect(rig.widgets.exports.last?.providers.map(\.id) == [ProviderID.claude.raw, ProviderID.codex.raw])
+    }
+
+    /// Leaving the mirror drops the host's attention with its content.
+    @Test func exitDropsTheHostAttention() throws {
+        let rig = mirror(try Self.content(claude: (.workspaceApproval, true), claudeCapability: .cliMissing))
+        rig.store.exitMirrorMode()
+        #expect(rig.store.displayAttention(for: Self.claudeMain) == nil)
+        #expect(rig.store.displayCapabilityAttention(for: .claude) == nil)
+    }
+
+    /// The recipe's rule, case by case (the phone's `MirrorPresentation.body`).
+    @Test func accountBodyFollowsThePhoneRule() {
+        let window = UsageWindow(kind: .weekly, utilization: 40, resetsAt: Self.t0.addingTimeInterval(3600))
+        func snapshot(_ freshness: Freshness, windows: [UsageWindow] = [window]) -> UsageSnapshot {
+            UsageSnapshot(
+                providerID: .claude, windows: freshness == .pending ? [] : windows, planLabel: nil,
+                capturedAt: freshness == .pending ? nil : Self.t0, freshness: freshness)
+        }
+        let body = MirroredCardRecipe.accountBody
+        #expect(body(snapshot(.pending), nil, nil, false) == .pending)
+        #expect(body(snapshot(.live), nil, nil, false) == .meters(dimmed: false))
+        #expect(body(snapshot(.stale(.transient("t"))), .retrying, nil, false) == .meters(dimmed: true))
+        #expect(body(snapshot(.stale(.transient("t")), windows: []), nil, nil, false)
+            == .hostStatus("Needs attention on your main Mac", keepsMeters: false))
+        #expect(body(snapshot(.stale(.needsReauth("x"))), .signInAgain, "Work", false)
+            == .hostStatus("Sign in to Work again on your main Mac", keepsMeters: true))
+        // A remembered row is its dimmed last reading, never a typed problem.
+        #expect(body(snapshot(.stale(.needsReauth("x"))), .signInAgain, "Work", true) == .meters(dimmed: true))
+    }
+}
 #endif

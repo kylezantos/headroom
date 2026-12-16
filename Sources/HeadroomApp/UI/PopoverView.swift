@@ -186,10 +186,12 @@ struct PopoverView: View {
                 ProviderCardView.columnSlots(
                     providerID: id,
                     entries: entriesByProvider[id] ?? [],
-                    capabilityStatus: store.providerCapabilities[id],
+                    capabilityStatus: store.displayCapability(for: id),
                     accountLayout: store.accountLayout,
                     showsCodexSparkCounters: store.showCodexSparkCountersInApp,
-                    antigravityRowVisibility: store.antigravityRowVisibility
+                    antigravityRowVisibility: store.antigravityRowVisibility,
+                    isMirrored: store.isMirroring,
+                    hostCapabilityAttention: store.displayCapabilityAttention(for: id)
                 )
             } + (store.apiSpendProviderOrder.isEmpty ? [] : [PopoverColumnSlot.spend]) }
             let sourceOrder = baseProviderOrder
@@ -243,7 +245,9 @@ struct PopoverView: View {
                     (entriesByProvider[id] ?? []).map(\.snapshot.freshness)
                 },
                 sessions: displayedProviderOrder.flatMap { id in
-                    (accountsByVisibleProvider[id] ?? []).map { providerCardSessionKey(SetupSessions.state(for: $0)) }
+                    (accountsByVisibleProvider[id] ?? []).map {
+                        providerCardSessionKey(CardSetupSessions(isBypassed: store.isMirroring).state(for: $0))
+                    }
                 },
                 // A live poll can add or age out a meter row with freshness unchanged.
                 rows: displayedProviderOrder.flatMap { id in
@@ -502,7 +506,7 @@ struct PopoverView: View {
                 providerID: id,
                 displayName: store.displayNames[id] ?? id.raw,
                 entries: entries,
-                capabilityStatus: store.providerCapabilities[id],
+                capabilityStatus: store.displayCapability(for: id),
                 percentageMode: store.usagePercentageMode,
                 meterStyle: store.meterStyle,
                 anyProviderMultiAccount: anyProviderMultiAccount,
@@ -536,7 +540,9 @@ struct PopoverView: View {
                 },
                 hasReadingOnRecord: { store.hasReadingOnRecord($0) },
                 antigravityRowVisibility: store.antigravityRowVisibility,
-                isMirrored: store.isMirroring
+                isMirrored: store.isMirroring,
+                hostAttention: { store.displayAttention(for: $0) },
+                hostCapabilityAttention: store.displayCapabilityAttention(for: id)
             )
             .id(meterRecipeKey)
             .transition(.opacity)

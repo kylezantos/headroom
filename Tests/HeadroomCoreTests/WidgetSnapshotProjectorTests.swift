@@ -171,6 +171,43 @@ struct WidgetSnapshotProjectorTests {
         #expect(envelope.providers[0].weeklyWindow?.severity == .critical)
     }
 
+    /// Mirror KTD7, R15: a mirroring Mac's widget export keeps the local widget's form (source
+    /// labels, uncanonicalized stamp, local spend rows) and prints the host's typed attention,
+    /// pointed at the main Mac, never a category rebuilt from the snapshot's reason.
+    @Test func mirroredWidgetPrintsTheHostsTypedAttention() throws {
+        let window = UsageWindow(
+            kind: .weekly, utilization: 40, resetSchedule: .scheduled(reset), resetLabel: "Resets Tue")
+        let approval = UsageSnapshot(
+            providerID: .claude, windows: [window], planLabel: "Max", capturedAt: now,
+            freshness: .stale(.needsReauth("Approve Headroom’s folder on your main Mac")))
+        let silent = UsageSnapshot(
+            providerID: .codex, windows: [window], planLabel: nil, capturedAt: now,
+            freshness: .stale(.transient("Last known usage")))
+        let stamp = Date(timeIntervalSince1970: 2_000_000.6)
+        let spend = APISpendSnapshot(
+            providerID: .claude, displayName: "Anthropic API", amount: 3, currency: "USD",
+            periodLabel: "Dec", kind: .periodSpend, capturedAt: now, freshness: .live)
+        func project(_ context: WidgetProjectionContext) -> WidgetSnapshotEnvelope {
+            WidgetSnapshotProjector.project(
+                snapshots: [.claude: approval, .codex: silent], providerOrder: [.claude, .codex],
+                displayNames: [.claude: "Claude", .codex: "Codex"], renewalDate: { _ in nil },
+                widgetsEnabled: true, apiSpendSnapshots: [.claude: spend], apiSpendProviderOrder: [.claude],
+                generatedAt: stamp, context: context)
+        }
+        let mirrored = project(.mirroredWidget(attention: [.claude: .workspaceApproval]))
+        #expect(mirrored.providers[0].freshness
+            == .stale(message: "Approve Headroom’s folder on your main Mac", needsAttention: true))
+        #expect(mirrored.providers[1].freshness
+            == .stale(message: "Couldn’t read usage. Your main Mac will try again.", needsAttention: false))
+        // The local widget, for the same snapshot, reduced the approval to "sign in again".
+        #expect(project(.localWidget).providers[0].freshness
+            == .stale(message: "Sign in again on your Mac", needsAttention: true))
+        #expect(mirrored.generatedAt == stamp)
+        #expect(mirrored.providers[0].windows[0].resetLabel == "Resets Tue")
+        #expect(mirrored.providers[0].displayName == "Claude")
+        #expect(mirrored.apiSpendProviders == project(.localWidget).apiSpendProviders)
+    }
+
     /// Audit C1: the Mac widget printed source text ("Last known usage — refreshing",
     /// "Service error (503)") beside a stale provider's name while the phone printed typed
     /// copy for the same state. Both now say the phone's sentence.

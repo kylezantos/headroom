@@ -18,6 +18,12 @@ public struct MirroredUsageState: Equatable, Sendable {
     public let capabilities: [ProviderID: ProviderCapabilityStatus]
     public let colabNextRefillDays: [AccountKey: Date]
     public let displayBlock: CompanionDisplayBlock?
+    /// Mirror KTD7: the host's typed attention for each account it reports stale (`.unknown`
+    /// when the host named no category). Cards and the widget read this, never a category
+    /// rebuilt from the snapshot's reason.
+    public let accountAttention: [AccountKey: CompanionAttention]
+    /// Mirror KTD7, KTD8: the host's provider-scope capability attention.
+    public let capabilityAttention: [ProviderID: CompanionAttention]
     /// Mirror R11: false until the host's first content arrives. A paired Mac in that state
     /// shows one waiting state and never local readings.
     public let hasHostContent: Bool
@@ -39,6 +45,8 @@ public struct MirroredUsageState: Equatable, Sendable {
         capabilities: [ProviderID: ProviderCapabilityStatus],
         colabNextRefillDays: [AccountKey: Date],
         displayBlock: CompanionDisplayBlock?,
+        accountAttention: [AccountKey: CompanionAttention] = [:],
+        capabilityAttention: [ProviderID: CompanionAttention] = [:],
         hasHostContent: Bool = true
     ) {
         self.sourceID = sourceID
@@ -54,6 +62,8 @@ public struct MirroredUsageState: Equatable, Sendable {
         self.capabilities = capabilities
         self.colabNextRefillDays = colabNextRefillDays
         self.displayBlock = displayBlock
+        self.accountAttention = accountAttention
+        self.capabilityAttention = capabilityAttention
         self.hasHostContent = hasHostContent
     }
 
@@ -97,6 +107,8 @@ public enum CompanionMirrorProjector {
         var displayNames: [ProviderID: String] = [:]
         var capabilities: [ProviderID: ProviderCapabilityStatus] = [:]
         var colabNextRefillDays: [AccountKey: Date] = [:]
+        var accountAttention: [AccountKey: CompanionAttention] = [:]
+        var capabilityAttention: [ProviderID: CompanionAttention] = [:]
 
         for provider in content.providers {
             let providerID = ProviderID(provider.id)
@@ -105,9 +117,10 @@ public enum CompanionMirrorProjector {
             }
             displayNames[providerID] = provider.displayName
 
-            if let capabilityAttention = provider.capabilityAttention {
+            if let attention = provider.capabilityAttention {
+                capabilityAttention[providerID] = attention
                 capabilities[providerID] = ProviderCapabilityStatus(
-                    state: capabilityState(for: capabilityAttention),
+                    state: capabilityState(for: attention),
                     observedAt: content.generatedAt
                 )
             } else {
@@ -146,6 +159,9 @@ public enum CompanionMirrorProjector {
                     dimmed: dimmed,
                     now: now
                 )
+                if case .stale = resolvedAccount.freshness {
+                    accountAttention[key] = resolvedAccount.attention ?? .unknown
+                }
                 if let refillDay = resolvedAccount.colabNextRefillDay {
                     colabNextRefillDays[key] = refillDay
                 }
@@ -185,7 +201,9 @@ public enum CompanionMirrorProjector {
             apiSpendDisplayNames: apiSpendDisplayNames,
             capabilities: capabilities,
             colabNextRefillDays: colabNextRefillDays,
-            displayBlock: content.display
+            displayBlock: content.display,
+            accountAttention: accountAttention,
+            capabilityAttention: capabilityAttention
         )
     }
 
@@ -225,12 +243,13 @@ public enum CompanionMirrorProjector {
             freshness = dimmed ? .stale(hostSilentReason) : .live
         case .pending:
             freshness = .pending
-        case .stale(let message, let needsAttention):
-            if needsAttention {
-                freshness = .stale(.needsReauth(message))
-            } else {
-                freshness = .stale(.transient(message))
-            }
+        case .stale(_, let needsAttention):
+            // Mirror KTD7: the reason keeps only the host's permanence; its sentence comes
+            // from the typed attention, pointed at the host, never from the wire's text.
+            // Cards and the widget read `accountAttention` itself.
+            let message = CompanionAttentionCopy.account(
+                account.attention, title: account.title, audience: .mirroringMac)
+            freshness = .stale(needsAttention ? .needsReauth(message) : .transient(message))
         }
         let capturedAt: Date? = freshness == .pending ? nil : (account.capturedAt ?? fallbackCapturedAt)
         return UsageSnapshot(
@@ -333,6 +352,43 @@ public enum CompanionMirrorProjector {
         default:
             return .available
         }
+    }
+}
+
+/// Mirror KTD8: what a mirrored account draws. The phone's rule
+/// (`MirrorPresentation.body(for:title:)`) over the projected snapshot and the host's typed
+/// attention: a permanent problem, or a stale account with nothing to show, is one sentence
+/// pointed at the host; transient staleness keeps its dimmed meters.
+public enum MirroredAccountBody: Equatable, Sendable {
+    case pending
+    case meters(dimmed: Bool)
+    case hostStatus(String, keepsMeters: Bool)
+}
+
+/// Mirror KTD7, KTD8: the mirrored card's decisions. Nothing here reads local setup or local
+/// capability state, and nothing offers a local recovery action.
+public enum MirroredCardRecipe {
+    public static func accountBody(
+        snapshot: UsageSnapshot, attention: CompanionAttention?, title: String?, isRemembered: Bool
+    ) -> MirroredAccountBody {
+        if isRemembered { return .meters(dimmed: true) }
+        switch snapshot.freshness {
+        case .pending:
+            return .pending
+        case .live:
+            return .meters(dimmed: false)
+        case .stale(let reason):
+            let hasRows = !snapshot.windows.isEmpty
+            guard reason.isPermanent || !hasRows else { return .meters(dimmed: true) }
+            return .hostStatus(
+                CompanionAttentionCopy.account(attention, title: title, audience: .mirroringMac),
+                keepsMeters: hasRows)
+        }
+    }
+
+    /// The host's provider-scope state as one sentence, or nil when the host reports none.
+    public static func providerStatus(_ attention: CompanionAttention?) -> String? {
+        attention.map { CompanionAttentionCopy.account($0, audience: .mirroringMac) }
     }
 }
 #endif

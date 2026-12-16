@@ -58,7 +58,34 @@ public enum CompanionSpendAttention: String, Codable, Equatable, Sendable, CaseI
 /// Canonical phone-sync stale messages. Freshness/permanence stay caller-owned;
 /// these functions accept only typed categories, never free-form source text.
 public enum CompanionAttentionCopy {
-    public static let generic = "Needs attention on your Mac"
+    /// Who reads the sentence, which decides the Mac it points at. The phone's "your Mac" is
+    /// the Mac that publishes. A mirroring Mac is itself "your Mac" and has no local recovery,
+    /// so its copy points at the host instead (mirror KTD7, plan open question on attention
+    /// wording). The phone's strings never change.
+    public enum Audience: Sendable, Equatable {
+        case phone
+        case mirroringMac
+
+        fileprivate var mac: String {
+            switch self {
+            case .phone: "your Mac"
+            case .mirroringMac: "your main Mac"
+            }
+        }
+
+        fileprivate var leadingMac: String {
+            switch self {
+            case .phone: "Your Mac"
+            case .mirroringMac: "Your main Mac"
+            }
+        }
+    }
+
+    public static let generic = generic(for: .phone)
+
+    public static func generic(for audience: Audience) -> String {
+        "Needs attention on \(audience.mac)"
+    }
 
     /// The generic sentence naming its provider ("Codex needs attention on your Mac"), for
     /// widget and Lock Screen VoiceOver (audit C2).
@@ -66,29 +93,30 @@ public enum CompanionAttentionCopy {
         "\(providerName) needs attention on your Mac"
     }
 
-    public static func account(_ attention: CompanionAttention?) -> String {
-        switch attention {
-        case .signInRequired: "Sign in on your Mac"
-        case .signInAgain: "Sign in again on your Mac"
-        case .finishingSignIn: "Finishing sign-in on your Mac"
-        case .setupInProgress: "Finish setup on your Mac"
+    public static func account(_ attention: CompanionAttention?, audience: Audience = .phone) -> String {
+        let mac = audience.mac
+        return switch attention {
+        case .signInRequired: "Sign in on \(mac)"
+        case .signInAgain: "Sign in again on \(mac)"
+        case .finishingSignIn: "Finishing sign-in on \(mac)"
+        case .setupInProgress: "Finish setup on \(mac)"
         // CA-P9: the CLI asks about a folder, so the phone says folder too.
-        case .workspaceApproval: "Approve Headroom’s folder on your Mac"
-        case .cliMissing: "Install the official CLI on your Mac"
-        case .cliUpdateRequired: "Update the official CLI on your Mac"
-        case .allowSignInFile: "Allow Headroom to read sign-in data on your Mac"
-        case .signInFileUnreadable: "Sign-in data is unreadable on your Mac"
-        case .signInStorageMismatch: "Review where sign-in data is stored on your Mac"
-        case .externalToolsApproval: "Review the CLI’s external tools on your Mac"
+        case .workspaceApproval: "Approve Headroom’s folder on \(mac)"
+        case .cliMissing: "Install the official CLI on \(mac)"
+        case .cliUpdateRequired: "Update the official CLI on \(mac)"
+        case .allowSignInFile: "Allow Headroom to read sign-in data on \(mac)"
+        case .signInFileUnreadable: "Sign-in data is unreadable on \(mac)"
+        case .signInStorageMismatch: "Review where sign-in data is stored on \(mac)"
+        case .externalToolsApproval: "Review the CLI’s external tools on \(mac)"
         // CA-P9: two sentences, no em dash, like the Mac's retry lines.
-        case .retrying: "Couldn’t read usage. Your Mac will try again."
-        case .cliDiscoveryRetrying: "Your Mac couldn’t find the official CLI. It will try again."
-        case .setupScreenUnknown: "Review the official CLI’s setup screen on your Mac"
-        case .neverOnboarded: "Sign in to this account on your Mac"
-        case .accessDenied: "Review this account’s access on your Mac"
-        case .setupFailed: "Setup needs attention on your Mac"
-        case .setupBlocked: "Another account is being set up on your Mac"
-        case .unknown, nil: generic
+        case .retrying: "Couldn’t read usage. \(audience.leadingMac) will try again."
+        case .cliDiscoveryRetrying: "\(audience.leadingMac) couldn’t find the official CLI. It will try again."
+        case .setupScreenUnknown: "Review the official CLI’s setup screen on \(mac)"
+        case .neverOnboarded: "Sign in to this account on \(mac)"
+        case .accessDenied: "Review this account’s access on \(mac)"
+        case .setupFailed: "Setup needs attention on \(mac)"
+        case .setupBlocked: "Another account is being set up on \(mac)"
+        case .unknown, nil: generic(for: audience)
         }
     }
 
@@ -96,12 +124,15 @@ public enum CompanionAttentionCopy {
     /// sign-in family reads "Sign in to Work on your Mac" where a stack holds several. The
     /// title is the name the Mac shows (KTD9), which is an email only when the user names
     /// accounts by email there; every other category keeps its canonical sentence.
-    public static func account(_ attention: CompanionAttention?, title: String?) -> String {
-        guard let title, !title.isEmpty else { return account(attention) }
+    public static func account(
+        _ attention: CompanionAttention?, title: String?, audience: Audience = .phone
+    ) -> String {
+        guard let title, !title.isEmpty else { return account(attention, audience: audience) }
+        let mac = audience.mac
         switch attention {
-        case .signInRequired, .neverOnboarded: return "Sign in to \(title) on your Mac"
-        case .signInAgain: return "Sign in to \(title) again on your Mac"
-        default: return account(attention)
+        case .signInRequired, .neverOnboarded: return "Sign in to \(title) on \(mac)"
+        case .signInAgain: return "Sign in to \(title) again on \(mac)"
+        default: return account(attention, audience: audience)
         }
     }
 

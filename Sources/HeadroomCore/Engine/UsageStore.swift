@@ -1754,6 +1754,22 @@ public final class UsageStore {
         return providerCapabilities[id]
     }
 
+    /// Mirror KTD7: the host's typed attention for a mirrored account. Nil when not mirroring.
+    public func displayAttention(for key: AccountKey) -> CompanionAttention? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.accountAttention[key] }
+        #endif
+        return nil
+    }
+
+    /// Mirror KTD8: the host's provider-scope capability attention. Nil when not mirroring.
+    public func displayCapabilityAttention(for id: ProviderID) -> CompanionAttention? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.capabilityAttention[id] }
+        #endif
+        return nil
+    }
+
     /// An engine row's snapshot, or a visible remembered row's aged last reading (U7).
     public func snapshot(for key: AccountKey) -> UsageSnapshot {
         #if os(macOS)
@@ -1889,8 +1905,25 @@ public final class UsageStore {
             antigravityRowVisibility: preferences.antigravityRowVisibility,
             apiSpendSnapshots: spendSnapshots,
             apiSpendProviderOrder: apiSpendProviderOrder,
-            generatedAt: generatedAt
+            generatedAt: generatedAt,
+            context: widgetProjectionContext
         )
+    }
+
+    /// Mirror KTD7, R15: while mirroring, each provider's line is its main account's typed
+    /// host attention, or the provider's capability attention when the account has none.
+    private var widgetProjectionContext: WidgetProjectionContext {
+        #if os(macOS)
+        if isMirroring {
+            var attention: [ProviderID: CompanionAttention] = [:]
+            for id in providerOrder {
+                attention[id] = mirroredState.accountAttention[primaryKey(for: id)]
+                    ?? mirroredState.capabilityAttention[id]
+            }
+            return .mirroredWidget(attention: attention)
+        }
+        #endif
+        return .localWidget
     }
 
     func resolvedWidgetProviderSelection() -> [ProviderID] {

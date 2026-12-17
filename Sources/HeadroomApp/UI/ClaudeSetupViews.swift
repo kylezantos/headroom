@@ -332,11 +332,12 @@ enum SetupCardMetrics {
 /// object the account rows carry.
 struct SetupCardReadChip: View {
     let label: String
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Text(label)
             .kerning(IdentityRowMetrics.capsuleLabelKerning)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
             .identityCapsule(
                 fill: IdentityCapsuleStyle.staleFill,
                 horizontalPadding: 5,
@@ -371,7 +372,7 @@ struct ClaudeConnectCard: View {
                  ? "Sign in with \(ProviderSignInCopy.cliName(for: .claude)) to show this account’s usage."
                  : "See your remaining Claude usage right here.")
                 .font(.system(size: SetupCardMetrics.bodySize))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
                 .lineSpacing(2)
                 // W2A: the only body copy in this card that was missing the wrap allowance.
@@ -398,7 +399,7 @@ struct ClaudeConnectCard: View {
         // R2B2: the tertiary note tier.
         Text(ProviderSignInCopy.privacyNote(for: .claude) ?? "")
             .font(.system(size: SetupCardMetrics.noteSize))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
             // PB11: the longest prose in the popover — three lines at 293pt — and the line
             // the audit measured at 1.22 leading against Settings' 1.4.
             .lineSpacing(2)
@@ -410,7 +411,7 @@ struct ClaudeConnectCard: View {
             HStack(spacing: 6) {
                 Text("Takes about 20 seconds")
                     .font(.system(size: SetupCardMetrics.noteSize, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
                     .layoutPriority(1)
                 Rectangle()
                     .fill(ClaudeSetupStyle.hairline(dark: dark))
@@ -429,14 +430,14 @@ struct ClaudeConnectCard: View {
         HStack(alignment: .top, spacing: 9) {
             Text("\(number)")
                 .font(.system(size: SetupCardMetrics.noteSize, weight: .bold).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 .frame(width: 18, height: 18)
                 .background(ClaudeSetupStyle.stepBackground(dark: dark), in: Circle())
                 .overlay(Circle().strokeBorder(ClaudeSetupStyle.stepBorder(dark: dark), lineWidth: 1))
             // R2B2: the steps answer the lead, so they read at the lead's size.
             text
                 .font(.system(size: SetupCardMetrics.bodySize))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -580,7 +581,7 @@ struct ClaudeWaitingCard: View {
                 // W2A: the trust variant was three lines ending on the single word "approve."
                 Text(detail)
                     .font(.system(size: SetupCardMetrics.bodySize))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                     // PB11: 2pt on every line of popover prose that is allowed to wrap.
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -681,6 +682,9 @@ struct ClaudeManualCommandDisclosure: View {
                         .animation(movement, value: open)
                     Text("Rather run it yourself?")
                         .font(.system(size: 11.5, weight: .medium))
+                        // B5 (DESIGN.md rule 3): the words take the checked ink; the
+                        // chevron glyph keeps the system tertiary below.
+                        .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
                 }
                 .foregroundStyle(.tertiary)
             }
@@ -690,7 +694,7 @@ struct ClaudeManualCommandDisclosure: View {
                 HStack(alignment: .top, spacing: 8) {
                     Text(ClaudeSetupSession.displayForm(of: command))
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)

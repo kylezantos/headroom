@@ -161,7 +161,7 @@ struct CodexConnectCard<Retained: View>: View {
                  ? ProviderSignInCopy.codexSignedOutBody
                  : "See your remaining Codex usage right here.")
                 .font(.system(size: SetupCardMetrics.bodySize))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -170,7 +170,7 @@ struct CodexConnectCard<Retained: View>: View {
             // CA-P9 (COPY-04): the privacy promise in the one shape both cards share.
             Text(ProviderSignInCopy.privacyNote(for: .codex) ?? "")
                 .font(.system(size: SetupCardMetrics.noteSize))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -209,7 +209,7 @@ struct CodexConnectCard<Retained: View>: View {
             HStack(spacing: 6) {
                 Text("A minute or less")
                     .font(.system(size: SetupCardMetrics.noteSize, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
                 Rectangle()
                     .fill(ClaudeSetupStyle.hairline(dark: dark))
                     .frame(height: 1)
@@ -224,14 +224,14 @@ struct CodexConnectCard<Retained: View>: View {
         HStack(alignment: .top, spacing: 9) {
             Text("\(number)")
                 .font(.system(size: SetupCardMetrics.noteSize, weight: .bold).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 .frame(width: 18, height: 18)
                 .background(ClaudeSetupStyle.stepBackground(dark: dark), in: Circle())
                 .overlay(Circle().strokeBorder(ClaudeSetupStyle.stepBorder(dark: dark), lineWidth: 1))
             // R2B2: the steps answer the lead, so they read at the lead's size.
             Text(text)
                 .font(.system(size: SetupCardMetrics.bodySize))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -310,7 +310,7 @@ struct CodexAccessRecoveryCard: View {
                  ? "Headroom found the Codex sign-in file but macOS did not allow it to be read. Signing in again cannot repair this permission."
                  : "Codex saved this account’s sign-in where Headroom can’t read it. Sign in again and Headroom will have Codex save it in the right place.")
                 .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -380,7 +380,7 @@ struct CodexWaitingCard<Retained: View>: View {
                  ? ProviderSignInCopy.codexDeviceCodeWaitingBody
                  : ProviderSignInCopy.codexBrowserWaitingBody)
                 .font(.system(size: SetupCardMetrics.bodySize))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                 // PB11: 2pt on every line of popover prose that is allowed to wrap.
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -444,6 +444,9 @@ struct CodexManualCommandDisclosure: View {
                         .animation(movement, value: open)
                     Text("Rather run it yourself?")
                         .font(.system(size: 11.5, weight: .medium))
+                        // B5 (DESIGN.md rule 3): the words take the checked ink; the
+                        // chevron glyph keeps the system tertiary below.
+                        .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
                 }
                 .foregroundStyle(.tertiary)
             }
@@ -453,7 +456,7 @@ struct CodexManualCommandDisclosure: View {
                 HStack(alignment: .top, spacing: 8) {
                     Text(CodexCLI.accountLoginCommand(codexHome: nil))
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                     CopyFeedbackButton(

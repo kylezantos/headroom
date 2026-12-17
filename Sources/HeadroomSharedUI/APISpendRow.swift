@@ -429,7 +429,7 @@ public struct APISpendRow<Mark: View, Waiting: View, AmountDecoration: ViewModif
     private func badgeColor(_ tone: APISpendRowStatus.Tone) -> Color {
         switch tone {
         case .quiet, .neutral:
-            .secondary
+            ProviderStyle.secondaryText(scheme: scheme)
         case .warning:
             ProviderStyle.severityColor(for: .low, scheme: scheme)
         case .critical:

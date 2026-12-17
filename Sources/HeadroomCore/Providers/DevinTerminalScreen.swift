@@ -112,8 +112,37 @@ struct DevinTerminalScreen {
         }
     }
 
+    /// Kitty keyboard protocol mode changes: push `CSI > flags u`, pop `CSI < count u`, set
+    /// `CSI = flags ; mode u`. They change how keys are encoded and paint nothing. CLI
+    /// 3000.17.20 (and 3000.17.16) sends `CSI > 1 u` once the probe answers `CSI ? u`; refusing
+    /// it made every live read fail. Only this exact shape passes: anything else with these
+    /// prefixes stays unsupported and keeps the screen unread.
+    private static func isKittyKeyboardModeChange(_ parameters: String) -> Bool {
+        guard let marker = parameters.first else { return false }
+        let fields = parameters.dropFirst().split(separator: ";", omittingEmptySubsequences: false)
+        func value(_ field: Substring, in range: ClosedRange<Int>, empty: Bool) -> Bool {
+            if field.isEmpty { return empty }
+            guard field.allSatisfy({ $0.isASCII && $0.isNumber }), field.count <= 4,
+                  let number = Int(field) else { return false }
+            return range.contains(number)
+        }
+        switch marker {
+        case ">": return fields.count == 1 && value(fields[0], in: 0...31, empty: true)
+        case "<": return fields.count == 1 && value(fields[0], in: 0...9_999, empty: true)
+        case "=":
+            return (fields.count == 1 || fields.count == 2)
+                && value(fields[0], in: 0...31, empty: false)
+                && (fields.count == 1 || value(fields[1], in: 1...3, empty: false))
+        default: return false
+        }
+    }
+
     private mutating func apply(_ parameters: String, final: UInt32) {
-        if parameters.hasPrefix("?"), ![0x63, 0x68, 0x6C, 0x6E, 0x75].contains(final) {
+        if final == 0x75, let marker = parameters.first, ">=<".contains(marker) {
+            if !Self.isKittyKeyboardModeChange(parameters) { understood = false }
+            return
+        }
+        if parameters.hasPrefix("?"),![0x63, 0x68, 0x6C, 0x6E, 0x75].contains(final) {
             understood = false
             return
         }

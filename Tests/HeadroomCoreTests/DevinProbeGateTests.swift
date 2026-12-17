@@ -18,6 +18,53 @@ struct DevinProbeGateTests {
         }
     }
 
+    @Test func aRealCLI3000_17_20BootWithKittyKeyboardPushReachesTheReadyScreenAndTheUsageRow() throws {
+        // Real capture, `devin 3000.17.20 (5f23852263c1)`, Free, 2026-12-17: the probe's replies,
+        // then `/usage` typed with no Enter. Sanitized: the working-folder line names the probe's
+        // folder; the capture held no email, account, organization or session identifier.
+        // After the `ESC[?u` reply the CLI sends `ESC[>1u` (Kitty keyboard push), which used to
+        // make the whole screen unreadable, so every live read failed as transient.
+        let url = try #require(Bundle.module.url(
+            forResource: "devin-real-3000.17.20-boot-autocomplete", withExtension: "stdout"))
+        let output = try String(contentsOf: url, encoding: .utf8)
+        #expect(output.contains("\u{1B}[?u\u{1B}[c\u{1B}[?2004h\u{1B}[>1u"))
+        // The boot screen is everything before the typed command's echo, up to the end of the
+        // last complete synchronized frame (what the probe judges before it types).
+        let echo = try #require(output.range(of: "/usage"))
+        let frameEnd = try #require(output[..<echo.lowerBound].range(of: "\u{1B}[?2026l", options: .backwards))
+        let boot = String(output[..<frameEnd.upperBound])
+        #expect(boot.contains("\u{1B}[>1u"))
+        #expect(DevinUsageCLIProbe.isBootScreen(boot))
+        #expect(DevinUsageCLIProbe.isReadyPrompt(boot))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(boot))
+        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(output))
+        #expect(DevinTerminalScreen(output).text.contains("Free plan, use /upgrade"))
+    }
+
+    @Test(arguments: ["\u{1B}[>1u", "\u{1B}[>u", "\u{1B}[>31u", "\u{1B}[<u", "\u{1B}[<1u", "\u{1B}[<3u",
+                      "\u{1B}[=1u", "\u{1B}[=1;1u", "\u{1B}[=5;2u", "\u{1B}[=0;3u"])
+    func kittyKeyboardModeChangesPaintNothingAndKeepTheScreen(_ change: String) {
+        let usage = Self.selected("/usage Show session usage of credits / ACUs")
+        let ready = "Devin CLI\r\nAsk Devin to build features\r\n"
+        #expect(DevinUsageCLIProbe.isReadyPrompt(change + ready))
+        #expect(DevinUsageCLIProbe.isReadyPrompt(ready + change))
+        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(ready + usage + change))
+        // A mode change never moves the cursor: text after it lands where it would have.
+        #expect(DevinTerminalScreen("ab" + change + "c").text.hasPrefix("abc"))
+    }
+
+    @Test(arguments: ["\u{1B}[>1;2u", "\u{1B}[>1;u", "\u{1B}[>-1u", "\u{1B}[>1:2u", "\u{1B}[>1 u", "\u{1B}[<1;2u",
+                      "\u{1B}[=1;4u", "\u{1B}[=u", "\u{1B}[=1;2;3u", "\u{1B}[=;1u", "\u{1B}[>>1u", "\u{1B}[>1H",
+                      "\u{1B}[>1J", "\u{1B}[<1K", "\u{1B}[=1m", "\u{1B}[>4;1m", "\u{1B}[>9999999999999999999999u"])
+    func lookAlikesOfKittyKeyboardChangesStillRefuseInput(_ operation: String) {
+        // Same prefixes or final byte, but not a documented keyboard mode change: a sequence
+        // that could move, erase or style cells and is not understood keeps the screen unread.
+        let usage = Self.selected("/usage Show session usage of credits / ACUs")
+        let ready = "Devin CLI\r\nAsk Devin to build features\r\n"
+        #expect(!DevinUsageCLIProbe.isReadyPrompt(ready + operation))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(ready + usage + operation))
+    }
+
     @Test(arguments: [" ", "  ", "       "])
     func onlyTheHighlightedUsageRowAuthorizesEnter(_ spaces: String) {
         #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(

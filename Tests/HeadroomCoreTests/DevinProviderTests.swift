@@ -510,10 +510,22 @@ struct DevinProviderTests {
         #expect(fake.traceLines().isEmpty)
     }
 
+    /// Zsh that waits until the probe has answered a cursor-position query (`ESC [ 6 n`), so
+    /// whatever the fake paints next provably arrives after the probe read everything before
+    /// the query. It replaces a fixed `sleep 0.05`, which is an external process: on a loaded
+    /// runner its spawn alone outlasted the probe's settle, so the test raced the guard it
+    /// checks instead of exercising it.
+    static let awaitProbeRead = #"""
+    printf '\033[6n'
+    reply=''
+    while read -r -k 1 -t 3 ch; do reply="${reply}${ch}"; [[ "$reply" == *R ]] && break; done
+    """#
+
     @Test(arguments: [false, true])
     func captureRefusesEnterWhenUsageIsUnselectedOrSelectionChanges(_ changed: Bool) async throws {
         let initial = changed
-            ? "printf '\\033[38;5;231m│\\033[48;5;234m /usage Show session usage of credits / ACUs\\033[0m\\n'; sleep 0.05"
+            ? "printf '\\033[38;5;231m│\\033[48;5;234m /usage Show session usage of credits / ACUs\\033[0m\\n'\n"
+                + Self.awaitProbeRead
             : ""
         let fake = try FakeDevin(script: #"""
         #!/bin/zsh
@@ -541,6 +553,42 @@ struct DevinProviderTests {
         #expect(fake.traceLines().isEmpty)
     }
 
+    /// Control for the two refusals above: the same gated script with the selection left in
+    /// place does get its one Enter, so they refuse because the row changed, not because the
+    /// gate's query spoiled the screen.
+    @Test func captureSendsEnterWhenTheSelectionSurvivesTheGatedRead() async throws {
+        let fake = try FakeDevin(script: #"""
+        #!/bin/zsh
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        stty -echo -icanon 2>/dev/null || true
+        print 'Devin CLI'
+        print 'Ask Devin to build features'
+        buf=''
+        while read -r -k 1 -t 5 ch; do
+          buf="${buf}${ch}"
+          [[ "$buf" == *'/usage'* ]] && break
+        done
+        printf '\033[38;5;231m│\033[48;5;234m /usage Show session usage of credits / ACUs\033[0m\n'
+        __AWAIT_PROBE_READ__
+        if read -r -k 1 -t 4 ch; then
+          print 'got-enter' >> '__TRACE__'
+          print 'Usage'
+          print 'Weekly  11% used · resets in 5d 10h'
+          print 'No usage yet in this session.'
+        fi
+        sleep 5
+        """#.replacingOccurrences(of: "__AWAIT_PROBE_READ__", with: Self.awaitProbeRead))
+        defer { fake.remove() }
+        guard case .usage = await fake.probe().capture(home: .builtIn) else {
+            Issue.record("expected a usage reading after the gated read")
+            return
+        }
+        #expect(fake.traceLines() == ["got-enter"])
+    }
+
     @Test func captureRefusesEnterAfterTheSelectedRowIsErased() async throws {
         let fake = try FakeDevin(script: #"""
         #!/bin/zsh
@@ -557,12 +605,12 @@ struct DevinProviderTests {
           [[ "$buf" == *'/usage'* ]] && break
         done
         printf '\033[38;5;231m│\033[48;5;234m /usage Show session usage of credits / ACUs\033[0m'
-        sleep 0.05
+        __AWAIT_PROBE_READ__
         printf '\r\033[2KAsk Devin to build features'
         if read -r -k 1 -t 4 ch; then
           print 'unexpected-enter' >> '__TRACE__'
         fi
-        """#)
+        """#.replacingOccurrences(of: "__AWAIT_PROBE_READ__", with: Self.awaitProbeRead))
         defer { fake.remove() }
         #expect(await fake.probe().capture(home: .builtIn) == .failed(.unknownUI))
         #expect(fake.traceLines().isEmpty)

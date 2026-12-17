@@ -109,6 +109,12 @@ struct DevinProbeGateTests {
             let suffix = storage.suffix(bytes.count - 1)
             #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: suffix, newChunk: bytes).count == 1)
             #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: bytes, newChunk: Data()).isEmpty)
+            // The probe passes `buffer.suffix(_:)`, a slice whose indices start past zero. A
+            // query already answered in that tail must not be answered again by the next read:
+            // a second reply is input the CLI never asked for.
+            let answeredTail = (Data("prefix".utf8) + bytes).suffix(bytes.count)
+            #expect(answeredTail.startIndex > 0)
+            #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: answeredTail, newChunk: Data("Ask".utf8)).isEmpty)
             #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: Data(), newChunk: bytes + bytes) == [reply, reply])
         }
         #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: Data(), newChunk: Data("Not logged in.".utf8)).isEmpty)

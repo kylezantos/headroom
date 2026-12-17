@@ -287,8 +287,18 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
             into: &autocompleteBuffer,
             condition: isUsageAutocompleteSelected
         )
-        // A list may repaint with a different selection immediately after it appears.
-        drain(master: master, maxSeconds: 0.3, quiet: 0.15, into: &autocompleteBuffer)
+        // A list may repaint with a different selection after it appears. The selection must
+        // survive a settle long enough to cover a late repaint from a busy machine: 150 ms was
+        // not (a repaint 50 ms later on a loaded CI runner arrived after it, and Enter went).
+        drain(
+            master: master,
+            maxSeconds: autocompleteSettleMaxSeconds,
+            quiet: autocompleteSettleQuietSeconds,
+            into: &autocompleteBuffer
+        )
+        // Last look: anything painted since the settle ended is read and judged before the
+        // one Enter, so the decision is made on the newest screen this probe can see.
+        drainPending(master: master, into: &autocompleteBuffer)
         let autocompleteRows = DevinTerminalScreen(String(decoding: autocompleteBuffer, as: UTF8.self)).rows
         let autocompleteText = autocompleteRows.map(\.text).joined(separator: "\n")
         if isLoginPrompt(autocompleteText) {
@@ -410,8 +420,11 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
     /// Only queries completed by new bytes get replies, including repeated queries in
     /// one read. The overlap catches a query split across reads without answering twice.
     static func terminalQueryReplies(previousTail: Data, newChunk: Data) -> [String] {
+        // The tail is a `suffix` slice, so `previousTail + newChunk` keeps its offset
+        // indices: the boundary is measured from the window's own start, or a query already
+        // answered in the tail would be answered again on every later read.
         let window = previousTail + newChunk
-        let boundary = previousTail.count
+        let boundary = window.startIndex + previousTail.count
         var matches: [(Int, String)] = []
         for (query, reply) in terminalQueries {
             var search = window.startIndex..<window.endIndex
@@ -436,6 +449,30 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         kill(pid, SIGWINCH)
         _ = ioctl(master, TIOCSWINSZ, &original)
         kill(pid, SIGWINCH)
+    }
+
+    /// After the `/usage` row first shows selected, the probe keeps reading until the screen
+    /// has been still this long (or the maximum passes while it keeps changing), then judges
+    /// the newest screen. The quiet period is what gives a late repaint time to arrive.
+    static let autocompleteSettleQuietSeconds: TimeInterval = 0.6
+    static let autocompleteSettleMaxSeconds: TimeInterval = 1.5
+
+    /// Reads whatever is already waiting on the PTY without blocking (bounded, so a CLI that
+    /// never stops painting cannot hold the probe here).
+    private static func drainPending(master: Int32, into buffer: inout Data) {
+        var descriptor = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
+        for _ in 0..<64 {
+            let ready = poll(&descriptor, 1, 0)
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0 else { return }
+            var chunk = [UInt8](repeating: 0, count: 8_192)
+            let count = read(master, &chunk, chunk.count)
+            if count <= 0 { return }
+            let previousTail = buffer.suffix(maxQueryOverlap)
+            let bytes = Data(chunk.prefix(count))
+            buffer.append(bytes)
+            answerTerminalQueries(previousTail: previousTail, newChunk: bytes, master: master)
+        }
     }
 
     private static func writeText(_ text: String, to fd: Int32) {

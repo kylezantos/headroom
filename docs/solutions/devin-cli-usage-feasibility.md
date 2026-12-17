@@ -29,7 +29,11 @@ Before typing `/usage`, the current screen must contain both `Devin CLI` and `As
 without a login, trust or MCP interruption, including after the boot settle. Before the
 single carriage return, exactly one slash-command row must have the captured selected marker
 `│`, the command token `/usage` on background `48;5;234`, and `Show session usage`.
-A short settle rechecks selection and interruptions. A bounded terminal-cell reducer applies
+A settle (0.6 s of no new paint, 1.5 s at most) and then one last non-blocking read
+recheck selection and interruptions on the newest screen. The settle was 150 ms until
+2026-12-16, when a CI runner showed it was too short: a repaint 50 ms later in the test fake
+arrived after it, and Enter went. Each terminal query gets one reply only; a query left in
+the previous read's tail is never answered a second time. A bounded terminal-cell reducer applies
 incremental cursor moves, erasures and styling; old erased rows cannot authorize input.
 Incomplete synchronized frames and unsupported display operations refuse input.
 Unknown screens return `.devinUnknownUI`; they are not automatically opened in Terminal.

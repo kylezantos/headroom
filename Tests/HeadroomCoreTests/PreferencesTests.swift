@@ -310,6 +310,7 @@ struct PreferencesTests {
         #expect(!prefs.isSurfaceEnabled(.copilotSubscription))
         #expect(!prefs.isSurfaceEnabled(.opencodeSubscription))
         #expect(!prefs.isSurfaceEnabled(.antigravitySubscription))
+        #expect(!prefs.isSurfaceEnabled(.devinSubscription))
         #expect(!prefs.isSurfaceEnabled(.anthropicAPI))
         #expect(!prefs.isSurfaceEnabled(.openAIAPI))
         #expect(!prefs.isSurfaceEnabled(.xaiAPI))
@@ -335,6 +336,7 @@ struct PreferencesTests {
             // KTD13: appended, never inserted, so every stored key above keeps its meaning.
             "opencodeSubscription",
             "antigravitySubscription",
+            "devinSubscription",
         ])
         #expect(UsageSurface.opencodeSubscription.providerID == .opencode)
         #expect(UsageSurface.opencodeSubscription.isSubscription)
@@ -343,6 +345,10 @@ struct PreferencesTests {
         #expect(UsageSurface.antigravitySubscription.providerID == .antigravity)
         #expect(UsageSurface.antigravitySubscription.isSubscription)
         #expect(UsageSurface.antigravitySubscription.displayName == "Antigravity subscription")
+        #expect(UsageSurface.devinSubscription.providerID == .devin)
+        #expect(UsageSurface.devinSubscription.isSubscription)
+        #expect(!UsageSurface.devinSubscription.isEnabledByDefault)
+        #expect(UsageSurface.devinSubscription.displayName == "Devin subscription")
         #expect(UsageSurface.subscription(for: .antigravity) == .antigravitySubscription)
         #expect(UsageSurface.api(for: .antigravity) == nil)
     }
@@ -362,6 +368,23 @@ struct PreferencesTests {
         #expect(upgraded.isSurfaceEnabled(.opencodeSubscription))
         upgraded.setSurfaceEnabled(true, for: .antigravitySubscription)
         #expect(Preferences(defaults: defaults).isSurfaceEnabled(.antigravitySubscription))
+    }
+
+    /// An install that already chose its surfaces has no Devin key, and must not start
+    /// running `devin` on upgrade.
+    @Test func devinStaysOffAfterAnUpgrade() {
+        let defaults = freshDefaults()
+        let before = Preferences(defaults: defaults)
+        for surface in UsageSurface.allCases where surface != .devinSubscription {
+            before.setSurfaceEnabled(true, for: surface)
+        }
+        #expect(defaults.object(forKey: "surfaceEnabled.devinSubscription") == nil)
+
+        let upgraded = Preferences(defaults: defaults)
+        #expect(!upgraded.isSurfaceEnabled(.devinSubscription))
+        #expect(upgraded.isSurfaceEnabled(.antigravitySubscription))
+        upgraded.setSurfaceEnabled(true, for: .devinSubscription)
+        #expect(Preferences(defaults: defaults).isSurfaceEnabled(.devinSubscription))
     }
 
     /// R11: an install that already chose its surfaces has no OpenCode key, and must not

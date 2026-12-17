@@ -15,7 +15,7 @@ how they read and sync usage data, and what this website measures.
   no advertising, and no third-party SDKs. We never see your usage, your identity,
   or your device.
 - **Usage data is read locally, on your Mac.** For each supported tool (Claude, Codex,
-  Cursor, Grok, GitHub Copilot, OpenCode, and Antigravity), the Mac app reads usage locally, either by driving the tool's
+  Cursor, Grok, GitHub Copilot, OpenCode, Antigravity, and Devin), the Mac app reads usage locally, either by driving the tool's
   official command-line tool or by reading its local sign-in file, then queries that
   tool's provider with your own credentials. Requests go directly from your Mac to the
   provider. They never pass through us.
@@ -46,6 +46,20 @@ how they read and sync usage data, and what this website measures.
   include your account email. These are the CLI’s processes and files; Headroom does not read
   those logs. If signed out, Headroom keeps the CLI from opening a Google sign-in page, stops
   the check, and checks again only when you ask (Refresh, Try Again or a sign-in through Headroom).
+- Devin usage comes from the official Devin CLI (`devin`). If you turn Devin on, Headroom checks
+  sign-in status with `devin auth status` and drives the CLI's `/usage` panel in a local
+  pseudo-terminal without sending a model prompt or spending quota; the CLI makes the status
+  request with your own sign-in. Headroom never reads `credentials.toml` and keeps only the
+  quota meters, reset times, plan name, and optional account email for display (the Mac summary
+  reaches your iPhone only if iPhone sync is on). Like any run of the CLI, each check writes
+  Devin's normal local log, lock and cache files on your Mac, and the CLI connects to Devin's
+  own service with your sign-in as it does on every start (the first start for a newly added
+  account records a session with Devin). The CLI also checks for its own updates, and with its
+  default settings it can download and install a new version during a check. Headroom's check
+  runs in its own folder with a Devin setting that stops the CLI importing MCP servers from
+  other tools' settings, so those are not started; MCP servers set up in Devin's own settings
+  can still start, as they would for any run of the CLI. These are the CLI's processes and
+  files; Headroom does not read the logs.
 - Colab GPU balance is optional and off by default. If you turn on "Show Colab GPU balance",
   Headroom runs Google's official Colab command-line tool (`colab usage`) on your Mac after each
   Antigravity check; the tool makes the request to Google with your own Colab sign-in. Headroom

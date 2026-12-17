@@ -769,16 +769,16 @@ struct CompanionPublisherTests {
     }
 
     /// The multi-20 envelope at a 2-minute interval, for 30 simulated minutes. Claude, Codex,
-    /// Grok and OpenCode carry 20 accounts each, Cursor, Copilot and Antigravity one: 83
-    /// accounts, so a merge lands about every 1.5 seconds. Seven provider keys, the manifest
-    /// and v3 make nine in one flush, so a single minute can hold one nine-key flush; the
-    /// average stays at 6.5 or under.
-    @Test func sevenProvidersAtMultiTwentyAndATwoMinuteIntervalStayAtOrUnderSixAndAHalfWritesPerMinute() async throws {
+    /// Grok, OpenCode and Devin carry 20 accounts each, Cursor, Copilot and Antigravity one:
+    /// 103 accounts, so a merge lands a little more than once a second. Eight provider keys,
+    /// the manifest and v3 make ten in one flush, so a single minute can hold one ten-key
+    /// flush; the average stays at 6.5 or under (U4: the eighth provider does not move it).
+    @Test func eightProvidersAtMultiTwentyAndATwoMinuteIntervalStayAtOrUnderSixAndAHalfWritesPerMinute() async throws {
         let h = Harness()
         await h.bindHeartbeat()
         var captured: [String: [Int64]] = [:]
         var remaining: [String: [Double]] = [:]
-        let ids = ["claude", "codex", "grok", "opencode"]
+        let ids = ["claude", "codex", "grok", "opencode", "devin"]
         for id in ids {
             captured[id] = Array(repeating: 0, count: 20)
             remaining[id] = (0..<20).map { Double($0) + 10 }
@@ -794,7 +794,17 @@ struct CompanionPublisherTests {
         func state(at t: Int64) -> CompanionPublishCapture {
             var providers = ids.map { id in
                 let accounts = (0..<20).map { i in
-                    Self.account(
+                    if id == "devin" {
+                        return try! CompanionAccountSummary(
+                            id: i == 0 ? "primary" : "\(id)-\(i)", title: "Account \(i + 1)",
+                            planName: "Pro", capturedAt: F.date(captured[id]![i]),
+                            windows: [
+                                F.window(.billingPeriod, name: "Daily", duration: 86_400,
+                                         remaining: remaining[id]![i], utilization: 100 - remaining[id]![i]),
+                                Self.row(.weekly, remaining: 40),
+                            ])
+                    }
+                    return Self.account(
                         i == 0 ? "primary" : "\(id)-\(i)", title: "Account \(i + 1)",
                         captured: captured[id]![i], remaining: remaining[id]![i], extraRows: extraRows(id))
                 }
@@ -809,7 +819,7 @@ struct CompanionPublisherTests {
         h.store.clearLog()
         // One key per provider, plus the manifest and v3.
         let providerCount = state(at: 0).providers.count
-        #expect(providerCount == 7)
+        #expect(providerCount == 8)
         let flushBound = providerCount + 2
 
         let cycle = ids.count * 20 + 3
@@ -852,11 +862,13 @@ struct CompanionPublisherTests {
         for case .set(let key) in h.store.operations { perKey[key, default: 0] += 1 }
         print("U8-WRITE-RATE keys=\(perKey.sorted { $0.key < $1.key }.map { "\($0.key.split(separator: ".").last!)=\($0.value)" })")
         #expect(merges >= 1_200)
-        // The sixth provider really is in the flushes: its accounts change in one stretch of
-        // each 2-minute pass, so its key is rewritten about every other flush.
+        // OpenCode and Devin, the fourth and fifth 20-account providers, really are in the
+        // flushes: each one's accounts change in one stretch of every 2-minute pass, so its
+        // key is rewritten about every other flush.
         #expect((perKey[CompanionSyncKeys.provider("opencode")!] ?? 0) >= 14)
+        #expect((perKey[CompanionSyncKeys.provider("devin")!] ?? 0) >= 14)
         #expect((perKey[CompanionSyncKeys.provider("antigravity")!] ?? 0) > 0)
-        #expect(flushBound == 9)
+        #expect(flushBound == 10)
         #expect(flushSizes.allSatisfy { $0 <= flushBound })
         #expect(average <= 6.5)
         #expect((setsPerMinute.max() ?? 0) <= flushBound)

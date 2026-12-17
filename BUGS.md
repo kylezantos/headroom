@@ -180,7 +180,9 @@ Eight read-only audits (engine, setup, probes, sync, Mac UI, iOS and widgets, co
 - **A layout or meter-format change replans after the next open's first frame**, or not at all
   for Micro to Full: `PopoverPlanModel.setLayout` loads no saved heights.
 - **The continuity cache is decoded twice and rewritten on every merge**, and holds 64 records
-  where five multi-account providers at the tested envelope are 102 accounts.
+  where six multi-account providers at the tested envelope are 122 accounts with Devin.
+  Evicting a Devin prior also loses its held countdown deadline on relaunch; the new estimate
+  cannot be tied to that cycle without it. Raising/redesigning the cache bound is separate work.
 - **A switched-off provider's in-flight result still merges** and is evaluated for reminders
   (`acceptsResult` does not check the surface switch).
 - **A failed account removal can strand queued refresh work**, leaving "Refreshing…" up until
@@ -1706,6 +1708,53 @@ checklist: `docs/solutions/ui/swiftui-snappiness-offscreen-measurement-and-hot-s
 pane builds its rows from `APIKeyProvider.allCases`, which has no Cursor entry
 (`Sources/HeadroomApp/UI/SettingsPanes.swift`), so `CursorOnDemandSpendProvider` can't be enabled
 in the real app. Add a key-free row to that pane.
+
+## Devin: evidence gates and poll housekeeping (2026-12-11, updated 2026-12-17)
+
+- **Signed-in isolation passed on 2026-12-17 (3000.17.20).** Headroom's sign-in script signed a
+  scratch home in; three isolated and three built-in Swift reads returned Daily + Weekly; the
+  default credential's inode, size, mtime and hash were unchanged. Both homes were the same
+  Devin account, so two different accounts side by side are still unproven.
+- **Each poll self-updates the CLI when a release is out (open cost, no switch).** A built-in
+  read on 2026-12-17 downloaded 3000.17.20 (87.7 MB) and switched the CLI's `current` link
+  mid-read; every read and every `auth status` rewrites `cached_version.json`, consistent with a
+  version check each time. The only documented control, `auto_update`, is user-config-only and
+  still checks when false; `--config <PATH>` replaces the whole user config and the CLI writes
+  `org_id` into it, so Headroom uses neither. Revisit if Devin documents a per-launch switch.
+- **Each poll connects the CLI's cloud handoff (open cost, no switch).** Every TUI launch
+  connects an ACP handoff to `api.devin.ai`; the first launch in a fresh home logs a new remote
+  session. No documented switch turns it off for one launch.
+- **Imported MCP servers are off for probe launches; user-level ones are not.** Before the
+  probe folder's `.devin/config.json` (`read_config_from` all false), each read started the
+  owner's MCP servers imported from Claude Code's files, on 2026-12-11 as well (the earlier
+  "none configured" was wrong). With it, none start. Servers in the user's own
+  `~/.config/devin/mcp_config.json`, Devin Cloud MCP/plugins (`cloud` is user-only) and user
+  hooks are out of the project config's reach and untested on a probe launch.
+- **Each poll leaves a lock and logs.** Ten faithful PTY reads on CLI 3000.17.16 left no saved
+  session/history/transcript entries, but added one stale six-byte `session_locks` file and
+  about three logs / 87 KB per poll. Rotation was not observed. Keep cleanup within the official
+  client's ownership; do not sweep user files as part of a usage read.
+- **Reset shapes still needing live evidence:** below-hour countdowns and absolute UTC
+  timestamps. Above-day and below-day forms and Daily+Weekly are live-verified on Free;
+  no-quota and the Pro fixture's exact values remain source-derived/synthetic.
+- **No-quota placeholder drops after the 8th on relaunch.** The synthetic unavailable Weekly
+  row uses a month-start capture with no genuine reset, so continuity can age it out. Keep
+  the absent quota unavailable; do not invent a fresh percentage or reset to retain the row.
+- **Stated parity exceptions:** no extra-balance API-spend row, version floor or dedicated Devin
+  demo poses; email identity has no mid-change refusal, remembered row or strong display merge.
+  Current `auth status` exposes a stable user ID, but using it requires separate investigation.
+- **The loading render harness's every-provider checkpoint assumes more than the menu-bar cap.**
+  With eight registered providers it expects eight explicit source meters, but the shared menu-bar
+  selection exposes at most six. `--loading-only` stops there after its first four captures.
+  The eight-pill 4.5pt shared row was rendered directly at ghost/printing/full checkpoints;
+  repair the full-flow harness separately without changing the six-pill product limit.
+- **Capture buffers have time deadlines but no byte cap.** The bounded cell grid is rebuilt
+  from accumulated PTY bytes. Extremely noisy output can increase memory and replay work;
+  a streaming reducer or byte bound needs separate tests and measurement.
+- **Native visual acceptance is pending.** Headless Standard/Compact, reprint and shelf renders
+  are layout evidence; Kyle still accepts the live MenuBarExtra.
+
+See `docs/solutions/devin-cli-usage-feasibility.md` for versioned evidence and the current probe.
 
 ## OpenCode: live checks still open (updated 2026-11-13)
 

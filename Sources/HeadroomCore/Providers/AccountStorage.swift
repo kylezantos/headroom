@@ -166,7 +166,18 @@ public enum AccountStorage {
         return .isolated(root: accountDirectoryURL(for: account, baseDirectoryURL: baseDirectoryURL).path)
     }
 
-    /// The four XDG folders `ensureDirectories` creates for an extra OpenCode account.
+    /// The built-in Devin account reads the default home; every extra reads only its own four
+    /// XDG folders.
+    public static func devinAccountHome(for account: ProviderAccount) -> DevinAccountHome {
+        devinAccountHome(for: account, baseDirectoryURL: baseDirectoryURL)
+    }
+
+    static func devinAccountHome(for account: ProviderAccount, baseDirectoryURL: URL) -> DevinAccountHome {
+        guard !account.isBuiltIn else { return .builtIn }
+        return .isolated(root: accountDirectoryURL(for: account, baseDirectoryURL: baseDirectoryURL).path)
+    }
+
+    /// The four XDG folders `ensureDirectories` creates for an extra OpenCode or Devin account.
     static let opencodeXDGFolderNames = ["data", "config", "cache", "state"]
 
     /// Single source of truth for setup-handoff marker paths, for ANY account.
@@ -779,7 +790,7 @@ public enum AccountStorage {
             targets.append(directory.appendingPathComponent("config", isDirectory: true))
             targets.append(directory.appendingPathComponent("workspace", isDirectory: true))
         }
-        if account.providerID == .opencode {
+        if account.providerID == .opencode || account.providerID == .devin {
             // KTD10: all four, so the client never creates one with its own permissions and
             // data and state can never come from different roots.
             targets += opencodeXDGFolderNames.map { directory.appendingPathComponent($0, isDirectory: true) }

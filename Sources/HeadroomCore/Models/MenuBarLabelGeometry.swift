@@ -103,6 +103,7 @@ public enum MenuBarLabelGeometry {
         case ProviderID.copilot.raw: MarkMetrics(inkExtent: 12, verticalNudge: markTieLift)
         case ProviderID.opencode.raw: MarkMetrics(inkExtent: 11, verticalNudge: markTieLift)
         case ProviderID.antigravity.raw: MarkMetrics(inkExtent: 12, verticalNudge: markTieLift)
+        case ProviderID.devin.raw: MarkMetrics(inkExtent: 11.5, verticalNudge: markTieLift)
         default: defaultMarkMetrics
         }
     }

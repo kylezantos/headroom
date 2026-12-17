@@ -428,9 +428,9 @@ That Mac is the **host**; the Mac reading it is the **mirror**. Code comments ci
 
 Claude, Codex, Grok, OpenCode, Antigravity and Devin each implement signed-in accounts up to a **tested
 envelope** of 20 (`AccountRegistry.testedEnvelope`, Sep 2026 — the bound the suites and the
-`multi-20` demo exercise, not an advertised limit; Devin's envelope is covered by the suites,
-with no dedicated demo pose). Devin's fresh-home sign-in plus usage read is still a merge gate,
-not yet proven (see its entry below). Cursor is deliberately
+`multi-20` demo exercise, not an advertised limit; `multi-20` includes 20 Devin accounts).
+Devin's fresh-home sign-in plus isolated usage read passed on 2026-12-17 with the same Devin
+account in both homes (see its entry below). Cursor is deliberately
 single-account because its CLI exposes no isolated config-home mechanism, and Copilot is
 single-account because a Headroom-owned `COPILOT_HOME` would never receive the session logs
 its meter reads. An extra Antigravity account signs in with `agy`'s file token storage forced
@@ -639,7 +639,7 @@ xcodebuild -project Headroom.xcodeproj -scheme HeadroomIOS -destination 'platfor
 # --deps-only unpacks the Sparkle XCFramework the project references (package resolution alone doesn't); the pinned derived data avoids a cached "no XCFramework found" build description.
 # Without the maintainer's Apple team (contributors, CI), append CODE_SIGNING_ALLOWED=NO to both xcodebuild commands: the app tests and the iOS build pass unsigned. `.github/workflows/ci.yml` runs all three checks on the `xcode-27` runner.
 swift run Headroom --probe-claude  # diagnostic: prints live parsed /usage windows
-swift run Headroom --probe-devin [--devin-home <dir>]  # parsed windows or typed outcome only; signed-in isolated read remains a merge gate
+swift run Headroom --probe-devin [--devin-home <dir>]  # parsed windows or typed outcome only; see docs/solutions/devin-cli-usage-feasibility.md
 swift run Headroom --probe-antigravity  # one Antigravity read through agy's no-turn /usage: parsed rows or the outcome name only. On a signed-out agy it prints antigravitySignedOut and the no-op `open` shim keeps the sign-in page closed; see docs/solutions/antigravity-cli-usage-feasibility.md
 swift run Headroom --probe-opencode [--opencode-home <dir>] [--opencode-executable <path>]  # one OpenCode usage read: parsed windows or the outcome name only. Without --opencode-home it reads the built-in default home (a 2.x client migrates a 1.x home one way: never run it bare on a home that must stay 1.x). --opencode-executable is DEBUG-only and needs --opencode-home; see docs/solutions/opencode-cli-usage-feasibility.md
 Headroom.app/Contents/MacOS/Headroom --dump-phone-sync  # what the Mac published for the phone: key names, sizes, ladder level (signed bundle only; `swift run` has no KVS entitlement)
@@ -1158,15 +1158,21 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   `credentials.toml` (Dec 2026).** Both auth and TUI use `--process-model in-process`.
   Signed-out auth short-circuits before the TUI. The TUI uses Headroom's empty, owner-only
   `DevinProbe` directory with `--respect-workspace-trust false`, a 40×120 PTY and fixed
-  256-color negotiation. It answers requested OSC10/11, DSR, kitty and DA1 queries and makes
-  one bounded resize/SIGWINCH repaint nudge for CLI 3000.17.16. Two positive gates require
+  256-color negotiation. That directory's own `.devin/config.json` (`DevinCLI.probeProjectConfig`)
+  turns every `read_config_from` import off, so the MCP servers the CLI would import from Claude
+  Code, Cursor and other tools' files do not start on each read; the probe starts no `devin`
+  if it cannot write it, and never touches the user's Devin config. It answers requested
+  OSC10/11, DSR, kitty and DA1 queries, each exactly once, and makes one bounded
+  resize/SIGWINCH repaint nudge. Two positive gates require
   the current ready screen, then exactly one highlighted `│ /usage Show session usage` row
   before the only CR; each is rechecked after settling. A bounded cell reducer applies cursor
-  moves/erasures so old rows cannot authorize input. Unknown, trust and MCP screens are
-  refused, never automatically handed to Terminal. The contributor's CLI logs showed a
-  read-only `SeatManagementService/GetUserStatus` call with zero model turns.
-  - Maintainer live evidence: Free on 3000.17.16, Daily and Weekly both 100% remaining through
-    the merged Swift probe; contributor evidence: Max/Weekly on 3000.14.30821. Daily maps to
+  moves/erasures so old rows cannot authorize input; it consumes only the exact kitty keyboard
+  mode changes (`CSI > flags u`, `CSI < n u`, `CSI = flags ; mode u`), which 3000.17.20 sends
+  after the kitty reply, and any other unknown CSI still refuses input. Unknown, trust and MCP
+  screens are refused, never automatically handed to Terminal. The CLI logs show read-only
+  status RPCs with zero model turns.
+  - Maintainer live evidence: Free on 3000.17.20 (2026-12-17) and 3000.17.16, Daily and Weekly
+    through the Swift probe; contributor evidence: Max/Weekly on 3000.14.30821. Daily maps to
     `.billingPeriod("Daily", 86_400)`, not five-hour. No-quota gives an unavailable Weekly row,
     never zero; that shape, below-hour countdowns and absolute UTC displays remain synthetic.
   - Countdown provenance is set at parse time. Continuity holds a prior deadline within one
@@ -1175,17 +1181,21 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
     preserving cycle identity without an old numeric value. The flag is Mac-local, not cached
     or synced. Minute truncation best fits the live changes; finer-reading refinement is deferred.
   - Four isolated XDG paths and stripped inherited `DEVIN_*`/`XDG_*` are shared by reads and
-    sign-in scripts. Fresh-home signed-out isolation is verified, but **fresh-home sign-in plus
-    usage is pending and blocks merge**. Sign-in is the official `auth login` in Terminal with
-    exit-signalled completion; on 3000.17.16 the user chooses browser login from its menu.
-  - Ten faithful PTY reads saved no sessions, prompts, messages or transcripts. Each left one
-    stale lock and about three logs / 87 KB. No configured MCP/hooks were present; their startup
-    remains unverified. No version was downloaded; a network update check is not excluded.
-    The official `auto_update=false` setting still checks. Housekeeping is tracked in BUGS.md.
+    sign-in scripts. Fresh-home signed-out isolation and fresh-home sign-in plus isolated
+    Swift reads are verified (same Devin account in both homes, 2026-12-17). Sign-in is the
+    official `auth login` in Terminal with exit-signalled completion; the user chooses browser
+    login from its menu.
+  - Reads save no sessions, prompts, messages or transcripts. Each leaves one stale lock and
+    about three logs, connects the CLI's cloud handoff to `api.devin.ai` (a new remote session
+    on a fresh home's first launch) and rewrites its update-check cache; with default settings the CLI
+    downloads and installs a release mid-read (seen 2026-12-17). No per-launch switch exists for
+    the update or the handoff: `auto_update` is user-config-only and `--config` replaces the
+    user's whole config, so neither is used. User-level Devin MCP servers and hooks are out of
+    the probe config's reach. Housekeeping is tracked in BUGS.md.
   - Parity exceptions: no API-spend row for extra balance; weak email identity with no mid-change
     refusal, remembered accounts or display merge; no version floor; no dedicated Devin demo
-    poses. Opt-in/off by default, appended after OpenCode. The signed-in isolation gate above
-    must pass before multi-account ships. Re-diagnose with `--probe-devin`; see
+    pose (`six-providers` shows Daily and Weekly, `multi-20` 20 Devin accounts). Opt-in/off by
+    default, appended after OpenCode. Re-diagnose with `--probe-devin`; see
     `docs/solutions/devin-cli-usage-feasibility.md` for versioned evidence and remaining gaps.
 - **The menu bar sloshes and prints its first live reading (Oct 2026).** A pill's liquid surface travels
   while its provider's main account is being probed, timer polls included

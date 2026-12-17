@@ -1709,20 +1709,31 @@ pane builds its rows from `APIKeyProvider.allCases`, which has no Cursor entry
 (`Sources/HeadroomApp/UI/SettingsPanes.swift`), so `CursorOnDemandSpendProvider` can't be enabled
 in the real app. Add a key-free row to that pane.
 
-## Devin: evidence gates and poll housekeeping (2026-12-11)
+## Devin: evidence gates and poll housekeeping (2026-12-11, updated 2026-12-17)
 
-- **Merge gate: signed-in isolation.** A fresh four-XDG home reports signed out with no default
-  fallback; actual browser sign-in plus an isolated `/usage` read and default-credential
-  metadata comparison are still pending. Do not call multi-account proven or merge it yet.
+- **Signed-in isolation passed on 2026-12-17 (3000.17.20).** Headroom's sign-in script signed a
+  scratch home in; three isolated and three built-in Swift reads returned Daily + Weekly; the
+  default credential's inode, size, mtime and hash were unchanged. Both homes were the same
+  Devin account, so two different accounts side by side are still unproven.
+- **Each poll self-updates the CLI when a release is out (open cost, no switch).** A built-in
+  read on 2026-12-17 downloaded 3000.17.20 (87.7 MB) and switched the CLI's `current` link
+  mid-read; every read and every `auth status` rewrites `cached_version.json`, consistent with a
+  version check each time. The only documented control, `auto_update`, is user-config-only and
+  still checks when false; `--config <PATH>` replaces the whole user config and the CLI writes
+  `org_id` into it, so Headroom uses neither. Revisit if Devin documents a per-launch switch.
+- **Each poll connects the CLI's cloud handoff (open cost, no switch).** Every TUI launch
+  connects an ACP handoff to `api.devin.ai`; the first launch in a fresh home logs a new remote
+  session. No documented switch turns it off for one launch.
+- **Imported MCP servers are off for probe launches; user-level ones are not.** Before the
+  probe folder's `.devin/config.json` (`read_config_from` all false), each read started the
+  owner's MCP servers imported from Claude Code's files, on 2026-12-11 as well (the earlier
+  "none configured" was wrong). With it, none start. Servers in the user's own
+  `~/.config/devin/mcp_config.json`, Devin Cloud MCP/plugins (`cloud` is user-only) and user
+  hooks are out of the project config's reach and untested on a probe launch.
 - **Each poll leaves a lock and logs.** Ten faithful PTY reads on CLI 3000.17.16 left no saved
   session/history/transcript entries, but added one stale six-byte `session_locks` file and
   about three logs / 87 KB per poll. Rotation was not observed. Keep cleanup within the official
   client's ownership; do not sweep user files as part of a usage read.
-- **Configured MCP/hooks are untested.** None were configured in the measured account. No
-  MCP process started there; that does not establish the behavior with configured plugins.
-- **Update checks remain unmeasured.** No version was downloaded during the ten reads. The
-  official `auto_update=false` option disables installs but still checks; no documented full
-  check-off switch was found. Headroom leaves the user's configuration alone.
 - **Reset shapes still needing live evidence:** below-hour countdowns and absolute UTC
   timestamps. Above-day and below-day forms and Daily+Weekly are live-verified on Free;
   no-quota and the Pro fixture's exact values remain source-derived/synthetic.

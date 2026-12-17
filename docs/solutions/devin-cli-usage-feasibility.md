@@ -21,9 +21,18 @@ output supplies `Plan:` / `Tier:` and email; the email becomes a weak identity d
 a credential. Unknown output is a typed transient failure, not evidence of sign-out.
 
 The TUI runs `devin --process-model in-process --respect-workspace-trust false` in a 40×120
-PTY in Headroom's empty, owner-only `DevinProbe` directory. The trust override applies to
+PTY in Headroom's owner-only `DevinProbe` directory. The trust override applies to
 that directory only. In-process mode avoids the shared CLI daemon. Every phase is bounded;
 teardown closes the master before terminating/reaping the process group.
+
+The directory holds one file, Headroom's own Devin project config `.devin/config.json`
+(`DevinCLI.probeProjectConfig`), which sets every `read_config_from` import to `false`. The
+CLI's shipped reference (`reference/configuration/config-file.mdx`, `read-config-from.mdx`,
+`global-vs-local.mdx`) documents `read_config_from` as a project setting that outranks the
+user config, and documents that by default the CLI imports MCP servers, rules and skills from
+Claude Code, Cursor, Windsurf, OpenCode, Zed and other tools' files. The probe writes the file
+before every launch (both accounts kinds, `auth status` included) and starts no `devin` process
+if it cannot. The user's own Devin config is never read, written or overridden.
 
 Before typing `/usage`, the current screen must contain both `Devin CLI` and `Ask Devin`,
 without a login, trust or MCP interruption, including after the boot settle. Before the
@@ -53,6 +62,36 @@ inherited `NO_COLOR=1`; the fixed probe pins `TERM=xterm-256color`, clears `NO_C
 sets `FORCE_COLOR=2` so the captured selected-row style remains available. The original
 compatibility finding and ten-poll inventory used a faithful Python PTY harness, a distinct
 evidence source from the successful merged Swift read.
+
+### Kitty keyboard push (2026-12-17, `devin 3000.17.20 (5f23852263c1)`)
+
+From 2026-12-16 every Swift read failed as `devinTransientCapture` (once `devinUnknownUI`),
+built-in and isolated alike, on 3000.17.20 and on the still-installed 3000.17.16 binary. When
+the probe answers the kitty keyboard query `ESC[?u` with `ESC[?0u`, the CLI pushes keyboard
+flags with `ESC[>1u`. The cell reducer treated every `>`-prefixed CSI as an unsupported
+display operation, so the whole screen read as empty and no input was ever sent (fail safe).
+A capture with the kitty reply withheld shows no push, so the push follows the reply.
+
+Why the 2026-12-11 read passed: until `78af2ad8` (2026-12-16) the reply function measured its
+boundary from zero on an offset slice, so a query still in the previous read's tail was
+answered again. Logged replay of that old rule against 3000.17.20: the first DA1 (`ESC[c`,
+sent before `ESC[?u`) was answered a second time on the next read, so a stray DA1 reply sat in
+the CLI's input before it asked `ESC[?u` + `ESC[c`. Reading a DA1 reply before any `?u` reply
+is the usual "no kitty support" signal, and the CLI never pushed: three old-rule replays gave
+no `ESC[>1u` and a readable boot, while every run with the corrected rule shows the push. The
+fix to answer each query once is right; it exposed the reducer gap.
+
+The reducer now consumes exactly the kitty keyboard mode changes, which paint nothing: push
+`CSI > flags u` (flags 0–31 or empty), pop `CSI < count u`, set `CSI = flags ; mode u` (mode
+1–3). Any other parameter shape with those prefixes, and any `>`/`<`/`=` sequence with another
+final byte, still makes the screen unreadable, so it can never authorize Enter. The CLI uses
+kitty flag 1 (disambiguate) after the push; Enter and plain text are still sent the legacy
+way under that flag. Regression fixture: `devin-real-3000.17.20-boot-autocomplete.stdout`, a
+real 3000.17.20 capture (Free, boot with the probe's replies, then `/usage` typed with no
+Enter), sanitized: the working-folder line names the probe folder, and the capture held no
+email, account, organization or session identifier. The 3000.17.20 autocomplete row reads
+`│ /usage  Show session usage of credits / ACUs` on background `48;5;234`, which the
+existing gate matches.
 
 ## Quota and reset semantics
 
@@ -88,9 +127,18 @@ not automatically open a browser before that choice.
 
 Fresh-home signed-out reads are verified on both the contributor's and maintainer's versions:
 they name the isolated credentials location and do not fall back to the default login.
-**Fresh-home sign-in plus an isolated usage read remains pending. Multi-account must not
-merge or be called proven until that succeeds and the default credential file's metadata
-is confirmed unchanged.** No credential contents are needed for this check.
+
+**Fresh-home sign-in plus isolated Swift reads passed on 2026-12-17 (3000.17.20, Free).**
+Headroom's `loginScript` lines (clear `DEVIN_*`, unset then set the four `XDG_*`, `auth login
+--process-model in-process`) signed a scratch home in about 3 s after choosing "1 Log in with
+browser"; the owner's browser session was already signed in, so nothing was typed or clicked
+in the browser. With the fixed reducer, `--probe-devin --devin-home <scratch>` and the
+built-in `--probe-devin` each read Free, Daily and Weekly with resets, three times apiece a
+few minutes apart. The default `credentials.toml` kept its inode, size, mtime and SHA-256, and
+the default `auth status` still said logged in; `auth logout` under the scratch env signed
+only the scratch home out. The browser session was the same Devin account as the default
+login, so this proves file-level isolation, not two different accounts. No credential
+contents were read.
 
 The implementation uses the shared 20-account tested envelope and existing setup/scheduler
 seams. Its default-login identity is weak email: there is no before/after identity refusal,
@@ -108,14 +156,41 @@ mean a persisted session. There was no model prompt or token consumption in thes
 Each Python-harness poll left approximately one six-byte stale session lock and three log files,
 about 87 KB. One final merged Swift read also kept those database/transcript counts at zero
 and the default credential metadata unchanged; it left one six-byte lock and three logs,
-109,161 bytes. Rotation did not trigger at that volume. No MCP servers/hooks started, but none were
-configured: behavior with configured global servers or hooks is unverified. No new CLI version
-was downloaded. Filesystem evidence cannot exclude a network update check.
+109,161 bytes. Rotation did not trigger at that volume.
 
-The official [`auto_update` setting](https://docs.devin.ai/cli/reference/configuration/config-file#auto_update-user-only)
-disables background installation when false but still checks for updates. No documented full
-check-off switch was found. Headroom does not modify the user's CLI configuration. Lock/log
-growth and the remaining side-effect gaps are tracked in `BUGS.md`.
+**Correction (2026-12-17): MCP servers did start on 2026-12-11.** The 2026-12-11 10:31 probe
+log shows 11 MCP servers connecting (stdio servers started, one HTTP server tried), all
+imported from the owner's Claude Code files; the earlier "none were configured" was wrong.
+On 3000.17.20 a TUI launch without the probe-folder config logged 26 MCP start/connect lines,
+and with it logged none, in the same scratch folder and home (control run, 2026-12-17). Every
+probe read since the fix logged zero. What the config cannot reach, all documented as
+user-only or user-level: MCP servers in the user's own `~/.config/devin/mcp_config.json`
+(absent on the measured Mac), Devin Cloud MCP servers and personal plugins (`cloud` import),
+and hooks in the user's config (none configured; hook behavior on a probe launch is untested).
+The Devin-managed plugin RPCs (`GetAccountManagedPlugins`, `…Bundle`) still run on each read.
+
+**Self-update: no per-launch switch, open cost.** On 2026-12-17 a built-in read on 3000.17.16
+downloaded 3000.17.20 (87.7 MB tarball under `~/.local/share/devin/cli/_versions/_download`)
+and switched the `current` link mid-read. Every read, and `auth status` alone, rewrites the
+account's `cache/devin/cli/cached_version.json` (`{"latest": …}`), consistent with a version
+check each time; the network request itself was not captured. The only documented control is `auto_update` (`config-file.mdx`:
+"user only"; `false` still checks, it only stops the background install). It cannot be set in
+a project config. `--config <PATH>` is documented only as "Configuration file path"; tested in
+a scratch home it replaces the user config wholesale, and the CLI wrote `org_id`, shell setup
+and theme into the given file. Using it would hide the user's own settings (organization,
+proxy) from the probe and leave the CLI writing account data into a Headroom file, so it is
+not used. No `DEVIN_*` variable for updates appears in the docs or the binary's strings.
+Headroom does not modify the user's CLI configuration.
+
+**Cloud session and per-read files.** The first TUI launch in a fresh home opened the CLI's
+cloud handoff to `api.devin.ai`, logged `acp_session_new: session created` with a remote
+session id. That home's `config/devin/config.json` holds an `org_id`, written by `auth login`
+or by that first launch (15 s apart; not separated). Later launches connect the handoff
+(connect, initialize, handshake) on every read without logging a new session. The CLI documents no
+switch for this background connection (`handoff.mdx` covers only `/handoff`). Each read also
+adds one `session_locks/*.lock` and about three logs under the account's data folder, and
+rewrites caches under its cache folder. Lock/log growth, self-update and the remaining
+side-effect gaps are tracked in `BUGS.md`.
 
 ## Evidence provenance
 
@@ -135,6 +210,14 @@ growth and the remaining side-effect gaps are tracked in `BUGS.md`.
   it for every provider while retaining the approved numeral size. The older full loading
   harness stops at its all-provider checkpoint because the product exposes six explicit pills;
   that harness gap is recorded separately in BUGS.md, not counted as a passing render sweep.
-- **Still unverified:** signed-in isolated usage, below-hour/absolute reset displays, no-quota
-  account, configured MCP/hooks, update-check network behavior, and live native popover
-  acceptance. Headless renders prove settled layout only.
+- **Maintainer, 2026-12-17, Free, 3000.17.20 (5f23852263c1):** the kitty-push regression and
+  its cause, the real boot/autocomplete fixture, fresh-home sign-in through Headroom's script,
+  three isolated and three built-in Swift reads with the default credential unchanged, the
+  MCP import opt-out (control and treatment runs), the self-update during a read, and the
+  cloud handoff and per-read files above. Zero sessions, prompts, messages, commits and
+  transcripts after every read.
+- **Still unverified:** two different Devin accounts side by side (both homes were the same
+  account), below-hour/absolute reset displays, no-quota account, hooks and user-level Devin
+  MCP servers on a probe launch, whether `auto_update=false` stops an install (no newer
+  release existed to test), and live native popover acceptance on macOS 26. Headless renders
+  prove settled layout only.

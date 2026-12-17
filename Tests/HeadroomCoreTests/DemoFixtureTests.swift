@@ -76,15 +76,18 @@ struct DemoFixtureTests {
         #expect(DemoFixture.multiFixture(for: .multiFive).accounts.count == 8)  // 5 Claude + 3 Codex (past the old cap for scroll)
         #expect(DemoFixture.multiFixture(for: .multiSeven).accounts.count == 8)  // 7 Claude + 1 Codex (popover columns)
         #expect(DemoFixture.scenarioRequest(arguments: ["Headroom", "--demo", "multi-7"]) == .multiAccount(.multiSeven))
-        // R15: the tested envelope — 20 Claude, 20 Codex, 20 Grok, 1 Cursor, 1 Copilot, every
-        // key unique.
+        // R15: the tested envelope — 20 Claude, 20 Codex, 20 Grok, 1 Cursor, 1 Copilot,
+        // 20 Devin, every key unique.
         let envelope = DemoFixture.multiFixture(for: .envelope)
-        #expect(envelope.accounts.count == 62)
-        #expect(Set(envelope.accounts.map(\.key)).count == 62)
+        #expect(envelope.accounts.count == 82)
+        #expect(Set(envelope.accounts.map(\.key)).count == 82)
         #expect(envelope.accounts.filter { $0.providerID == .claude }.count == AccountRegistry.testedEnvelope)
+        #expect(envelope.accounts.filter { $0.providerID == .devin }.count == AccountRegistry.testedEnvelope)
         #expect(envelope.accounts.filter { $0.providerID == .cursor }.count == 1)
         #expect(envelope.accounts.filter { $0.providerID == .copilot }.count == 1)
-        #expect(envelope.accounts.filter(\.isBuiltIn).count == 5)
+        #expect(envelope.accounts.filter(\.isBuiltIn).count == 6)
+        // Every Devin row carries the live CLI's two windows, Daily first.
+        #expect(DemoFixture.devinSnapshot.windows.map(\.kind) == [DevinProvider.dailyKind, .weekly])
         #expect(DemoFixture.settledEnvelopePairs().map(\.account.key) == envelope.accounts.map(\.key))
         // The generator's five-row shape matches the hand-authored scenario's fields.
         let generated = DemoFixture.generatedAccounts(provider: .claude, count: 5)

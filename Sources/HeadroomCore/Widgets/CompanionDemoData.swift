@@ -511,6 +511,7 @@ public enum CompanionDemoData {
                              fiveHour: fiveHour(i), weekly: weekly(i), spark: Double((i * 29 + 7) % 100))
         }
         let grok = try (0..<count).map { i in try grokAccount(clock, id: id("grok", i), title: title(i)) }
+        let devin = try (0..<count).map { i in try devinAccount(clock, id: id("devin", i), title: title(i)) }
         return MacState(
             providers: [
                 try payload("claude", g, main: claude[0], extras: Array(claude.dropFirst())),
@@ -518,6 +519,7 @@ public enum CompanionDemoData {
                 try payload("grok", g, main: grok[0], extras: Array(grok.dropFirst())),
                 try payload("cursor", g, main: cursorAccount(clock)),
                 try payload("copilot", g, main: copilotAccount(clock)),
+                try payload("devin", g, main: devin[0], extras: Array(devin.dropFirst())),
             ],
             // The phone shows Spark rows only when the Mac's in-app switch is on (KTD11).
             display: CompanionDisplayBlock(appSparkEnabled: true))
@@ -647,11 +649,15 @@ public enum CompanionDemoData {
             colabNextRefillDay: wire(colabRefillDay(clock)))
     }
 
-    /// `DemoFixture.devinSnapshot`: Devin Max's weekly window and plan label.
-    static func devinAccount(_ clock: DemoClock) throws -> CompanionAccountSummary {
+    /// `DemoFixture.devinSnapshot`: Devin's Daily and Weekly windows and plan label.
+    static func devinAccount(
+        _ clock: DemoClock, id: String = "primary", title: String = "Devin"
+    ) throws -> CompanionAccountSummary {
         try CompanionAccountSummary(
-            id: "primary", title: "Devin", planName: "Max", capturedAt: clock.captured,
+            id: id, title: title, planName: "Max", capturedAt: clock.captured,
             windows: [
+                window(.billingPeriod, name: "Daily", period: day, utilization: 46,
+                       resetIn: 11 * hour + 30 * minute, clock),
                 window(.weekly, utilization: 22, resetIn: 5 * day + 4 * hour + 30 * minute, clock),
             ])
     }

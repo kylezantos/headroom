@@ -431,7 +431,8 @@ public enum DemoScreenshotData {
             ],
             renewalDate: nil
         )
-        // Mirrors `DemoFixture.devinSnapshot`.
+        // `DemoFixture.devinSnapshot`'s Weekly row and plan; its Daily row is left out so the
+        // widget captures keep their pinned shape.
         let devin = WidgetProviderSummary(
             id: ProviderID.devin.raw,
             displayName: "Devin",

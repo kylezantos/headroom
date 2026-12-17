@@ -294,6 +294,67 @@ struct DevinProviderTests {
         #expect(!trace.contains("pty-started"))
     }
 
+    @Test func probeWorkspaceCarriesTheImportOptOutAndRestoresIt() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-devin-workspace-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = root.appendingPathComponent("DevinProbe", isDirectory: true)
+        let file = workspace.appendingPathComponent(".devin/config.json")
+
+        try DevinCLI.ensureProbeWorkspace(at: workspace.path)
+        #expect(try Data(contentsOf: file) == Data(DevinCLI.probeProjectConfig.utf8))
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        #expect(Set(json.keys) == ["read_config_from"])
+        let imports = try #require(json["read_config_from"] as? [String: Bool])
+        // Every import the CLI reference lists for project config, all off.
+        #expect(Set(imports.keys) == ["agents_standard", "claude", "codex", "copilot", "cursor",
+                                      "kiro", "opencode", "windsurf", "zed"])
+        #expect(imports.values.allSatisfy { $0 == false })
+        for (path, mode) in [(workspace.path, 0o700), (workspace.appendingPathComponent(".devin").path, 0o700),
+                             (file.path, 0o600)] {
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == mode)
+        }
+
+        try Data("{\"read_config_from\":{\"claude\":true}}".utf8).write(to: file)
+        try DevinCLI.ensureProbeWorkspace(at: workspace.path)
+        #expect(try Data(contentsOf: file) == Data(DevinCLI.probeProjectConfig.utf8))
+    }
+
+    @Test func everyProbeLaunchRunsInTheFolderWithTheImportOptOut() async throws {
+        let fake = try FakeDevin(script: """
+        #!/bin/zsh
+        if [[ -f .devin/config.json ]] && grep -q '"claude": false' .devin/config.json; then
+          print -r -- "opt-out:$1" >> "__TRACE__"
+        fi
+        if [[ "$1" == "auth" ]]; then
+          printf 'Logged in (via Devin).\\nAccount:\\n  Plan: Free\\n'
+          exit 0
+        fi
+        exit 0
+        """)
+        defer { fake.remove() }
+        for home in [DevinAccountHome.builtIn, .isolated(root: fake.root.appendingPathComponent("account").path)] {
+            // The fake TUI exits at once, so the read fails; what matters is where it ran.
+            #expect(await fake.probe(bootTimeout: 1).capture(home: home) == .failed(.transient))
+        }
+        #expect(fake.traceLines() == ["opt-out:auth", "opt-out:--process-model",
+                                      "opt-out:auth", "opt-out:--process-model"])
+    }
+
+    @Test func aProbeFolderThatCannotCarryTheOptOutStartsNoCLI() async throws {
+        let fake = try FakeDevin(script: """
+        #!/bin/zsh
+        print -r -- "started" >> "__TRACE__"
+        exit 0
+        """)
+        defer { fake.remove() }
+        // A file where the folder should be: neither the folder nor its config can be made.
+        try Data().write(to: fake.probeDirectory)
+        #expect(await fake.probe().capture(home: .builtIn) == .failed(.transient))
+        #expect(fake.traceLines().isEmpty)
+    }
+
     @Test func captureReturnsTransientOnAuthNonZeroExitOrTimeout() async throws {
         let failing = try FakeDevin(script: """
         #!/bin/zsh

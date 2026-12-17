@@ -88,16 +88,10 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
                   FileManager.default.isExecutableFile(atPath: devinPath)
             else { return .failed(.cliNotFound) }
 
+            // The folder's project config keeps the user's imported MCP servers from starting
+            // on every read; without it, no `devin` process is started.
             do {
-                try FileManager.default.createDirectory(
-                    atPath: workingDirectory,
-                    withIntermediateDirectories: true,
-                    attributes: [.posixPermissions: 0o700]
-                )
-                try FileManager.default.setAttributes(
-                    [.posixPermissions: 0o700],
-                    ofItemAtPath: workingDirectory
-                )
+                try DevinCLI.ensureProbeWorkspace(at: workingDirectory)
             } catch {
                 return .failed(.transient)
             }

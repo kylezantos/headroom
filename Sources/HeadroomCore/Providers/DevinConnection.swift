@@ -88,6 +88,52 @@ public enum DevinCLI {
         return base.appendingPathComponent("Headroom/DevinProbe", isDirectory: true)
     }
 
+    /// The probe folder's own Devin project config (`.devin/config.json`). The CLI documents
+    /// `read_config_from` as a project setting that outranks the user config, and imports MCP
+    /// servers, rules and skills from other tools' files by default (Claude Code, Cursor,
+    /// Windsurf, OpenCode, Zed and others). Turning every import off here keeps those MCP
+    /// servers from starting on each `/usage` read: 3000.17.20 started 12 of the owner's
+    /// imported servers per launch without it and none with it (2026-12-17). It lives only in
+    /// Headroom's probe folder, so it applies to probe launches and nothing else; the user's
+    /// own Devin config is never read, written or overridden. `cloud` is user-only in the
+    /// CLI's reference, so it cannot be set here.
+    static let probeProjectConfig = """
+    {
+      "read_config_from": {
+        "agents_standard": false,
+        "claude": false,
+        "codex": false,
+        "copilot": false,
+        "cursor": false,
+        "kiro": false,
+        "opencode": false,
+        "windsurf": false,
+        "zed": false
+      }
+    }
+
+    """
+
+    /// Creates the owner-only probe folder and writes `probeProjectConfig` into it when the
+    /// file is missing or differs. Throws when either cannot be made, so no probe launches
+    /// without it.
+    static func ensureProbeWorkspace(at path: String) throws {
+        let fileManager = FileManager.default
+        let owner: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try fileManager.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: owner)
+        try fileManager.setAttributes(owner, ofItemAtPath: path)
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".devin", isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: owner)
+        try fileManager.setAttributes(owner, ofItemAtPath: directory.path)
+        let file = directory.appendingPathComponent("config.json")
+        let contents = Data(probeProjectConfig.utf8)
+        if (try? Data(contentsOf: file)) != contents {
+            try contents.write(to: file, options: .atomic)
+        }
+        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
     public static func manualLoginCommand(
         executablePath: String,
         home: DevinAccountHome = .builtIn,

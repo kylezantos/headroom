@@ -485,8 +485,10 @@ public final class CheckNowCoordinator {
 // MARK: - UsageStore as the host
 
 extension UsageStore: CheckNowHost {
-    public var checkNowSyncEnabled: Bool { syncToIPhoneEnabled || directSyncEnabled }
-    public var checkNowICloudSyncEnabled: Bool { syncToIPhoneEnabled }
+    /// Mirror KTD4: a mirroring Mac answers no phone, which closes the iCloud observer, the
+    /// launch scan and Direct Sync requests alike.
+    public var checkNowSyncEnabled: Bool { runsLocalWork && (syncToIPhoneEnabled || directSyncEnabled) }
+    public var checkNowICloudSyncEnabled: Bool { runsLocalWork && syncToIPhoneEnabled }
     public var checkNowFullRefreshStartedAt: Date? { fullRefreshStartedAt }
     public var checkNowLastFullRefreshCompletedAt: Date? { lastFullRefreshCompletedAt }
 
@@ -509,12 +511,15 @@ extension UsageStore: CheckNowHost {
     }
 
     public func checkNowPublish(answering: (Int64) -> [CompanionAnsweredRequest]) async -> Int64? {
+        // Mirror KTD3: a run admitted before mirror entry finishes with no capture to publish.
         if syncToIPhoneEnabled, let phoneSyncExporter {
-            return await phoneSyncExporter.submitForced(companionCapture(), answering: answering)
+            guard let capture = publishableCompanionCapture() else { return nil }
+            return await phoneSyncExporter.submitForced(capture, answering: answering)
         }
         #if os(macOS)
         if directSyncEnabled, let directSyncCoordinator {
-            return directSyncCoordinator.publishForced(companionCapture(enabled: true), answering: answering)
+            guard let capture = publishableCompanionCapture(enabled: true) else { return nil }
+            return directSyncCoordinator.publishForced(capture, answering: answering)
         }
         #endif
         return nil

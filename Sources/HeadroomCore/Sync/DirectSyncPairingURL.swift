@@ -42,6 +42,7 @@ public enum DirectSyncPairingURL {
         let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHost.isEmpty else { return "" }
         let normalizedHostURL = normalizeHostURL(trimmedHost)
+        guard !normalizedHostURL.isEmpty else { return "" }
         guard !trimmedCode.isEmpty else { return normalizedHostURL }
 
         guard var components = URLComponents(string: normalizedHostURL) else {
@@ -99,6 +100,8 @@ public enum DirectSyncPairingURL {
         guard !trimmed.isEmpty else { return Parsed(host: "", code: "") }
 
         let target = extractDeepLinkPairingURL(from: trimmed) ?? trimmed
+        // Review #8: refused, not stripped, so no caller can show the name before the `@`.
+        guard !carriesUserInfo(target) else { return Parsed(host: "", code: "") }
         let withScheme = target.contains("://") ? target : normalizeHostURL(target)
 
         guard var components = URLComponents(string: withScheme),
@@ -124,7 +127,7 @@ public enum DirectSyncPairingURL {
     /// MagicDNS / hostnames.
     public static func normalizeHostURL(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
+        guard !trimmed.isEmpty, !carriesUserInfo(trimmed) else { return "" }
         if trimmed.contains("://") {
             return DirectSyncEndpoint.normalizeBaseURL(trimmed)
         }
@@ -161,6 +164,14 @@ public enum DirectSyncPairingURL {
         case .publicOrUnknown:
             return host.lowercased().hasSuffix(".ts.net") ? .tailscaleHTTPS : .lanIP
         }
+    }
+
+    /// Review #8: a host with a user or password (`http://trusted.ts.net@203.0.113.5`) reads as
+    /// the name before the `@` but connects to the host after it.
+    private static func carriesUserInfo(_ raw: String) -> Bool {
+        let candidate = raw.contains("://") ? raw : "https://\(raw)"
+        guard let components = URLComponents(string: candidate) else { return false }
+        return components.user != nil || components.password != nil
     }
 
     private static func fragmentToken(from fragment: String?) -> String? {

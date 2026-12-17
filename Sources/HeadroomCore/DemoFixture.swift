@@ -579,6 +579,41 @@ extension DemoFixture {
         /// in-memory record store seeded by `defaultLoginRecords`, for Claude as for Codex:
         /// a demo launch reads no CLI file (`AppComposition.claudeIdentityReader` is nil).
         case merged
+        /// Mirror KTD13, R25: this Mac mirrors "Studio Mac" over Tailscale HTTPS, read a
+        /// minute ago. The host's Claude (Personal, Work), Codex and Anthropic API spend show;
+        /// this Mac's own Claude account stays local and is never read. Each mirrored scenario
+        /// below poses one more state through `DemoFixture.mirrorPose(for:now:)`.
+        case mirrored
+        /// The host has been silent past the dim threshold (40 minutes, offline): every row
+        /// reads "Last read".
+        case mirroredDimmed = "mirrored-dimmed"
+        /// The host's last reading is 50 minutes old and its Claude 5-hour reset passed 20
+        /// minutes ago, so that window shows no number.
+        case mirroredPastReset = "mirrored-past-reset"
+        /// Paired, reconnecting, and no host content yet: the one waiting line.
+        case mirroredWaiting = "mirrored-waiting"
+        /// The host is offline but its reading is 5 minutes old, inside the threshold: live.
+        case mirroredUnreachable = "mirrored-unreachable"
+        /// The host revoked this Mac: local mode again, this Mac's own Claude account, and the
+        /// revocation notice in Settings.
+        case mirroredRevoked = "mirrored-revoked"
+        /// Host attention: Claude Work waits for workspace approval, Codex's CLI is missing on
+        /// the host, and Claude Personal hit a transient read failure the host will retry.
+        case mirroredAttention = "mirrored-attention"
+        /// Another Headroom Mac answers at the host's address; the pairing and the last
+        /// content stay.
+        case mirroredDifferentMac = "mirrored-different-mac"
+
+        /// Mirror KTD13: posed through the store's seam rather than read from local providers.
+        public var isMirrored: Bool {
+            switch self {
+            case .mirrored, .mirroredDimmed, .mirroredPastReset, .mirroredWaiting, .mirroredUnreachable,
+                 .mirroredRevoked, .mirroredAttention, .mirroredDifferentMac:
+                true
+            default:
+                false
+            }
+        }
     }
 
     /// Canonical demo provider order, mirroring `AppComposition`'s subscription registry.
@@ -907,6 +942,17 @@ extension DemoFixture {
                                 fiveHour: 4, weekly: 31, email: "m.example@gmail.example"),
                 ]
             }
+        case .mirrored, .mirroredDimmed, .mirroredPastReset, .mirroredWaiting, .mirroredUnreachable,
+             .mirroredRevoked, .mirroredAttention, .mirroredDifferentMac:
+            // Mirror R4: this Mac's own accounts, untouched while mirroring and shown again on
+            // exit (the revoked pose). A real launch composes every registered provider, so
+            // the host's providers always have a local name; these two cover the host's.
+            pairs = [
+                demoAccount(provider: .claude, id: "this-mac", label: "This Mac", plan: "Pro", fiveHour: 18, weekly: 44,
+                            email: "this-mac@example.com", builtIn: true),
+                demoAccount(provider: .codex, id: "this-mac-codex", label: "This Mac", plan: "Plus", fiveHour: 12, weekly: 27,
+                            email: "this-mac@example.com", builtIn: true),
+            ]
         case .windowUnavailable:
             pairs = [
                 builtInProviderPair(provider: .claude, snapshot: claudePartialCaptureSnapshot, label: "Personal"),

@@ -104,6 +104,13 @@ public enum AccountRemovalResult: Sendable, Equatable {
     case notAllowed
 }
 
+/// Mirror KTD1: what this Mac's store is doing. `local` reads its own providers;
+/// `mirroring` shows another Mac's readings and runs no local provider work.
+public enum UsageStoreOperatingMode: Sendable, Equatable {
+    case local
+    case mirroring
+}
+
 /// The observable view model the UI and menu bar label bind to (U6). `@MainActor`
 /// and `@Observable`: snapshots are published on the main actor; providers are
 /// fetched concurrently off-main (KTD10). Per-provider isolation — one provider's
@@ -173,7 +180,7 @@ public final class UsageStore {
     /// only while a user-initiated request — Refresh, Check Now, a setup check — still has
     /// unmerged work. Timer-driven lane passes never set it, so the Refresh button does not
     /// disappear for half of every interval at the account envelope.
-    public private(set) var isRefreshing = false
+    public internal(set) var isRefreshing = false
     /// Scheduler-wide clear time for run retention; visible work has its own hold clock.
     public private(set) var refreshingClearedAt: Date?
     public private(set) var visibleRefreshWork = VisibleRefreshWork()
@@ -191,6 +198,9 @@ public final class UsageStore {
     /// popover, the launch refresh, a phone's check-now request — awaits it instead of
     /// starting another probe round.
     @ObservationIgnored private var fullRefreshTask: Task<Void, Never>?
+    /// Mirror KTD10: the mode generation `fullRefreshTask` started under. A refresh that a
+    /// mode change overtook merges nothing, so a later caller must not settle for joining it.
+    @ObservationIgnored private var fullRefreshGeneration: UInt64 = 0
     /// When the in-flight full refresh started; nil while none runs.
     public private(set) var fullRefreshStartedAt: Date?
     /// KTD14.4: check-now's cooldown runs from the last completed full refresh, whatever
@@ -286,7 +296,39 @@ public final class UsageStore {
     let phoneSyncExporter: (any CompanionPhoneSyncing)?
     #if os(macOS)
     @ObservationIgnored public var directSyncCoordinator: DirectSyncCoordinator?
+    @ObservationIgnored public var directSyncMirrorManager: MacDirectSyncMirrorManager?
+    /// Mirror KTD6: what the store shows while mirroring, projected from `mirroredContent`
+    /// as of the last re-projection. Assigned only when the projection changes.
+    public internal(set) var mirroredState: MirroredUsageState = .empty
+    /// Mirror KTD6, KTD11: the host's last content, with its freshness inputs, kept beside
+    /// the projection so it can age without a new snapshot. A non-content snapshot keeps it.
+    @ObservationIgnored var mirroredContent: CompanionResolvedContent?
+    /// Mirror KTD6: the one bounded task armed for the projection's next transition moment.
+    @ObservationIgnored var mirrorFreshnessTask: Task<Void, Never>?
+    @ObservationIgnored var mirrorFreshnessDeadline: Date?
+    public internal(set) var mirroredMacName: String?
+    public internal(set) var mirroredConnectionState: MacDirectSyncMirrorState = .unpaired
+    /// Mirror KTD11: the last connection the manager published, to tell a host switch and a
+    /// revocation's host name from the next one.
+    @ObservationIgnored var mirrorConnection: MacMirrorConnection = .unpaired
+    /// Mirror KTD9: this Mac's one outstanding Refresh request to the host, run on the
+    /// phone's `CheckNowMachine`. While mirroring it is the only writer of `isRefreshing`.
+    @ObservationIgnored var mirrorRefreshRequest: CheckNowRequestState?
+    @ObservationIgnored var mirrorRefreshCeilingTask: Task<Void, Never>?
+    /// Mirror R6/KTD10: set when the host removed this Mac, until the user dismisses it.
+    public internal(set) var mirrorRevocationNotice: MirrorRevocationNotice?
     #endif
+    /// Mirror KTD1: the one operating mode. Display readers follow it; the engine list,
+    /// account state and every local probe stay this Mac's own. Changed only through
+    /// `setOperatingMode(_:)`, so the mode generation moves with it.
+    public private(set) var operatingMode: UsageStoreOperatingMode = .local
+    /// Mirror KTD2: bumped on every mode change. A probe or spend fetch that started under
+    /// an older generation is discarded unmerged, even after a mirror session has ended.
+    @ObservationIgnored private(set) var modeGeneration: UInt64 = 0
+    /// Derived read for views.
+    public var isMirroring: Bool { operatingMode == .mirroring }
+    /// Mirror KTD2: the one predicate every point where local work executes checks.
+    var runsLocalWork: Bool { operatingMode == .local }
     /// Test seam for the per-account setup-session overlay (KTD10). Nil reads the
     /// attached coordinator.
     @ObservationIgnored var companionSessionLookup: (@MainActor (AccountKey) -> CompanionSessionInput?)?
@@ -295,7 +337,7 @@ public final class UsageStore {
     /// phone overlay needs it to tell a startup question from a workspace approval.
     @ObservationIgnored public var companionInteractiveReasonLookup:
         (@MainActor (AccountKey) -> ClaudeInteractiveLaunchReason?)?
-    private(set) var engine: PollingEngine?
+    var engine: PollingEngine?
     private var isStarting = false
     @ObservationIgnored var removingAccounts: Set<AccountKey> = []
     /// KTD7 (OpenCode plan): accounts whose no-plan row sent the user to the plans page. The
@@ -309,6 +351,10 @@ public final class UsageStore {
     /// or repopulate the continuity cache the detach cleared (code-review finding).
     @ObservationIgnored var attachmentGenerations: [AccountKey: UInt64] = [:]
     @ObservationIgnored var setupCoordinator: SetupSessionCoordinator?
+    /// Mirror KTD8: the app's Stop Waiting for one account (markers cleared, coordinator
+    /// slot released, the Terminal window left to the user). Nil in tests and harnesses,
+    /// where entry stops the coordinator's session directly.
+    @ObservationIgnored public var setupHandoffStopper: (@MainActor (ProviderAccount) -> Void)?
     /// Provider-ID order fixed at composition time. Account add/detach mutates the
     /// instance array at arbitrary positions, so deriving group order from instance
     /// order would demote a provider whose built-in was stop-tracked (code-review
@@ -420,7 +466,7 @@ public final class UsageStore {
         scheduler.host = self
         for provider in providers { scheduler.register(provider) }
         // KTD8: heartbeats and forced republishes capture fresh state on the main actor.
-        phoneSyncExporter?.bind { [weak self] in self?.companionCapture() }
+        phoneSyncExporter?.bind { [weak self] in self?.publishableCompanionCapture() }
         prepareDefaultLogin(cached: cachedSnapshots)
         // U10: a relaunch while merged comes back merged before the first frame, from the
         // restored records and readings; the launch refresh exports, so this does not.
@@ -474,6 +520,16 @@ public final class UsageStore {
     }
 
     public var providerOrder: [ProviderID] {
+        #if os(macOS)
+        if isMirroring { return mirroredState.providerOrder }
+        #endif
+        return localProviderOrder
+    }
+
+    /// This Mac's own enabled providers in the saved order, in both modes. Engine-side work
+    /// that walks `accounts(for:)` reads this, never `providerOrder`, which is the host's
+    /// while mirroring (mirror KTD1).
+    public var localProviderOrder: [ProviderID] {
         registeredProviderOrder.filter { id in
             guard let surface = UsageSurface.subscription(for: id) else { return false }
             return enabledSurfaces.contains(surface)
@@ -541,7 +597,10 @@ public final class UsageStore {
     }
 
     public var apiSpendProviderOrder: [ProviderID] {
-        registeredAPISpendProviderOrder.filter { id in
+        #if os(macOS)
+        if isMirroring { return mirroredState.apiSpendProviderOrder }
+        #endif
+        return registeredAPISpendProviderOrder.filter { id in
             guard let surface = UsageSurface.api(for: id) else { return false }
             guard enabledSurfaces.contains(surface) else { return false }
             // A live nil amount is an explicit "not applicable" result (currently
@@ -564,10 +623,27 @@ public final class UsageStore {
     /// second call (e.g. the popover re-appearing) does not restart the loop or
     /// reset the cadence.
     public func start() async {
+        #if os(macOS)
+        if isMirroring || directSyncMirrorManager?.isPaired == true {
+            if let manager = directSyncMirrorManager {
+                enterMirrorMode()
+                manager.startObserving()
+            }
+            return
+        }
+        #endif
         guard engine == nil, !isStarting else { return }
         isStarting = true
         defer { isStarting = false }
-        await refreshAll()
+        // Mirror KTD10: a pairing and its end inside the launch refresh discard what it
+        // read, so the launch path runs its refresh again for the Mac that is local now.
+        var generation: UInt64
+        repeat {
+            generation = modeGeneration
+            await refreshAll()
+        } while runsLocalWork && modeGeneration != generation
+        // Mirror KTD2: the mode can change while the launch refresh runs.
+        guard runsLocalWork, engine == nil else { return }
         // KTD6: the loop sleeps until the earliest due account in an idle lane (each
         // account phased toward its own reset, R2M3 carried per account) and a tick only
         // dispatches; the lanes drain in their own tasks and re-arm the sleep at pass end.
@@ -590,6 +666,12 @@ public final class UsageStore {
     /// (KTD9). Popover open deliberately does *not* land here: it goes through
     /// `refreshOnPopoverOpen()`, which gates on capture age (R2M2).
     public func refreshNow(origin: UserRefreshOrigin = .fullRefresh) {
+        #if os(macOS)
+        if isMirroring {
+            triggerMirroredRefresh()
+            return
+        }
+        #endif
         Task { await refreshAll(origin: origin) }
     }
 
@@ -600,6 +682,13 @@ public final class UsageStore {
     /// interval after the fresh data. At most one extra poll per interval; the cadence
     /// itself is never raised (AGENTS.md's cost warning).
     public func refreshOnPopoverOpen() {
+        #if os(macOS)
+        if isMirroring {
+            reprojectMirroredContent()
+            directSyncMirrorManager?.refreshOnPopoverOpen()
+            return
+        }
+        #endif
         // KTD10: a remembered row shows its age as of this open, before any guard below.
         ageRememberedSnapshots()
         // Read before the re-checks: they are user-origin requests that raise `isRefreshing`
@@ -642,7 +731,12 @@ public final class UsageStore {
     /// are excluded on purpose: their retained `capturedAt` only gets older, so counting
     /// them would make every popover open trigger a refresh forever.
     var oldestLiveCapture: Date? {
-        snapshots.values
+        #if os(macOS)
+        let sourceSnapshots = isMirroring ? mirroredState.snapshots : snapshots
+        #else
+        let sourceSnapshots = snapshots
+        #endif
+        return sourceSnapshots.values
             .filter { $0.freshness == .live }
             .compactMap(\.capturedAt)
             .min()
@@ -664,6 +758,7 @@ public final class UsageStore {
     /// Refresh only API spend providers. Settings uses this for spend-only controls so
     /// a checkbox click doesn't spawn the expensive Claude subscription CLI probe.
     public func refreshAPISpendNow() {
+        guard runsLocalWork else { return }
         Task { await refreshAPISpendOnly() }
     }
 
@@ -734,7 +829,10 @@ public final class UsageStore {
     }
 
     public func desktopAccountName(for account: ProviderAccount) -> String {
-        DesktopAccountIdentity(
+        #if os(macOS)
+        if isMirroring { return account.label }
+        #endif
+        return DesktopAccountIdentity(
             // `snapshot(for:)`, so a remembered row names itself by its last reading's email.
             title: account.label, email: snapshot(for: account.key).accountEmail,
             showsPersistentEmail: false, usesEmailAsName: useEmailAsAccountName
@@ -996,7 +1094,12 @@ public final class UsageStore {
     public func nextColabRefillDay(
         for accountID: AccountID, now: Date = Date(), calendar: Calendar = ColabRefillSchedule.calendar
     ) -> Date? {
-        antigravityColabBillingDay(for: accountID).flatMap {
+        #if os(macOS)
+        if isMirroring {
+            return mirroredState.colabNextRefillDays[AccountKey(providerID: .antigravity, accountID: accountID)]
+        }
+        #endif
+        return antigravityColabBillingDay(for: accountID).flatMap {
             ColabRefillSchedule.nextRefillDay(billingDay: $0, now: now, calendar: calendar)
         }
     }
@@ -1102,7 +1205,9 @@ public final class UsageStore {
     /// pill shows its provider's main account, so its liquid sloshes exactly while that
     /// number is being fetched, whether a timer or the user asked for it.
     public var menuBarUpdatingProviders: Set<ProviderID> {
-        Set(probingAccounts.compactMap { key in
+        // Mirror KTD1: a local probe still finishing never sloshes a host reading's pill.
+        guard runsLocalWork else { return [] }
+        return Set(probingAccounts.compactMap { key in
             primaryKey(for: key.providerID) == key ? key.providerID : nil
         })
     }
@@ -1111,9 +1216,10 @@ public final class UsageStore {
     /// account (labels are hidden then), "Claude Work" once it has several.
     public func refreshReceiptTitle(for key: AccountKey) -> String {
         // KTD8: titled the way the popover titles its rows, remembered rows included.
-        let accounts = displayAccounts(for: key.providerID).map(\.account)
+        let projection = displayProjection(for: key.providerID)
+        let accounts = projection.accounts
         // U10: a merged built-in's probe lands under the row that shows it.
-        let shown = displayMergeMaps[key.providerID]?[key] ?? key
+        let shown = projection.mergeMap[key] ?? key
         return RefreshReceiptPresentation.title(
             providerName: displayNames[key.providerID] ?? key.providerID.raw,
             accountTitle: accounts.first(where: { $0.key == shown }).map { desktopAccountName(for: $0) },
@@ -1129,7 +1235,10 @@ public final class UsageStore {
         exportWidgetSnapshot()
     }
 
+    /// Mirror R20: fixed while mirroring. Turning sync off would sweep the phone's keys and
+    /// write the tombstone; the saved choice applies again on exit.
     public func setSyncToIPhoneEnabled(_ enabled: Bool) {
+        guard runsLocalWork else { return }
         preferences.syncToIPhoneEnabled = enabled
         exportPhoneSyncSnapshot()
     }
@@ -1172,15 +1281,20 @@ public final class UsageStore {
     /// refresh, so five triggers in a row (or a phone joining the launch refresh) run one
     /// probe round.
     public func refreshAll(origin: UserRefreshOrigin = .fullRefresh) async {
+        guard runsLocalWork else { return }
         guard origin == .fullRefresh else {
             await performRefreshAll(origin: origin)
             return
         }
-        if let fullRefreshTask {
-            await fullRefreshTask.value
-            return
+        while let running = fullRefreshTask {
+            let joinsCurrentMode = fullRefreshGeneration == modeGeneration
+            await running.value
+            if joinsCurrentMode { return }
+            // Mirror KTD10: the refresh this call waited on began before a mode change.
+            guard runsLocalWork else { return }
         }
         fullRefreshStartedAt = now()
+        fullRefreshGeneration = modeGeneration
         let task = Task { [weak self] in
             guard let self else { return }
             await self.performRefreshAll(origin: .fullRefresh)
@@ -1194,6 +1308,8 @@ public final class UsageStore {
     }
 
     private func performRefreshAll(origin: UserRefreshOrigin) async {
+        guard runsLocalWork else { return }
+        let generation = modeGeneration
         if origin != .setupCheck { visibleRefreshOperationDepth += 1 }
         defer {
             if origin != .setupCheck {
@@ -1217,13 +1333,16 @@ public final class UsageStore {
         // own; the refresh's single export below still follows every lane going idle.
         fullRefreshDepth -= 1
         await scheduler.waitUntilLanesIdle()
-        await refreshAPISpend(exportAfter: false)
+        // Mirror KTD2: a refresh the mode change overtook fetches no spend and exports
+        // nothing; whatever it merged before the change was already exported per merge.
+        if modeGeneration == generation { await refreshAPISpend(exportAfter: false) }
         if origin == .fullRefresh {
             fullRefreshOperationDepth -= 1
             fullRefreshInFlight = fullRefreshOperationDepth > 0
         }
         apiSpendUserRefreshDepth -= 1
         recomputeRefreshing()
+        guard modeGeneration == generation else { return }
         refreshPollCadences()
         exportWidgetSnapshot()
         exportPhoneSyncSnapshot()
@@ -1233,10 +1352,22 @@ public final class UsageStore {
     /// setup coordinator's checks (R4, KTD7). A front-of-queue request, so watching one
     /// sign-in never fans out into a full fleet poll.
     public func refreshAccountNow(_ key: AccountKey, origin: UserRefreshOrigin = .accountAction) {
+        #if os(macOS)
+        if isMirroring {
+            // Mirror KTD8: a setup check is about this Mac's own sign-in, never the host's.
+            guard origin != .setupCheck else { return }
+            triggerMirroredRefresh()
+            return
+        }
+        #endif
         scheduler.requestPriority(key, origin: origin)
     }
 
     func refreshAccount(_ key: AccountKey, origin: UserRefreshOrigin = .accountAction) async {
+        if isMirroring {
+            refreshAccountNow(key, origin: origin)
+            return
+        }
         scheduler.requestPriority(key, origin: origin)
         await scheduler.waitForCompletion(of: key)
     }
@@ -1244,16 +1375,24 @@ public final class UsageStore {
     /// R18: provider capability recovery re-checks every attached account, bypassing
     /// capability-failure backoff without waking any other provider.
     public func refreshProviderNow(_ providerID: ProviderID) {
+        #if os(macOS)
+        if isMirroring {
+            triggerMirroredRefresh()
+            return
+        }
+        #endif
         for account in accounts(for: providerID) { refreshAccountNow(account.key) }
     }
 
     /// Timer tick, popover open, or a Settings surface change: probe whatever is due, one
     /// per CLI lane, without marking anything due that is not (KTD6, KTD11).
     public func dispatchDueNow() {
+        guard runsLocalWork else { return }
         scheduler.dispatchDue()
     }
 
     public func dispatchDueNow(for providerID: ProviderID) {
+        guard runsLocalWork else { return }
         scheduler.dispatchDue(for: providerID)
     }
 
@@ -1271,6 +1410,7 @@ public final class UsageStore {
     /// KTD2: spend controls keep working while a CLI lane drains; only a spend fetch
     /// already in flight coalesces the click.
     public func refreshAPISpendOnly() async {
+        guard runsLocalWork else { return }
         if apiSpendInFlight { return }
         apiSpendInFlight = true
         visibleRefreshOperationDepth += 1
@@ -1293,7 +1433,10 @@ public final class UsageStore {
         if pollCadences != next { pollCadences = next }
     }
 
+    /// Mirror KTD9: the local writer of `isRefreshing`. While mirroring the mirror request is
+    /// the only writer, so a local refresh the entry overtook cannot raise it again.
     private func recomputeRefreshing() {
+        guard runsLocalWork else { return }
         recomputeVisibleRefreshWork()
         let next = userWorkPending || apiSpendUserRefreshDepth > 0
         guard isRefreshing != next else { return }
@@ -1313,12 +1456,45 @@ public final class UsageStore {
     }
 
     private func recomputeVisibleRefreshWork() {
+        guard runsLocalWork else { return }
         let pending = userRefreshRun?.entries.values.contains {
             $0.origin != .setupCheck && $0.outcome == nil
         } ?? false
         let next = pending || visibleRefreshOperationDepth > 0
         guard visibleRefreshWork.isInFlight != next else { return }
         visibleRefreshWork = VisibleRefreshWork(isInFlight: next, clearedAt: next ? nil : now())
+    }
+
+    /// Mirror KTD2: entry leaves no local user work showing or waiting. Queued requests are
+    /// withdrawn so their waiters return, and the run, its progress and Refresh end at once.
+    /// The depth counters stay with the refreshes that own them and unwind as they return.
+    func endLocalUserWorkForMirrorEntry() {
+        scheduler.withdrawAllUserWork()
+        refreshRunRetentionTask?.cancel()
+        refreshRunRetentionTask = nil
+        userRefreshRun = nil
+        refreshProgress = nil
+        if isRefreshing {
+            isRefreshing = false
+            refreshingClearedAt = now()
+        }
+        if visibleRefreshWork.isInFlight {
+            visibleRefreshWork = VisibleRefreshWork(isInFlight: false, clearedAt: now())
+        }
+    }
+
+    /// Mirror KTD10: back in local mode, Refresh and the footer follow local work again.
+    func resumeLocalRefreshStateAfterMirrorExit() {
+        recomputeRefreshing()
+    }
+
+    /// Mirror KTD10: a reading kept from before mirror mode reads as last known, as at
+    /// launch, until the exit refresh replaces it.
+    func ageRetainedLocalReadingsForMirrorExit() {
+        let date = now()
+        for (key, snapshot) in snapshots where snapshot.freshness == .live {
+            snapshots[key] = UsageContinuityPolicy.restoredSnapshot(snapshot, for: key.providerID, at: date)
+        }
     }
 
     /// A clock seam for testing the 0.5s hold plus 0.2s retention without a real wait.
@@ -1329,6 +1505,7 @@ public final class UsageStore {
     }
 
     private func refreshAPISpend(exportAfter: Bool = true) async {
+        let generation = modeGeneration
         let spendPeriod = preferences.apiSpendPeriod
         let spendResults = await withTaskGroup(of: (ProviderID, APISpendSnapshot).self) { group in
             for provider in apiSpendProviders {
@@ -1350,6 +1527,8 @@ public final class UsageStore {
             }
             return acc
         }
+        // Mirror KTD2: a fetch the mode change overtook is discarded unmerged.
+        guard modeGeneration == generation else { return }
         for (id, fresh) in spendResults { mergeSpend(id: id, fresh: fresh) }
         if exportAfter {
             exportWidgetSnapshot()
@@ -1380,9 +1559,17 @@ public final class UsageStore {
     }
 
     private func acceptsResult(for key: AccountKey, attachmentGeneration: UInt64?) -> Bool {
-        accounts(for: key.providerID).contains(where: { $0.key == key })
+        runsLocalWork
+            && accounts(for: key.providerID).contains(where: { $0.key == key })
             && !removingAccounts.contains(key)
-            && attachmentGeneration == attachmentGenerations[key, default: 0]
+            && attachmentGeneration == attachmentToken(for: key)
+    }
+
+    /// What a probe records when it starts and its merge must still match: the row's
+    /// attach/detach epoch plus the mode generation (mirror KTD2). Both counters only ever
+    /// increase, so the sum is unchanged exactly when neither changed.
+    func attachmentToken(for key: AccountKey) -> UInt64 {
+        attachmentGenerations[key, default: 0] &+ modeGeneration
     }
 
     @discardableResult
@@ -1447,7 +1634,7 @@ public final class UsageStore {
             ),
             bankedResetsEnabled: bankedResetNotificationsEnabled
         )
-        let generation = attachmentGenerations[key, default: 0]
+        let generation = attachmentToken(for: key)
         notificationCoordinator.receive(snapshot, for: key, context: context, now: now()) { [weak self] in
             self?.acceptsResult(for: key, attachmentGeneration: generation) ?? false
         }
@@ -1541,16 +1728,62 @@ public final class UsageStore {
     /// a stale or pending row, and an account mid-removal all return false and
     /// write nothing (KTD6, KTD7).
     public func claimBankedResetReveal(for key: AccountKey, currentCount: Int?) -> Bool {
-        guard acceptsResult(for: key, attachmentGeneration: attachmentGenerations[key, default: 0]) else {
+        guard acceptsResult(for: key, attachmentGeneration: attachmentToken(for: key)) else {
             return false
         }
         guard snapshot(for: key).freshness == .live, !isMergedAway(key) else { return false }
         return bankedResetAcknowledgements?.claimReveal(for: key, currentCount: currentCount) ?? false
     }
 
+    /// Mirror KTD2: the one writer of the mode. Every change bumps the generation.
+    func setOperatingMode(_ mode: UsageStoreOperatingMode) {
+        guard operatingMode != mode else { return }
+        operatingMode = mode
+        modeGeneration &+= 1
+    }
+
+    /// Mirror KTD1: the capability a provider's card shows. While mirroring it is the host's,
+    /// never this Mac's own discovery result.
+    public func displayCapability(for id: ProviderID) -> ProviderCapabilityStatus? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.capabilities[id] }
+        #endif
+        return providerCapabilities[id]
+    }
+
+    /// Mirror KTD7: the host's typed attention for a mirrored account. Nil when not mirroring.
+    public func displayAttention(for key: AccountKey) -> CompanionAttention? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.accountAttention[key] }
+        #endif
+        return nil
+    }
+
+    /// Mirror KTD8: the host's provider-scope capability attention. Nil when not mirroring.
+    public func displayCapabilityAttention(for id: ProviderID) -> CompanionAttention? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.capabilityAttention[id] }
+        #endif
+        return nil
+    }
+
+    /// Mirror KTD7, R14: the host's typed attention for a spend row it reported stale. Nil
+    /// when not mirroring, and for a row dimmed only because the host went quiet.
+    public func displayAPISpendAttention(for id: ProviderID) -> CompanionSpendAttention? {
+        #if os(macOS)
+        if isMirroring { return mirroredState.apiSpendAttention[id] }
+        #endif
+        return nil
+    }
+
     /// An engine row's snapshot, or a visible remembered row's aged last reading (U7).
     public func snapshot(for key: AccountKey) -> UsageSnapshot {
-        snapshots[key] ?? rememberedDisplaySnapshots[key] ?? .pending(for: key.providerID)
+        #if os(macOS)
+        if isMirroring {
+            return mirroredState.snapshots[key] ?? .pending(for: key.providerID)
+        }
+        #endif
+        return snapshots[key] ?? rememberedDisplaySnapshots[key] ?? .pending(for: key.providerID)
     }
 
     /// Primary-account snapshot — the single-account view compact surfaces use.
@@ -1569,7 +1802,11 @@ public final class UsageStore {
             )
         )
         // Read through the observed mirror, so turning the switch off hides the line at once
-        // rather than after the next Antigravity read.
+        // rather than after the next Antigravity read. In Mirror Mode the host Mac already
+        // applied its Colab switch before publishing.
+        #if os(macOS)
+        if isMirroring { return display }
+        #endif
         return showsAntigravityColabCredits ? display : display.withColabComputeUnits(nil)
     }
 
@@ -1591,23 +1828,44 @@ public final class UsageStore {
     }
 
     public func apiSpendSnapshot(for id: ProviderID) -> APISpendSnapshot {
-        apiSpendSnapshots[id] ?? .pending(
+        #if os(macOS)
+        if isMirroring {
+            return mirroredState.apiSpendSnapshots[id]
+                ?? pendingAPISpendSnapshot(id, displayName: mirroredState.apiSpendDisplayNames[id])
+        }
+        #endif
+        return apiSpendSnapshots[id] ?? pendingAPISpendSnapshot(id, displayName: nil)
+    }
+
+    /// A spend row with no reading yet: the given name, else this Mac's, else the raw ID.
+    private func pendingAPISpendSnapshot(_ id: ProviderID, displayName: String?) -> APISpendSnapshot {
+        .pending(
             providerID: id,
-            displayName: apiSpendDisplayNames[id] ?? id.raw,
+            displayName: displayName ?? apiSpendDisplayNames[id] ?? id.raw,
             periodLabel: preferences.apiSpendPeriod.label
         )
     }
 
-    func exportWidgetSnapshot(generatedAt: Date = .now) {
+    func exportWidgetSnapshot(generatedAt: Date? = nil) {
         guard let widgetExporter else { return }
-        widgetExporter.export(widgetSnapshot(widgetsEnabled: preferences.widgetsEnabled, generatedAt: generatedAt))
+        widgetExporter.export(
+            widgetSnapshot(widgetsEnabled: preferences.widgetsEnabled, generatedAt: generatedAt ?? widgetStamp))
+    }
+
+    /// Mirror R12: while mirroring the Mac widget file carries the host's own publish time,
+    /// so the widget's 120-minute dim runs on the host's age even with this app quit.
+    private var widgetStamp: Date {
+        #if os(macOS)
+        if isMirroring, let mirroredContent { return mirroredContent.generatedAt }
+        #endif
+        return .now
     }
 
     /// KTD8 (iPhone parity plan): marks the phone path dirty with a fresh capture. The
     /// publisher coalesces, so calling this on every merge never means a write per merge.
     func exportPhoneSyncSnapshot() {
-        if let phoneSyncExporter {
-            phoneSyncExporter.submit(companionCapture())
+        if let phoneSyncExporter, let capture = publishableCompanionCapture() {
+            phoneSyncExporter.submit(capture)
         }
         #if os(macOS)
         // When iCloud sync is on, `CompanionPhoneSync.onStampedCapture` already forwards the
@@ -1624,6 +1882,7 @@ public final class UsageStore {
     public func flushPhoneSync() async {
         await phoneSyncExporter?.flushNow()
         #if os(macOS)
+        directSyncMirrorManager?.stopObserving()
         await directSyncCoordinator?.shutdown()
         #endif
     }
@@ -1632,19 +1891,47 @@ public final class UsageStore {
     /// five logins. The phone's v4 payload carries every account (`companionCapture`).
     private func widgetSnapshot(widgetsEnabled: Bool, generatedAt: Date) -> WidgetSnapshotEnvelope {
         let primarySnapshots = Dictionary(uniqueKeysWithValues: providerOrder.map { ($0, snapshot(for: $0)) })
+        #if os(macOS)
+        let spendSnapshots = isMirroring ? mirroredState.apiSpendSnapshots : apiSpendSnapshots
+        let names = isMirroring ? displayNames.merging(mirroredState.displayNames) { _, mirrored in mirrored } : displayNames
+        #else
+        let spendSnapshots = apiSpendSnapshots
+        let names = displayNames
+        #endif
+        // Mirror R4: a renewal date typed on this Mac belongs to this Mac's accounts.
+        let renewalDate: (ProviderID) -> Date? = isMirroring
+            ? { _ in nil }
+            : { [preferences] in preferences.renewalDate(for: $0) }
         return WidgetSnapshotProjector.project(
             snapshots: primarySnapshots,
             providerOrder: providerOrder,
-            displayNames: displayNames,
-            renewalDate: { [preferences] in preferences.renewalDate(for: $0) },
+            displayNames: names,
+            renewalDate: renewalDate,
             widgetsEnabled: widgetsEnabled,
             widgetProviderSelection: resolvedWidgetProviderSelection(),
             showsCodexSparkCounters: preferences.showCodexSparkCountersInWidgets,
             antigravityRowVisibility: preferences.antigravityRowVisibility,
-            apiSpendSnapshots: apiSpendSnapshots,
+            apiSpendSnapshots: spendSnapshots,
             apiSpendProviderOrder: apiSpendProviderOrder,
-            generatedAt: generatedAt
+            generatedAt: generatedAt,
+            context: widgetProjectionContext
         )
+    }
+
+    /// Mirror KTD7, R15: while mirroring, each provider's line is its main account's typed
+    /// host attention, or the provider's capability attention when the account has none.
+    private var widgetProjectionContext: WidgetProjectionContext {
+        #if os(macOS)
+        if isMirroring {
+            var attention: [ProviderID: CompanionAttention] = [:]
+            for id in providerOrder {
+                attention[id] = mirroredState.accountAttention[primaryKey(for: id)]
+                    ?? mirroredState.capabilityAttention[id]
+            }
+            return .mirroredWidget(attention: attention)
+        }
+        #endif
+        return .localWidget
     }
 
     func resolvedWidgetProviderSelection() -> [ProviderID] {
@@ -1792,16 +2079,18 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerIsEligible(_ key: AccountKey) -> Bool {
-        guard accounts(for: key.providerID).contains(where: { $0.key == key }),
+        guard runsLocalWork,
+              accounts(for: key.providerID).contains(where: { $0.key == key }),
               !removingAccounts.contains(key),
               let surface = UsageSurface.subscription(for: key.providerID)
         else { return false }
         return enabledSurfaces.contains(surface)
     }
 
-    /// Engine side, following the merge map (KTD8): never a remembered row.
+    /// Engine side, following the merge map (KTD8): never a remembered row. Always this
+    /// Mac's own projection, never the host's (mirror KTD1).
     func schedulerIsPrimary(_ key: AccountKey) -> Bool {
-        displayProjection(for: key.providerID).isEnginePrimary(key)
+        localDisplayProjection(for: key.providerID).isEnginePrimary(key)
     }
 
     func schedulerFreshness(for key: AccountKey) -> Freshness? {
@@ -1820,7 +2109,7 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerAttachmentGeneration(for key: AccountKey) -> UInt64 {
-        attachmentGenerations[key] ?? 0
+        attachmentToken(for: key)
     }
 
     func schedulerBeginCapabilityRefresh(for providers: [any UsageProvider]) -> [ProviderID: UInt64] {
@@ -1865,6 +2154,8 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerUserRunDidChange(_ run: UserRefreshRun) {
+        // Mirror KTD2: an overtaken probe landing while mirroring reopens no local run.
+        guard runsLocalWork else { return }
         refreshRunRetentionTask?.cancel()
         userRefreshRun = run
         recomputeVisibleRefreshWork()
@@ -1886,6 +2177,7 @@ extension UsageStore: AccountProbeSchedulerHost {
     }
 
     func schedulerUserProgressDidChange(total: Int, completed: Int, landed: AccountKey?) {
+        guard runsLocalWork else { return }
         refreshProgress = RefreshProgress(
             total: total,
             completed: completed,

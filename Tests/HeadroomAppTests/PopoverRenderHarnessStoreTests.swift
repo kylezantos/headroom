@@ -38,7 +38,13 @@ struct PopoverRenderHarnessStoreTests {
     /// provider its fixture lists, in registry order (PR #189's two-provider captures).
     @Test(arguments: DemoFixture.MultiAccountScenario.allCases)
     func everyScenarioStoreDrawsEveryFixtureProvider(_ scenario: DemoFixture.MultiAccountScenario) {
-        let listed = Set(DemoFixture.multiFixture(for: scenario).accounts.map(\.providerID))
+        // A mirrored scenario draws its host's providers (none while it waits);
+        // its fixture lists only this Mac's own, unread accounts.
+        let pose = DemoFixture.mirrorPose(for: scenario)
+        let listed = pose.map { pose in
+            pose.endsRevoked ? Set(DemoFixture.multiFixture(for: scenario).accounts.map(\.providerID))
+                : Set(pose.content?.providers.map { ProviderID($0.id) } ?? [])
+        } ?? Set(DemoFixture.multiFixture(for: scenario).accounts.map(\.providerID))
         let expected = DemoFixture.registeredProviderOrder.filter(listed.contains)
         let harness = PopoverRenderHarness.multiStore(for: scenario)
         #expect(harness.providerOrder == expected, "\(scenario) harness")
@@ -47,6 +53,26 @@ struct PopoverRenderHarnessStoreTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let demo = AppComposition.demoMultiAccountStore(scenario: scenario, defaults: defaults)
         #expect(demo.providerOrder == expected, "\(scenario) demo")
+    }
+
+    /// Mirror KTD13: the live demo and the render harness pose every mirrored scenario
+    /// through the seam, in a host process with no mirror manager.
+    @Test(arguments: DemoFixture.MultiAccountScenario.allCases.filter(\.isMirrored))
+    func mirroredScenarioStoresArePosedWithNoManager(_ scenario: DemoFixture.MultiAccountScenario) {
+        #expect(AppComposition.directSyncMirrorManager == nil)
+        let suite = "headroom.render-harness.mirrored.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stores = [
+            PopoverRenderHarness.multiStore(for: scenario),
+            AppComposition.demoMultiAccountStore(scenario: scenario, defaults: defaults),
+        ]
+        for store in stores {
+            #expect(store.directSyncMirrorManager == nil, "\(scenario)")
+            #expect(store.isMirroring == (scenario != .mirroredRevoked), "\(scenario)")
+            #expect((store.mirrorRevocationNotice != nil) == (scenario == .mirroredRevoked), "\(scenario)")
+            #expect(store.isWaitingForMirroredContent == (scenario == .mirroredWaiting), "\(scenario)")
+        }
     }
 
     @Test func bareAndScenarioDemosKeepProviderMovesInMemory() {

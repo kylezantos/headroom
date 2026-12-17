@@ -406,3 +406,75 @@ struct CheckNowCoordinatorTests {
         #expect(await publisher.publishForced(capture(3)) == 4)
     }
 }
+
+#if os(macOS)
+/// Mirror KTD4; AE3, R1, R2: a mirroring Mac answers no phone request. Intake
+/// follows the mode, so neither the iCloud observer, the launch scan nor Direct Sync admits
+/// one, and nothing is probed, published or written as a receipt.
+@MainActor
+@Suite
+struct MirrorModeCheckNowTests {
+    private let phone = "a1a1a1a1-0000-4000-8000-000000000001"
+    private let id = "c0c0c0c0-0000-4000-8000-000000000001"
+
+    private func ledger(_ rig: MirrorSilenceRig) -> CheckNowLedger { CheckNowLedger(defaults: rig.defaults) }
+
+    @Test func aPhoneRequestWhileMirroringRunsNoProbeAndWritesNoKey() async throws {
+        let rig = MirrorSilenceRig()
+        rig.enterMirror()
+        #expect(!rig.store.checkNowSyncEnabled && !rig.store.checkNowICloudSyncEnabled)
+        let coordinator = rig.coordinator()
+        coordinator.start()
+        let key = rig.seedRequest(device: phone, id: id)
+        coordinator.receive(iCloudKeyValueChange(reason: .serverChange, changedKeys: [key]))
+        await rig.settle()
+        #expect(!coordinator.hasPendingWork)
+        #expect(rig.probe.fetchCount == 0)
+        #expect(rig.kvs.operations.isEmpty)
+        #expect(ledger(rig).lastHandled(device: phone) == nil)
+        #expect(ledger(rig).answered.isEmpty)
+    }
+
+    @Test func theLaunchScanWhileMirroringAdmitsNothing() async throws {
+        let rig = MirrorSilenceRig()
+        rig.seedRequest(device: phone, id: id)
+        rig.enterMirror()
+        let coordinator = rig.coordinator()
+        coordinator.start()
+        await rig.settle()
+        #expect(rig.probe.fetchCount == 0)
+        #expect(rig.kvs.operations.isEmpty)
+        #expect(ledger(rig).lastHandled(device: phone) == nil)
+    }
+
+    @Test func aDirectSyncRequestWhileMirroringIsDeclined() async throws {
+        let rig = MirrorSilenceRig()
+        rig.preferences.directSyncEnabled = true
+        rig.enterMirror()
+        let coordinator = rig.coordinator()
+        coordinator.start()
+        let response = coordinator.receiveDirectRequest(DirectSyncCheckNowRequest(
+            requestID: id, deviceID: phone, requestedAt: CompanionWireDate(date: rig.clock.now)!))
+        await rig.settle()
+        #expect(!response.accepted)
+        #expect(rig.probe.fetchCount == 0)
+        #expect(rig.kvs.operations.isEmpty)
+    }
+
+    /// KTD3: a run admitted before entry reaches its finish in mirror mode; the forced publish
+    /// writes nothing, so no host data and no answer reach iCloud.
+    @Test func aCheckNowPublishWhileMirroringWritesNothing() async throws {
+        let rig = MirrorSilenceRig()
+        await rig.store.refreshAll()
+        await rig.settle { rig.kvs.setCount > 0 }
+        rig.kvs.clearLog()
+        rig.enterMirror()
+        await rig.settle { await rig.sync.publisher.isPaused }
+        let generation = await rig.store.checkNowPublish { generation in
+            [try! CompanionAnsweredRequest(requestID: id, outcome: .finished, finishedGeneration: generation)]
+        }
+        #expect(generation == nil)
+        #expect(rig.kvs.operations.isEmpty)
+    }
+}
+#endif

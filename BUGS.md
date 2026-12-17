@@ -4,6 +4,68 @@ Non-blocking items. The earlier OAuth/Keychain-token approach and its U9 spike a
 Anthropic prohibits and blocks third-party subscription-OAuth use, so Claude now reads the
 official `claude` CLI's `/usage` panel instead.
 
+## Mirror mode: unverified on two real Macs, and open items (2026-12-16)
+
+Mirror mode (a second Mac showing a host Mac's usage over Direct Sync, AGENTS.md › Mirror Mode)
+is verified by unit, app-test and headless-render evidence only. What is left:
+
+- **No two-Mac run.** It inherits Direct Sync's unverified status (above). The acceptance run
+  (two Macs over Tailscale; a `macos-vm-qa` VM can stand in for the second): a clean Mac with no
+  CLIs pairs and shows no setup card; a Mac with its own accounts pairs, stops, and gets its
+  accounts and order back with a refresh at once; the host sleeps past the dim threshold and the
+  mirror dims, then goes live on wake; the mirror wakes overnight and shows no expired number
+  before its first fetch; Tailscale off and on with LAN allowed changes the route label and data
+  keeps flowing; the host removes the device and the mirror goes local on next contact and says
+  why; the host turns sharing off and the mirror shows unreachable, stays mirroring and
+  recovers; both Macs on one iCloud account with an iPhone, where the phone keeps the host's data
+  and a phone check-now is answered once, by the host; a pairing link opened with Settings closed
+  asks first and Cancel changes nothing; a quit while mirroring keeps the widgets on the host's
+  readings, dimming on schedule, and the next launch starts no provider CLI (`ps`).
+- **The pairing link is unchecked on a built app.** The `headroom` scheme is declared in
+  `Sources/HeadroomApp/Info.plist` and the built plist carries it, but nobody has opened a link
+  against a built, registered app.
+- **Documented limits, by design.** Mirrored data runs no use-it-up reminders and no banked-reset
+  notices, and mirrored rows have no account management. Each needs state scoped by host identity
+  (the ledgers and account records are keyed by `AccountKey`, and a host's keys collide with this
+  Mac's own).
+- **Two Macs publishing to one iCloud account.** After a mirror exits, both Macs are local and,
+  with "Sync usage to iPhone" on, both publish to the same v4 namespace and overwrite each other.
+  This predates mirror mode (any two Macs with sync on); mirror mode only makes the setup likelier.
+- **Settings switches with no effect while mirroring stay switchable:** provider on/off, the poll
+  interval, and the display switches the host has already resolved (among them the Colab balance
+  and billing day, widget renewal dates and "Use email as account name"). Only "Sync usage to
+  iPhone" is disabled, with no line saying why. The design pass decides whether to disable or hide
+  them.
+- **A host that is itself mirroring shows as unreachable.** It hosts nothing while mirroring, so a
+  Mac paired with it reads "unreachable". Saying why needs a protocol field.
+- **A host provider this Mac does not register would show its raw id as the card title**
+  (`store.displayNames[id] ?? id.raw` in `PopoverView`). Unreachable today: every provider is
+  registered in every build, and the resolver drops provider IDs it does not know.
+- **Mac mirror manager and the phone's Direct Sync manager duplicate the paired-session logic**
+  (stream loop, client-error rules, token restore); a fix to one can miss the other. Extract a
+  shared paired session in Core `Sync/` (review finding #14, deferred: it rewrites the shipped
+  phone manager).
+- **The mirror-mode popover bench measures one pose.** `--bench-ui popover --scenario mirrored`
+  poses a three-account live host; a twenty-account host is unmeasured.
+- **Design and copy questions open for the design pass** (the review page lists them with
+  renders):
+  - The waiting line ("Waiting for your Mac") is unstyled and says "your Mac" where every other
+    mirror string says "your main Mac".
+  - "Couldn’t read usage. Your main Mac will try again." also shows when the host is only asleep
+    and the account has no rows to keep, which promises a retry the host is not making.
+  - The Settings tile prints the host's name twice (the server name, then "Studio Mac
+    unreachable").
+  - The tile's failure line may fall below the fold at the default Settings window height.
+  - The pairing confirmation wording is provisional; its "different address" case cannot tell a
+    second route to the same host from a different Mac.
+  - The tile tells people to open "Pair Device" on the main Mac, the button a phone pairs through.
+  - In Standard, a window with no number ("No current reading") truncates its label to "5-h…".
+  - A card with only a host notice and a last-known meter leaves a tall gap between them, and the
+    meter shows no "Last read" age.
+  - The different-Mac header ("A different Mac answered") names neither the host nor that the
+    last reading is kept.
+  - Compact rows dim when the host is silent but print no age (tooltip only).
+
 ## New SDK warning in Direct Sync address decoding (2026-12-16)
 
 The macOS 27.3 SDK build warns that `String(cString: hostBuffer)` in

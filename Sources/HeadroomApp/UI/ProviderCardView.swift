@@ -115,6 +115,61 @@ func setupSessionOffersStopWaiting(for account: ProviderAccount) -> Bool {
     )
 }
 
+/// Mirror KTD8: a card's one door to local setup sessions. A mirrored card draws the host's
+/// accounts, and a local session that shares an account key (`claude.primary`) is not theirs,
+/// so the bypassed form reads every session as idle and announces nothing. The card and its
+/// account sections read through this from their entry, so the inner reads need no guard.
+@MainActor
+struct CardSetupSessions {
+    let isBypassed: Bool
+
+    func state(for account: ProviderAccount) -> SetupSessionState {
+        isBypassed ? .idle : SetupSessions.state(for: account)
+    }
+
+    func hasActiveHandoff(for account: ProviderAccount) -> Bool {
+        !isBypassed && SetupSessions.hasActiveHandoff(for: account)
+    }
+
+    func isWaiting(for account: ProviderAccount) -> Bool {
+        !isBypassed && SetupSessions.isWaiting(for: account)
+    }
+
+    func waitingPhase(for account: ProviderAccount) -> SetupWaitingPhase? {
+        isBypassed ? nil : SetupSessions.waitingPhase(for: account)
+    }
+
+    func failureMessage(for account: ProviderAccount) -> String? {
+        isBypassed ? nil : SetupSessions.failureMessage(for: account)
+    }
+
+    func mode(for account: ProviderAccount) -> SetupHandoffMode {
+        isBypassed ? .standard : SetupSessions.mode(for: account)
+    }
+
+    func claimConnectedPayoff(for account: ProviderAccount) -> SetupSessionActivity.ConnectedPayoffClaim? {
+        isBypassed ? nil : SetupSessions.claimConnectedPayoff(for: account)
+    }
+
+    func announceFailureIfNeeded(for account: ProviderAccount) {
+        guard !isBypassed else { return }
+        SetupSessions.announceFailureIfNeeded(for: account)
+    }
+
+    func announceCapabilityIfNeeded(_ state: ProviderCapabilityState?, for providerID: ProviderID) {
+        guard !isBypassed else { return }
+        SetupSessions.announceCapabilityIfNeeded(state, for: providerID)
+    }
+
+    func offersStopWaiting(for account: ProviderAccount) -> Bool {
+        setupSessionOffersStopWaiting(state: state(for: account), hasActiveHandoff: hasActiveHandoff(for: account))
+    }
+
+    func needsStandardSection(_ account: ProviderAccount) -> Bool {
+        !isBypassed && compactRowNeedsStandardSection(account)
+    }
+}
+
 @MainActor
 func providerCardStopWaitingAccount(
     entries: [ProviderAccountEntry],
@@ -270,6 +325,31 @@ func providerCardHasTransientStaleState(_ snapshot: UsageSnapshot) -> Bool {
     return !reason.isPermanent
 }
 
+/// What a card says above its accounts about the provider itself.
+enum ProviderCardNotice: Equatable {
+    /// This Mac's capability verdict and its local recovery.
+    case recovery(CapabilityRecoveryPresentation)
+    /// Mirror KTD8: the host's capability attention, as status. No local recovery sits behind it.
+    case hostStatus(String)
+}
+
+/// Mirror KTD8: the host's attention as a status line. Its one action asks the host
+/// to check again through the card's retry, which a mirroring store sends as one host
+/// request; it never starts a local install, sign-in or approval.
+struct HostStatusRow: View {
+    let message: String
+    let accountLabel: String?
+    let retry: () -> Void
+
+    var body: some View {
+        CardRowAction(
+            message: message,
+            accountLabel: accountLabel,
+            primary: .init(label: "Check Now", systemImage: "arrow.clockwise", opensElsewhere: false, perform: retry)
+        )
+    }
+}
+
 /// One provider's card (U7). Renders the explicit states off `snapshot.freshness`:
 /// `.pending` first-run skeleton, `.live`, transient stale (last data kept, marked with
 /// a "Stale" pill), permanent needs-reauth (actionable command), and — for Claude's
@@ -336,6 +416,13 @@ struct ProviderCardView: View {
     var hasReadingOnRecord: (AccountKey) -> Bool = { _ in true }
     /// Antigravity's row switches (KTD1), for the same reason.
     var antigravityRowVisibility: AntigravityRowVisibility = .all
+    /// Mirror KTD8: the accounts are another Mac's. Local setup sessions, local capability
+    /// recovery and local sign-in never appear; the host's state does, as status.
+    var isMirrored: Bool = false
+    /// Mirror KTD7: the host's typed attention for a drawn account. Read only while mirrored.
+    var hostAttention: (AccountKey) -> CompanionAttention? = { _ in nil }
+    /// Mirror KTD8: the host's provider-scope attention, shown in place of capability recovery.
+    var hostCapabilityAttention: CompanionAttention? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsConnectedChip = false
@@ -353,15 +440,16 @@ struct ProviderCardView: View {
         providerCardHasActiveSetupSession(entries: entries)
     }
     private var activeSetupAccount: ProviderAccount? {
-        providerCardStopWaitingAccount(entries: entries)
+        providerCardStopWaitingAccount(entries: entries, offersStopWaiting: sessions.offersStopWaiting(for:))
     }
+    private var sessions: CardSetupSessions { CardSetupSessions(isBypassed: isMirrored) }
     /// R2M1: the card's second animation key. See `providerCardSessionKey`.
     private var sessionKey: SetupSessionState {
-        providerCardSessionKey(SetupSessions.state(for: primaryAccount))
+        providerCardSessionKey(sessions.state(for: primaryAccount))
     }
     var body: some View {
         let _ = BenchCounters.hit("ProviderCardView")
-        let presentation = capabilityPresentation
+        let presentation = notice
         Group {
             if let presentation {
                 capabilityBody(presentation)
@@ -424,7 +512,7 @@ struct ProviderCardView: View {
             evaluateBankedResetReveal()
         }
         .onChange(of: snapshot.bankedResets) { evaluateBankedResetReveal() }
-        .onChange(of: SetupSessions.state(for: primaryAccount)) {
+        .onChange(of: sessions.state(for: primaryAccount)) {
             announceSetupStateIfNeeded()
         }
         .onChange(of: capabilityStatus?.state) {
@@ -432,8 +520,10 @@ struct ProviderCardView: View {
         }
     }
 
-    private var capabilityPresentation: CapabilityRecoveryPresentation? {
-        Self.capabilityPresentation(providerID: providerID, entries: entries, capabilityStatus: capabilityStatus)
+    private var notice: ProviderCardNotice? {
+        Self.notice(
+            providerID: providerID, entries: entries, capabilityStatus: capabilityStatus,
+            isMirrored: isMirrored, hostCapabilityAttention: hostCapabilityAttention)
     }
 
     /// KTD6: the first fragment is the card's header and owns its announcements, so a split
@@ -457,9 +547,13 @@ struct ProviderCardView: View {
         capabilityStatus: ProviderCapabilityStatus?,
         accountLayout: AccountLayout = .standard,
         showsCodexSparkCounters: Bool = false,
-        antigravityRowVisibility: AntigravityRowVisibility = .all
+        antigravityRowVisibility: AntigravityRowVisibility = .all,
+        isMirrored: Bool = false,
+        hostCapabilityAttention: CompanionAttention? = nil
     ) -> [PopoverColumnSlot] {
-        let presentation = capabilityPresentation(providerID: providerID, entries: entries, capabilityStatus: capabilityStatus)
+        let presentation = notice(
+            providerID: providerID, entries: entries, capabilityStatus: capabilityStatus,
+            isMirrored: isMirrored, hostCapabilityAttention: hostCapabilityAttention)
         guard splitsByAccount(entries: entries, presentation: presentation) else {
             return [PopoverColumnSlot(id: wholeCardSlotID(providerID), providerID: providerID)]
         }
@@ -468,7 +562,8 @@ struct ProviderCardView: View {
             && compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                antigravityRowVisibility: antigravityRowVisibility
+                antigravityRowVisibility: antigravityRowVisibility,
+                isMirrored: isMirrored
             ) != nil
         return drawnAccounts(entries: entries, presentation: presentation).enumerated().map { index, entry in
             PopoverColumnSlot(
@@ -486,15 +581,17 @@ struct ProviderCardView: View {
     static func compactColumns(
         entries: [ProviderAccountEntry],
         showsCodexSparkCounters: Bool,
-        antigravityRowVisibility: AntigravityRowVisibility = .all
+        antigravityRowVisibility: AntigravityRowVisibility = .all,
+        isMirrored: Bool = false
     ) -> [WindowKind]? {
+        let sessions = CardSetupSessions(isBypassed: isMirrored)
         let recipes = entries.map { entry in
             CompactAccountRowRecipe(
                 snapshot: entry.snapshot,
                 meterStyle: .default,
                 percentageMode: .remaining,
                 now: Date(),
-                requiresStandardSection: compactRowNeedsStandardSection(entry.account),
+                requiresStandardSection: sessions.needsStandardSection(entry.account),
                 showsCodexSparkCounters: showsCodexSparkCounters,
                 antigravityRowVisibility: antigravityRowVisibility
             )
@@ -504,30 +601,37 @@ struct ProviderCardView: View {
         return widest?.shownWindows.map(\.window.kind) ?? []
     }
 
-    private static func capabilityPresentation(
+    /// Mirror KTD8: a mirrored card's notice is the host's capability attention and nothing
+    /// else; this Mac's capability verdict and its recovery never reach it.
+    static func notice(
         providerID: ProviderID,
         entries: [ProviderAccountEntry],
-        capabilityStatus: ProviderCapabilityStatus?
-    ) -> CapabilityRecoveryPresentation? {
-        capabilityRecoveryPresentation(
+        capabilityStatus: ProviderCapabilityStatus?,
+        isMirrored: Bool = false,
+        hostCapabilityAttention: CompanionAttention? = nil
+    ) -> ProviderCardNotice? {
+        if isMirrored {
+            return MirroredCardRecipe.providerStatus(hostCapabilityAttention).map(ProviderCardNotice.hostStatus)
+        }
+        return capabilityRecoveryPresentation(
             state: capabilityStatus?.state,
             hasActiveSetupSession: providerCardHasActiveSetupSession(entries: entries),
             hasRetainedReading: providerCardHasRetainedReading(entries: entries)
-        )
+        ).map(ProviderCardNotice.recovery)
     }
 
     /// The account sections a multi-account body draws: the capability body leaves out
     /// accounts still waiting on their first reading.
     private static func drawnAccounts(
         entries: [ProviderAccountEntry],
-        presentation: CapabilityRecoveryPresentation?
+        presentation: ProviderCardNotice?
     ) -> [ProviderAccountEntry] {
         presentation == nil ? entries : entries.filter { $0.snapshot.freshness != .pending }
     }
 
     private static func splitsByAccount(
         entries: [ProviderAccountEntry],
-        presentation: CapabilityRecoveryPresentation?
+        presentation: ProviderCardNotice?
     ) -> Bool {
         entries.count > 1 && !drawnAccounts(entries: entries, presentation: presentation).isEmpty
     }
@@ -537,12 +641,12 @@ struct ProviderCardView: View {
 
     private func announceSetupStateIfNeeded() {
         guard announcesAccessibilityEvents, isFirstFragment else { return }
-        SetupSessions.announceFailureIfNeeded(for: primaryAccount)
+        sessions.announceFailureIfNeeded(for: primaryAccount)
     }
 
     private func announceCapabilityStateIfNeeded() {
         guard announcesAccessibilityEvents, isFirstFragment else { return }
-        SetupSessions.announceCapabilityIfNeeded(capabilityStatus?.state, for: providerID)
+        sessions.announceCapabilityIfNeeded(capabilityStatus?.state, for: providerID)
     }
 
     // MARK: - Single account (unchanged pre-multi-account layout)
@@ -552,7 +656,7 @@ struct ProviderCardView: View {
     /// same gap as "Personal" → "Weekly" and *smaller* than meter → meter. So the provider
     /// header and its notice become one group, and the accounts sit a full 26pt boundary
     /// below it — the same account gap `multiAccountBody` uses.
-    private func capabilityBody(_ presentation: CapabilityRecoveryPresentation) -> some View {
+    private func capabilityBody(_ notice: ProviderCardNotice) -> some View {
         let providerAccounts = entries.map(\.account)
         return VStack(alignment: .leading, spacing: 26) {
             if isFirstFragment {
@@ -567,23 +671,28 @@ struct ProviderCardView: View {
                         showsPersistentEmail: false,
                         showsConnectedChip: false
                     )
-                    ProviderCapabilityRecoveryView(
-                        presentation: presentation,
-                        stopWaitingAccount: activeSetupAccount,
-                        onRemoveAccount: activeSetupAccount.flatMap(removeAction(for:)),
-                        onPrimaryAction: {
-                            performRecovery(
-                                presentation.recovery.primaryAction,
-                                for: primaryAccount,
-                                onRetry: onRetryProvider ?? onRetrySetup
-                            )
-                        },
-                        onSecondaryAction: presentation.recovery.secondaryAction.map { action in
-                            {
-                                performRecovery(action, for: primaryAccount, onRetry: onRetryProvider ?? onRetrySetup)
+                    switch notice {
+                    case .recovery(let presentation):
+                        ProviderCapabilityRecoveryView(
+                            presentation: presentation,
+                            stopWaitingAccount: activeSetupAccount,
+                            onRemoveAccount: activeSetupAccount.flatMap(removeAction(for:)),
+                            onPrimaryAction: {
+                                performRecovery(
+                                    presentation.recovery.primaryAction,
+                                    for: primaryAccount,
+                                    onRetry: onRetryProvider ?? onRetrySetup
+                                )
+                            },
+                            onSecondaryAction: presentation.recovery.secondaryAction.map { action in
+                                {
+                                    performRecovery(action, for: primaryAccount, onRetry: onRetryProvider ?? onRetrySetup)
+                                }
                             }
-                        }
-                    )
+                        )
+                    case .hostStatus(let text):
+                        HostStatusRow(message: text, accountLabel: nil, retry: onRetryProvider ?? onRetrySetup)
+                    }
                 }
                 // R9: a split card's header and notice ride its first fragment only.
                 .columnItemHeight(Self.capabilityHeaderID(providerID), report: isMultiAccount ? onMeasureColumnItem : nil)
@@ -591,7 +700,7 @@ struct ProviderCardView: View {
             // CA-F1 (POP-12): only when an account is drawn. The stack was emitted for a card
             // whose accounts were all still pending, so the 26pt gap above it left an empty
             // band at the foot of the recovery card.
-            if isMultiAccount, !Self.drawnAccounts(entries: entries, presentation: presentation).isEmpty {
+            if isMultiAccount, !Self.drawnAccounts(entries: entries, presentation: notice).isEmpty {
                 // T1A: the same 26pt account gap as `multiAccountBody` — one grouping rhythm
                 // whether or not the capability notice is showing.
                 // Compact: the plan models the 4pt row gap, so each Standard section carries
@@ -600,7 +709,7 @@ struct ProviderCardView: View {
                     spacing: isCompact ? CompactAccountRow.rowGap : PopoverCardMetrics.accountGap,
                     report: onMeasureColumnItem
                 ) {
-                    ForEach(inFragment(Self.drawnAccounts(entries: entries, presentation: presentation))) { entry in
+                    ForEach(inFragment(Self.drawnAccounts(entries: entries, presentation: notice))) { entry in
                         accountSection(
                             for: entry,
                             providerAccounts: providerAccounts,
@@ -616,7 +725,8 @@ struct ProviderCardView: View {
                     }
                 }
             } else if !isMultiAccount, !snapshot.windows.isEmpty {
-                bars(for: snapshot, dimmed: true)
+                // Mirror KTD8: a host's live reading under the host's notice stays live.
+                bars(for: snapshot, dimmed: !isMirrored || !isLive)
             }
         }
     }
@@ -669,7 +779,7 @@ struct ProviderCardView: View {
               claudeGuidedSetupOutcome == nil,
               snapshot.codexConnectionAction == nil,
               snapshot.planStatusRecovery != nil || providerSetupOutcome != nil else { return false }
-        return SetupSessions.isWaiting(for: primaryAccount)
+        return sessions.isWaiting(for: primaryAccount)
     }
 
     /// CA-P7 (POP-05): true while a guided waiting card is the body; it then hosts Stop
@@ -680,7 +790,7 @@ struct ProviderCardView: View {
         if claudeSessionOwnedState != nil { return true }
         return claudeGuidedSetupOutcome == nil
             && snapshot.codexConnectionAction != nil
-            && SetupSessions.isWaiting(for: primaryAccount)
+            && sessions.isWaiting(for: primaryAccount)
     }
 
     /// The account Stop Waiting hands a guided waiting card, or nil when the card has none.
@@ -722,13 +832,15 @@ struct ProviderCardView: View {
     }
 
     @ViewBuilder private var singleAccountContent: some View {
-        if let setupState = claudeSessionOwnedState {
+        if isMirrored {
+            mirroredSingleAccountContent
+        } else if let setupState = claudeSessionOwnedState {
             ClaudeWaitingCard(
                 content: claudeWaitingCardContent(
                     state: setupState,
-                    phase: SetupSessions.waitingPhase(for: primaryAccount),
-                    hasActiveHandoff: SetupSessions.hasActiveHandoff(for: primaryAccount),
-                    failureMessage: SetupSessions.failureMessage(for: primaryAccount),
+                    phase: sessions.waitingPhase(for: primaryAccount),
+                    hasActiveHandoff: sessions.hasActiveHandoff(for: primaryAccount),
+                    failureMessage: sessions.failureMessage(for: primaryAccount),
                     failureDetail: setupFailureDetail(for: setupState)
                 ),
                 perform: { action in
@@ -754,10 +866,10 @@ struct ProviderCardView: View {
         } else if let action = snapshot.codexConnectionAction {
             let presentation = providerSetupOutcome?.recoveryPresentation
             VStack(alignment: .leading, spacing: 13) {
-                if SetupSessions.isWaiting(for: primaryAccount) {
+                if sessions.isWaiting(for: primaryAccount) {
                     CodexWaitingCard(
-                        mode: SetupSessions.mode(for: primaryAccount),
-                        phase: SetupSessions.waitingPhase(for: primaryAccount),
+                        mode: sessions.mode(for: primaryAccount),
+                        phase: sessions.waitingPhase(for: primaryAccount),
                         onReopen: { SetupSessions.continueSetup(for: primaryAccount) },
                         stopWaitingAccount: hostedStopWaitingAccount,
                         onRemoveAccount: hostedStopWaitingAccount.flatMap(removeAction(for:)),
@@ -823,7 +935,7 @@ struct ProviderCardView: View {
             // failure keeps the row; a permanent one never reaches here.
             VStack(alignment: .leading, spacing: IdentityRowMetrics.identityToSentenceGap) {
                 accountIdentityRow(for: primaryEntry)
-                if SetupSessions.isWaiting(for: primaryAccount) {
+                if sessions.isWaiting(for: primaryAccount) {
                     CardRowWaitingLine(account: primaryAccount, showsStopWaiting: singleAccountWaitingLineHostsStop,
                                        onRemoveAccount: removeAction(for: primaryAccount))
                 } else {
@@ -837,7 +949,7 @@ struct ProviderCardView: View {
             let presentation = outcome.recoveryPresentation
             VStack(alignment: .leading, spacing: IdentityRowMetrics.identityToSentenceGap) {
                 accountIdentityRow(for: primaryEntry)
-                if SetupSessions.isWaiting(for: primaryAccount) {
+                if sessions.isWaiting(for: primaryAccount) {
                     CardRowWaitingLine(account: primaryAccount, showsStopWaiting: singleAccountWaitingLineHostsStop,
                                        onRemoveAccount: removeAction(for: primaryAccount))
                 } else {
@@ -881,11 +993,43 @@ struct ProviderCardView: View {
         }
     }
 
+    /// Mirror KTD8: the host's account, drawn from the host's state alone. None of the local
+    /// setup shells (Connect, Waiting, guided setup, access recovery) can appear.
+    @ViewBuilder private var mirroredSingleAccountContent: some View {
+        switch mirroredBody(for: primaryEntry) {
+        case .hostStatus(let text, let keepsMeters):
+            VStack(alignment: .leading, spacing: IdentityRowMetrics.identityToSentenceGap) {
+                accountIdentityRow(for: primaryEntry)
+                VStack(alignment: .leading, spacing: tuning.identityToMetersGap) {
+                    HostStatusRow(message: text, accountLabel: primaryAccount.label, retry: onRetrySetup)
+                    if keepsMeters { bars(for: snapshot, dimmed: true) }
+                }
+            }
+        case .pending, .meters:
+            VStack(alignment: .leading, spacing: tuning.identityToMetersGap) {
+                accountIdentityRow(for: primaryEntry)
+                content
+            }
+            .animation(
+                HeadroomMotion.resolved(HeadroomMotion.valueSpring, .movement, reduceMotion: reduceMotion),
+                value: snapshot.freshness
+            )
+        }
+    }
+
+    private func mirroredBody(for entry: ProviderAccountEntry?) -> MirroredAccountBody {
+        MirroredCardRecipe.accountBody(
+            snapshot: entry?.snapshot ?? snapshot,
+            attention: entry.flatMap { hostAttention($0.account.key) },
+            title: entry?.account.label,
+            isRemembered: entry?.isRemembered ?? false)
+    }
+
     @ViewBuilder private func setupFailureNotice(
         for account: ProviderAccount,
         onCheckNow: @escaping () -> Void
     ) -> some View {
-        if let message = SetupSessions.failureMessage(for: account) {
+        if let message = sessions.failureMessage(for: account) {
             // P4C/S2B: the warning keeps the whole line and wraps, with the critical ink
             // carrying the severity now the triangle is gone; "Check Now" drops to the
             // notice's own action row instead of sitting at the end of the sentence.
@@ -917,7 +1061,8 @@ struct ProviderCardView: View {
             ? Self.compactColumns(
                 entries: entries,
                 showsCodexSparkCounters: showsCodexSparkCounters,
-                antigravityRowVisibility: antigravityRowVisibility
+                antigravityRowVisibility: antigravityRowVisibility,
+                isMirrored: isMirrored
             )
             : nil
         let drawn = inFragment(entries)
@@ -980,7 +1125,7 @@ struct ProviderCardView: View {
             meterStyle: meterStyle,
             percentageMode: percentageMode,
             now: now,
-            requiresStandardSection: compactRowNeedsStandardSection(entry.account),
+            requiresStandardSection: sessions.needsStandardSection(entry.account),
             showsCodexSparkCounters: showsCodexSparkCounters,
             antigravityRowVisibility: antigravityRowVisibility,
             isRemembered: entry.isRemembered,
@@ -1070,7 +1215,9 @@ struct ProviderCardView: View {
             onRetry: entry.kind.offersRetry ? { (onRetryAccount ?? { _ in onRetrySetup() })(entry.account) } : {},
             showsMark: showsMark,
             claimBankedResetReveal: claimBankedResetReveal,
-            readLoading: { loadingForAccount(entry.account.key) }
+            readLoading: { loadingForAccount(entry.account.key) },
+            isMirrored: isMirrored,
+            hostAttention: isMirrored ? hostAttention(entry.account.key) : nil
         )
     }
 
@@ -1140,7 +1287,7 @@ struct ProviderCardView: View {
         guard case .live = snapshot.freshness else { return }
         // Per-account, not per-view: a card rebuilt by the meter-style crossfade must not
         // replay a payoff that is already running for this connection.
-        guard let payoffClaim = SetupSessions.claimConnectedPayoff(for: primaryAccount) else { return }
+        guard let payoffClaim = sessions.claimConnectedPayoff(for: primaryAccount) else { return }
         // M8A/S2A: the chip's own transition drops the scale under Reduce Motion, so the
         // driving animation stays a crossfade here — silencing it would take the fade too.
         withAnimation(HeadroomMotion.resolved(HeadroomMotion.valueSpring, .crossfade, reduceMotion: reduceMotion)) {
@@ -1161,7 +1308,7 @@ struct ProviderCardView: View {
     /// update-required refusal that can follow it, which left the card actionless.
     private var claudeSessionOwnedState: SetupSessionState? {
         guard providerID == .claude else { return nil }
-        let state = SetupSessions.state(for: primaryAccount)
+        let state = sessions.state(for: primaryAccount)
         return setupSessionOwnsSurface(for: state) ? state : nil
     }
 

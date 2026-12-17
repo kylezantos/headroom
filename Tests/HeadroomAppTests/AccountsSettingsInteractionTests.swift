@@ -935,6 +935,74 @@ struct AccountsSettingsInteractionTests {
         #expect(!SetupSessions.hasActiveHandoff(for: account))
     }
 
+    /// Mirror KTD8: the store's Stop Waiting on mirror entry is the app's own path, so the
+    /// durable markers go with the session and a relaunch restores no handoff.
+    @Test func mirrorEntryStopWaitingClearsDurableMarkersThroughTheAppPath() throws {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let supportRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-mirror-stop-waiting-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: supportRoot) }
+        let workspace = supportRoot.appendingPathComponent("ClaudeProbe", isDirectory: true)
+        let account = ProviderAccount.builtIn(for: .claude)
+        let marker = AccountStorage.setupCompletionMarker(
+            for: account,
+            builtInClaudeWorkspace: workspace
+        )
+        try AccountStorage.prepareSetupCompletionMarker(marker)
+        SetupSessions.configure(
+            store: fixture.store,
+            claudeExecutableLocator: FixedExecutableLocator(path: "/usr/bin/true"),
+            builtInClaudeWorkspace: workspace
+        )
+        #expect(SetupSessions.hasActiveHandoff(for: account))
+
+        fixture.store.stopOpenSetupHandoffs()
+
+        #expect(!FileManager.default.fileExists(atPath: marker.pendingPath))
+        #expect(!SetupSessions.hasActiveHandoff(for: account))
+        #expect(SetupSessions.state(for: account) == .cancelled)
+
+        SetupSessions.configure(
+            store: fixture.store,
+            claudeExecutableLocator: FixedExecutableLocator(path: "/usr/bin/true"),
+            builtInClaudeWorkspace: workspace
+        )
+        #expect(!SetupSessions.hasActiveHandoff(for: account))
+    }
+
+    /// Review #9 (mirror KTD8): a paired launch enters mirror mode before the coordinator
+    /// exists, so the display order is the host's. A local provider the host does not
+    /// report still has its open handoff restored, then stopped, and its marker cleared.
+    @Test func pairedLaunchStopsALocalHandoffTheHostDoesNotReport() throws {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let supportRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headroom-mirror-launch-handoff-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: supportRoot) }
+        let workspace = supportRoot.appendingPathComponent("ClaudeProbe", isDirectory: true)
+        let account = ProviderAccount.builtIn(for: .claude)
+        let marker = AccountStorage.setupCompletionMarker(
+            for: account,
+            builtInClaudeWorkspace: workspace
+        )
+        try AccountStorage.prepareSetupCompletionMarker(marker)
+        #expect(AccountStorage.setupHandoffIsActive(marker: marker))
+        try #require(DemoFixture.mirrorPose(for: .mirroredWaiting)).apply(to: fixture.store)
+        #expect(fixture.store.isMirroring)
+        #expect(!fixture.store.providerOrder.contains(.claude))
+
+        SetupSessions.configure(
+            store: fixture.store,
+            claudeExecutableLocator: FixedExecutableLocator(path: "/usr/bin/true"),
+            builtInClaudeWorkspace: workspace
+        )
+
+        #expect(SetupSessions.state(for: account) == .cancelled)
+        #expect(!SetupSessions.hasActiveHandoff(for: account))
+        #expect(!AccountStorage.setupHandoffIsActive(marker: marker), "The durable marker is cleared")
+    }
+
     @Test func lateCompletionAfterForceCancelDoesNotRestoreGhostSessionOnRelaunch() throws {
         let fixture = makeFixture()
         defer { fixture.cleanup() }

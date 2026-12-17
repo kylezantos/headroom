@@ -280,6 +280,11 @@ struct AccountSectionView: View {
     var showsMark: Bool = true
     var claimBankedResetReveal: ((AccountKey, Int?) -> Bool)? = nil
     var readLoading: () -> AccountLoadingState = { .init() }
+    /// Mirror KTD8: the account is another Mac's. Its body comes from the host's state alone,
+    /// and local setup sessions read as idle.
+    var isMirrored: Bool = false
+    /// Mirror KTD7: the host's typed attention for this account.
+    var hostAttention: CompanionAttention? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.headroomTuning) private var tuning
@@ -290,6 +295,7 @@ struct AccountSectionView: View {
 
     private var snapshot: UsageSnapshot { entry.snapshot }
     private var account: ProviderAccount { entry.account }
+    private var sessions: CardSetupSessions { CardSetupSessions(isBypassed: isMirrored) }
     /// U8: computed per body from the entry and `now` alone; an engine row does no formatting.
     private var kindPresentation: AccountRowKindPresentation {
         AccountRowKindPresentation(entry: entry, now: now)
@@ -300,7 +306,7 @@ struct AccountSectionView: View {
         // The session is read once per render and handed down. Every scope below wants the
         // same value, and the read stays here inside `body` so the `@Observable` coordinator
         // dependency is still registered.
-        let setupState = SetupSessions.state(for: account)
+        let setupState = sessions.state(for: account)
         // R2M1: what the section's second animation scope keys on. See
         // `providerCardSessionKey` — the raw state's retry counter must not restage anything.
         let sessionKey = providerCardSessionKey(setupState)
@@ -379,10 +385,10 @@ struct AccountSectionView: View {
         .onAppear {
             evaluateConnectedPayoff()
             evaluateBankedResetReveal()
-            SetupSessions.announceFailureIfNeeded(for: account)
+            sessions.announceFailureIfNeeded(for: account)
         }
         .onChange(of: setupState) {
-            SetupSessions.announceFailureIfNeeded(for: account)
+            sessions.announceFailureIfNeeded(for: account)
         }
     }
 
@@ -430,6 +436,41 @@ struct AccountSectionView: View {
         kind: AccountRowKindPresentation
     ) -> some View {
         ZStack(alignment: .topLeading) {
+            if isMirrored {
+                mirroredContent(kind: kind)
+                    .transition(HeadroomMotion.fade(HeadroomMotion.valueSpring, reduceMotion: reduceMotion))
+            } else {
+                localContent(setupState: setupState, kind: kind)
+            }
+        }
+    }
+
+    /// Mirror KTD8: the host's account, drawn from the host's state alone. No sign-in, waiting
+    /// or plan recovery row can appear.
+    @ViewBuilder private func mirroredContent(kind: AccountRowKindPresentation) -> some View {
+        switch MirroredCardRecipe.accountBody(
+            snapshot: snapshot, attention: hostAttention, title: account.label, isRemembered: entry.isRemembered
+        ) {
+        case .pending:
+            accountSkeleton
+        case .meters(let dimmed):
+            VStack(alignment: .leading, spacing: tuning.identityToMetersGap) {
+                UsageLimitSentenceView(snapshot: snapshot, now: now)
+                bars(dimmed: kind.dimsWholeRow || dimmed, kind: kind)
+            }
+        case .hostStatus(let text, let keepsMeters):
+            VStack(alignment: .leading, spacing: 6) {
+                HostStatusRow(message: text, accountLabel: account.label, retry: onRetry)
+                if keepsMeters { bars(dimmed: true) }
+            }
+        }
+    }
+
+    @ViewBuilder private func localContent(
+        setupState: SetupSessionState,
+        kind: AccountRowKindPresentation
+    ) -> some View {
+        Group {
             switch sectionContent {
             case .sessionOwned:
                 // Review #6 (2026-09-19 sign-in review): a reset blanks this row to
@@ -496,7 +537,7 @@ struct AccountSectionView: View {
         // so an untyped row stops being its own third dialect of "sign in".
         let outcome = presentedSetupOutcome(for: reason, providerID: account.providerID)
         let recoveryPresentation = outcome?.recoveryPresentation
-        let failureMessage = SetupSessions.failureMessage(for: account)
+        let failureMessage = sessions.failureMessage(for: account)
         VStack(alignment: .leading, spacing: 6) {
             // R2M1: the four branches here are all session states, and swapping one for
             // another is a body change of exactly the kind `stateContent` already
@@ -554,7 +595,7 @@ struct AccountSectionView: View {
             case .sessionOnly:
                 waitingPhaseRow
             case .tryAgain:
-                if let message = SetupSessions.failureMessage(for: account) {
+                if let message = sessions.failureMessage(for: account) {
                     failureRow(
                         setupState: setupState,
                         message: message,
@@ -594,7 +635,7 @@ struct AccountSectionView: View {
     /// R13: Stop Waiting stays reachable through every session phase. While the waiting line
     /// is on screen it carries the control itself; otherwise the section's own row does.
     private var hostsStopWaiting: Bool {
-        showsStopWaiting && SetupSessions.state(for: account) != .blockedByOpenHandoff
+        showsStopWaiting && sessions.state(for: account) != .blockedByOpenHandoff
     }
 
     /// Whether `stateContent` is drawing `waitingPhaseRow` for this state — the same branch
@@ -683,7 +724,7 @@ struct AccountSectionView: View {
     }
 
     private var isWaitingForSetup: Bool {
-        SetupSessions.isWaiting(for: account)
+        sessions.isWaiting(for: account)
     }
 
     /// KTD12: every Check Now takes the same route as the one the Settings row and the
@@ -745,7 +786,7 @@ struct AccountSectionView: View {
     private func evaluateConnectedPayoff() {
         guard case .live = snapshot.freshness else { return }
         guard !showsConnectedChip else { return }
-        guard let payoffClaim = SetupSessions.claimConnectedPayoff(for: account) else { return }
+        guard let payoffClaim = sessions.claimConnectedPayoff(for: account) else { return }
         // M8A/S2A: as in `ProviderCardView` — the transition owns the scale, so this stays
         // a crossfade and the fade survives Reduce Motion.
         withAnimation(HeadroomMotion.resolved(HeadroomMotion.valueSpring, .crossfade, reduceMotion: reduceMotion)) {

@@ -272,6 +272,8 @@ struct AccountsSettingsTile: View {
     @ViewBuilder private func providerGroup(_ providerID: ProviderID) -> some View {
         // Engine rows drive capacity, the counter, the switch and capability recovery;
         // the list draws the display rows, remembered ones after the engine rows (KTD8).
+        // Mirror R21: this tile is drawn only in local mode (`AccountsPaneContent`), so the
+        // display rows and `providerCapabilities` below are this Mac's own.
         let accounts = store.accounts(for: providerID)
         let rows = store.displayAccounts(for: providerID)
         // CA-M3: what is drawn, the store's rows plus any still draining in their slots.

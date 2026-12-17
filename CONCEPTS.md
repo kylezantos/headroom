@@ -108,3 +108,17 @@ An opt-in private-network channel between Headroom for Mac and Headroom for iOS 
 
 Direct sync streams lossless usage readings and check-now progress straight from the Mac without iCloud, but only while the phone app is open on screen. It writes into a dedicated scoped cache; widgets read that cache and never reach the Mac themselves, so they show what the app last saved.
 
+
+### Mirror mode
+The state of a Mac that shows another Mac's usage over Direct Sync instead of reading its own providers. It is entered by pairing in Settings › Widgets & iPhone › Mirror another Mac and left with Stop Mirroring, or when the host removes the Mac.
+*Avoid:* pure mirror mode, client mode, read-only mode
+
+While mirroring, the Mac runs no provider check, writes nothing to iCloud, hosts no Direct Sync and keeps its own accounts untouched; they come back as they were on exit. Mirrored readings carry no reminders, no banked-reset notices and no account management.
+
+### Host
+The Mac whose usage a mirror shows: the one signed in to the providers. In mirror copy it is "your main Mac".
+*Avoid:* server, source Mac, primary Mac
+
+### Mirror
+A Mac in mirror mode. It shows every provider and account the host reports, dims them by the host's age the way the phone does, and asks the host when Refresh is pressed.
+*Avoid:* client, secondary Mac, travel Mac

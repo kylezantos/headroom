@@ -507,6 +507,13 @@ public actor CompanionPublisher {
     /// Participant calls run in decision order on one chain, so the actor never suspends
     /// mid-decision (a suspension would let a newer flush interleave with an older one).
     private var participantChain: Task<Void, Never>?
+    /// Mirror KTD3: non-nil while a mirroring Mac holds the publisher paused. The fence is a
+    /// generation the facade stamped at pause: anything at or below it was captured before
+    /// the pause and is never written.
+    private var pauseFence: Int64?
+    /// The newest fence a resume released, so a pause or resume that arrives late from an
+    /// earlier mirror session cannot pause or release a later one.
+    private var releasedFence: Int64 = -1
 
     public init(
         store: any iCloudKeyValueSyncing,
@@ -530,11 +537,36 @@ public actor CompanionPublisher {
 
     public var currentDiagnostics: CompanionPublishDiagnostics { diagnostics }
 
+    var isPaused: Bool { pauseFence != nil }
+
+    /// Mirror KTD3: a mirroring Mac writes nothing to iCloud. The pending capture is
+    /// dropped, the timer stops and every write path waits; nothing is swept and no
+    /// "disabled" state is recorded, so the phone keeps this Mac's last content.
+    public func pause(fence: Int64) {
+        guard fence > releasedFence else { return }
+        pauseFence = max(pauseFence ?? fence, fence)
+        pending = nil
+        pendingForced = false
+        timer?.cancel()
+        timer = nil
+    }
+
+    /// Mirror KTD3, KTD10: publishing resumes with the next capture the store hands over,
+    /// which follows the first local refresh. Resuming writes nothing by itself and does not
+    /// restart the heartbeat; a capture that raced ahead of this call is evaluated now.
+    public func resume(fence: Int64) async {
+        releasedFence = max(releasedFence, fence)
+        guard let pauseFence, pauseFence <= fence else { return }
+        self.pauseFence = nil
+        if pending != nil { await evaluate() }
+    }
+
     /// A new capture. Superseded work is dropped: a capture never replaces a newer
     /// pending one, and nothing at or below the last published generation is written.
     public func receive(_ capture: CompanionPublishCapture, forced: Bool = false) async {
         guard capture.generation > lastPublishedGeneration,
-            capture.generation > (pending?.generation ?? -1)
+            capture.generation > (pending?.generation ?? -1),
+            capture.generation > max(pauseFence ?? -1, releasedFence)
         else { return }
         pending = capture
         pendingForced = pendingForced || forced
@@ -551,6 +583,7 @@ public actor CompanionPublisher {
     /// after it (which, being captured later, carries the same answers). Nil when nothing
     /// could be published (sync off, over budget, a failed write).
     public func publishForced(_ capture: CompanionPublishCapture) async -> Int64? {
+        guard !isPaused, capture.generation > releasedFence else { return nil }
         var target = capture
         if let pending, pending.generation > target.generation { target = pending }
         guard target.generation > lastPublishedGeneration else {
@@ -606,6 +639,7 @@ public actor CompanionPublisher {
     // MARK: Decisions
 
     private func republishNow() async {
+        guard !isPaused else { return }
         if pending == nil, let captureProvider, let fresh = await captureProvider(),
             fresh.generation > lastPublishedGeneration
         {
@@ -616,6 +650,7 @@ public actor CompanionPublisher {
     }
 
     private func evaluate() async {
+        guard !isPaused else { return }
         let now = configuration.now()
         if let capture = pending {
             if capture.status == .disabled {
@@ -644,7 +679,7 @@ public actor CompanionPublisher {
             // Heartbeat: nothing dirty for a whole chosen interval. Ask for a fresh capture
             // so the manifest and the v3 mirror move together under a new generatedAt.
             lastAttemptAt = now
-            if let fresh = await captureProvider(), fresh.generation > lastPublishedGeneration {
+            if let fresh = await captureProvider(), !isPaused, fresh.generation > lastPublishedGeneration {
                 if fresh.status == .disabled {
                     pending = fresh
                     await evaluate()
@@ -966,11 +1001,18 @@ public protocol CompanionPhoneSyncing: AnyObject {
     @MainActor func submitForced(
         _ capture: CompanionPublishCapture, answering: (Int64) -> [CompanionAnsweredRequest]
     ) async -> Int64?
+    /// Mirror KTD3: from here until `resume()` nothing is written, the pending capture is
+    /// dropped, and pausing itself writes nothing (never a "disabled" capture).
+    @MainActor func pause()
+    /// Mirror KTD3: publishing resumes with the store's next capture.
+    @MainActor func resume()
 }
 
 extension CompanionPhoneSyncing {
     @MainActor public func bind(captureProvider: @escaping @MainActor @Sendable () -> CompanionPublishCapture?) {}
     @MainActor public func flushNow() async {}
+    @MainActor public func pause() {}
+    @MainActor public func resume() {}
     @MainActor public func submitForced(
         _ capture: CompanionPublishCapture, answering: (Int64) -> [CompanionAnsweredRequest]
     ) async -> Int64? { nil }
@@ -1009,6 +1051,9 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
     @ObservationIgnored public var onForcedStampedCapture: (@MainActor (CompanionPublishCapture) -> Void)?
     @ObservationIgnored private var lastForwardedStatus: CompanionPublishStatus?
     @ObservationIgnored private var captureProvider: (@MainActor @Sendable () -> CompanionPublishCapture?)?
+    /// Mirror KTD3: the fence generation while paused. Checked here on the main actor too, so
+    /// a quit or sleep flush cannot reach the publisher before the pause does.
+    @ObservationIgnored private var pauseFence: Int64?
 
     public init(
         store: any iCloudKeyValueSyncing,
@@ -1034,6 +1079,7 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
     }
 
     public func submit(_ capture: CompanionPublishCapture) {
+        guard pauseFence == nil else { return }
         // While sync stays off, one sweep per launch or transition is enough.
         if capture.status == .disabled, lastForwardedStatus == .disabled { return }
         lastForwardedStatus = capture.status
@@ -1047,6 +1093,7 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
     public func submitForced(
         _ capture: CompanionPublishCapture, answering: (Int64) -> [CompanionAnsweredRequest]
     ) async -> Int64? {
+        guard pauseFence == nil else { return nil }
         lastForwardedStatus = capture.status
         var stamped = stamp(capture)
         stamped.answeredRequests = CompanionAnsweredRequest.terminalHistory(answering(stamped.generation))
@@ -1057,7 +1104,7 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
     public func bind(captureProvider: @escaping @MainActor @Sendable () -> CompanionPublishCapture?) {
         self.captureProvider = captureProvider
         let stamping: @MainActor @Sendable () -> CompanionPublishCapture? = { [weak self] in
-            guard let self, let capture = self.captureProvider?() else { return nil }
+            guard let self, self.pauseFence == nil, let capture = self.captureProvider?() else { return nil }
             self.lastForwardedStatus = capture.status
             return self.stamp(capture)
         }
@@ -1065,7 +1112,21 @@ public final class CompanionPhoneSync: CompanionPhoneSyncing {
     }
 
     public func flushNow() async {
+        guard pauseFence == nil else { return }
         await publisher.flushPending()
+    }
+
+    public func pause() {
+        guard pauseFence == nil else { return }
+        let fence = lineage.nextGeneration()
+        pauseFence = fence
+        Task { [publisher] in await publisher.pause(fence: fence) }
+    }
+
+    public func resume() {
+        guard let fence = pauseFence else { return }
+        pauseFence = nil
+        Task { [publisher] in await publisher.resume(fence: fence) }
     }
 
     public func accountDidChange() {

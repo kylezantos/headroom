@@ -71,7 +71,8 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     `RedirectBlocker`, `AccountStorage` (per-account config homes).
   - `Credentials/` — `CredentialStore` (Codex-only), `CodexAuthReader`, `Redaction`.
   - `Engine/` — `PollingEngine` (wake timer), `LaneSchedule` (pure cadence decisions),
-    `AccountProbeScheduler` (per-lane due queue), `UsageStore` (`@MainActor @Observable`).
+    `AccountProbeScheduler` (per-lane due queue), `UsageStore` (`@MainActor @Observable`), with
+    mirror mode's entry, exit, re-projection and Refresh request in `UsageStoreMirrorMode`.
   - `Settings/` — `Preferences` (UserDefaults), `AccountRegistry` (persisted account
     catalog, capacity-aware; the tested envelope is 20 per provider), `LaunchAtLogin` (SMAppService).
   - `Sync/` — the phone contract both platforms compile: v4 models and codec
@@ -80,7 +81,9 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     the phone half of check-now (`CheckNowProtocol`), demo replay, the phone's menu bar strip
     (`PhoneMenuBarStripModel`), and the shared Direct Sync contract (`DirectSyncModels`,
     `DirectSyncPairingURL`, `TailscaleHostClassification`, `DirectSyncSnapshotCache`, plus
-    `DirectSyncClient` excluded from `HeadroomIOSWidgets`). The Mac-only halves (`CompanionPublisher`, `CheckNowCoordinator`,
+    `DirectSyncClient` and `DirectSyncTokenStore` excluded from `HeadroomIOSWidgets`; the token
+    store file holds `DirectSyncTokenStoring`, the phone's Keychain store and the mirroring Mac's
+    owner-only file store). The Mac-only halves (`CompanionPublisher`, `CheckNowCoordinator`,
     `CompanionAttentionMapping`) live in `Engine/`.
   - `Sharing/` — Mac-only (`#if os(macOS)`) Direct Sync backend modeled on T3 Code's MIT
     sharing stack: `TailscaleCLI`, `DirectSyncEndpointResolver`, `DirectSyncAuthStore`,
@@ -98,7 +101,9 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     route list is untrusted (`DirectSyncPairedProfile.mergedEndpoints`): entries must match their
     kind, a list read over plain HTTP never adds a Tailscale HTTPS route, an empty list changes
     nothing, LAN routes follow the list and a Tailscale kind it leaves out is kept. Direct Sync is off by
-    default and unverified on real devices (BUGS.md).
+    default and unverified on real devices (BUGS.md). Mirror mode's client side lives here too:
+    `MacDirectSyncMirrorManager` (pairing, stream, `MacMirrorConnection`),
+    `CompanionMirrorProjector` (`MirroredUsageState`, `MirroredCardRecipe`) and `MirrorCopy`.
 - `Sources/HeadroomSharedUI` — the popover's stateless components, compiled into the Mac app,
   the iPhone app and both widget extensions: `MeterGauge`, `UsageBarView`, `IdentityRow`,
   `APISpendRow`, `PlanCapsule`, `StatusSentence`, `SkeletonMeter`, `ProviderStyle`, the
@@ -293,6 +298,120 @@ Durable reasoning:
   its once-per-launch rule. When the phone dims, the header slot shows a short "Last update
   <time>" stamp and the full "No update from your Mac since …" sentence sits on its own line
   under the header (CA-I2).
+
+### Mirror Mode (Dec 2026)
+
+A second Mac can show a main Mac's usage without signing in to any provider: Settings › Widgets
+& iPhone › **Mirror another Mac** pairs it over Direct Sync with the Mac that runs the providers.
+That Mac is the **host**; the Mac reading it is the **mirror**. Code comments cite the plan as
+`mirror KTDn` / `mirror Rn`.
+
+- **One mode (mirror KTD1, KTD2).** `UsageStore.operatingMode` is `.local` or `.mirroring`, and
+  `setOperatingMode(_:)` is its only writer: every change bumps `modeGeneration`. One predicate,
+  `runsLocalWork`, guards every place local work executes: `schedulerIsEligible`, `acceptsResult`
+  (a probe's attach token is its account's attach generation plus the mode generation, so a probe
+  in flight finishes and is discarded unmerged; nothing is killed), `refreshAll` and
+  `performRefreshAll` (a caller never joins a full refresh begun under an older generation),
+  `refreshAPISpendOnly`, `refreshAPISpend`, and the engine install in `start()` after its await.
+  Account add, remove, rename and Make Main, remembered rows included, do nothing while mirroring
+  and every `can*` check is false (R21).
+- **Entry** (`enterMirrorMode()`), in order: the mode turns to mirroring; the phone publisher pauses
+  (`CompanionPhoneSyncing.pause()`: the pending capture is dropped behind a generation fence and
+  nothing is written; never a `.disabled` capture, which would write the tombstone and run the
+  sweep, KTD3); Direct Sync hosting is suspended (`DirectSyncCoordinator.isHostingSuspended`,
+  runtime only: the saved "Share over Tailscale" choice is never written, so it applies again on
+  exit and after a relaunch, KTD5); the engine stops; queued user work is withdrawn and Refresh
+  ends; every open sign-in handoff gets Stop Waiting (`stopOpenSetupHandoffs`, KTD8: markers
+  cleared, slot released, the Terminal window left to the user). `checkNowSyncEnabled` and
+  `checkNowICloudSyncEnabled` are false while mirroring, which closes the iCloud observer, the
+  launch scan and Direct Sync check-now requests alike (KTD4). "Sync usage to iPhone" is disabled
+  and `setSyncToIPhoneEnabled` does nothing (R20).
+- **The two lists, while mirroring (KTD1).** `accounts(for:)` is this Mac's own engine list in both
+  modes. The display readers follow the mode: `displayProjection`, `displayAccounts`,
+  `displayPrimaryKey`, `snapshot(for:)`, `providerOrder`, the API spend order and
+  `apiSpendSnapshot(for:)`, `displayCapability(for:)`, `displayAttention(for:)`,
+  `displayCapabilityAttention(for:)`, `displayAPISpendAttention(for:)` and the menu bar. Engine-side
+  readers that follow the display primary read `localDisplayProjection(for:)`. Because
+  `companionCapture` reads the display list, it holds host data while mirroring:
+  `publishableCompanionCapture` (nil while mirroring) is the only capture a publishing path may
+  read (export triggers, heartbeats, the check-now finish, the Direct Sync capture provider).
+  `menuBarUpdatingProviders` is empty, and the widget export carries no renewal date typed on
+  this Mac (R4). Local account state is untouched and reappears as left on exit.
+- **Freshness (KTD6).** The store keeps the host's resolved content (`mirroredContent`) and
+  projects it with `CompanionMirrorProjector.project(_:now:)` into `mirroredState`, applying the
+  phone's `CompanionFreshnessRule` for the app surface with the host's `generatedAt` as the dim
+  clock: past the dim moment a reading's windows read "Last read" at their own observation time,
+  and a window ten minutes past its reset with no newer reading shows no number (R10).
+  Re-projection runs on ingest, popover open, system wake (`AppDelegate.systemDidWake` →
+  `handleSystemWake()`, before the manager reconnects) and at the next transition moment the rule
+  reports (`nextTransition`, one bounded task, no periodic timer). `mirroredState` and the Mac
+  widget file are written only when the projection changed. The connection state never dims a
+  reading. A paired Mac with no host content shows one waiting line
+  (`isWaitingForMirroredContent`, R11) and never a local reading. The Mac widget file is stamped
+  with the host's `generatedAt` (R12), so the Mac widget's existing 120-minute threshold runs on
+  the host's age with the app quit; that threshold is the one place the Mac differs from the
+  phone's rule.
+- **Host state wins on mirrored cards (KTD7, KTD8, R14, R15).** `MirroredUsageState` carries each
+  stale account's `CompanionAttention`, each provider's capability attention and each stale spend
+  row's `CompanionSpendAttention`. Cards and the widget export read those, never a category
+  rebuilt from the wire's message. Mirror copy points at the host through
+  `CompanionAudience.mirroringMac` ("Approve Headroom’s folder on your main Mac",
+  "Couldn’t read usage. Your main Mac will try again."); the phone's strings are unchanged.
+  `MirroredCardRecipe` decides a mirrored account's body, the provider's host status and a spend
+  row's status (a spend row dimmed only by host silence shows its age and no sentence, and no
+  mirrored spend row offers Add Key or Replace Key). `CardSetupSessions(isBypassed:)` is a card's
+  one door to setup sessions and is bypassed for mirrored cards; per-card retry and provider
+  recovery send the host request below.
+- **Refresh (KTD9).** Refresh, per-card retries and provider recovery all run one request on the
+  phone's `CheckNowMachine` (`mirrorRefreshRequest`): its own request ID, the paired host's source
+  ID, finished only once the answering generation is assembled. A second ask joins the pending
+  one, a receipt for any other request is ignored, no reply or a decline ends it, and the
+  45-second ceiling (`mirrorRefreshCeiling`) ends it otherwise. While mirroring the request is
+  the only writer of `isRefreshing`; `recomputeRefreshing` and the scheduler callbacks write
+  nothing. A setup check never asks the host. With no host content yet, Refresh only re-reads.
+- **Pairing (KTD11, R7, R8, R9, R17, R19).** `MacDirectSyncMirrorManager.pair(hostInput:code:)`
+  runs the exchange beside the live stream. A failure throws one `MacMirrorPairingError` and
+  leaves the profile, token and stream as they were. On success with a different host, the
+  previous host's cache, content, pending request and Refresh state go before the new host's
+  first snapshot (`leavePreviousMirroredHost`), then the previous host is told, best effort. A
+  host whose source ID is this Mac's own lineage is refused (`.thisMac`). A token with no stored
+  profile is left alone, never deleted: an unbundled build shares the Application Support token
+  file (`DirectSyncFileTokenStore`) but not the defaults domain. The manager publishes
+  `MacMirrorConnection` through `onConnectionChanged`, once per change with its final value.
+  Another Headroom Mac answering at the host's address is `.differentMac` and stays paired. A 401
+  ends the pairing only on a route that proved the host's identity; an unreachable host never
+  ends mirror mode.
+- **Pairing link (KTD12, R16, R18).** The Mac declares the `headroom` URL scheme in
+  `Sources/HeadroomApp/Info.plist` (only `CFBundleURLTypes`, merged through `INFOPLIST_FILE`;
+  excluded as a source in `project.yml` and `Package.swift`). `application(_:open:)` never pairs:
+  it parks the link in `MirrorPairingConfirmation`, which opens Settings on Widgets & iPhone, and
+  Settings asks first, naming the link's address (the host's name is known only after the
+  exchange, which spends the one-time code) and the current host when already mirroring. Cancel
+  changes nothing. A pasted link's code replaces the code field.
+- **Exit (KTD10, R6).** `exitMirrorMode` is local first: the host's request and content leave
+  every surface at once, the phone publisher resumes (its first write follows the first local
+  merge), hosting follows the saved choice again, Refresh follows local work again, kept local
+  readings read "Last read", then the launch path runs (one full refresh, then the engine). Stop
+  Mirroring (`unpair()`) wipes the pairing and returns the store to local before telling the host,
+  best effort. A revocation takes the same path and sets `mirrorRevocationNotice`, shown with
+  Dismiss in the Mirror another Mac tile (`MirrorCopy.revocationNotice`).
+- **Pose seam and demos (KTD13).** `UsageStore.poseMirror(connection:content:)` enters mirror mode
+  from resolved content and a connection state with no manager, through the same projection,
+  attention and widget paths real content takes; a store bound to a manager ignores it. Demos,
+  the render harness, the bench and tests use it (`DemoFixture.mirrorPose(for:now:)` builds the
+  host content the way a host does); a real launch reaches mirror mode only through
+  `bindDirectSyncMirror`. The manager does not exist under `--demo`, the harnesses or the XCTest
+  host (`AppComposition.usesInertPhoneSync`), so nothing pairs, connects or reads the token file.
+- **Parity and limits.** Mirror mode applies to every provider and every account the host
+  reports, remembered rows included; the host decides which providers exist (R22). Mirrored data
+  carries no use-it-up reminders, no banked-reset notices and no account management. Each would
+  need state scoped by host identity: the reminder ledgers, the banked baseline and the account
+  records are keyed by `AccountKey`, and a host's keys collide with this Mac's own. The
+  Notifications pane says reminders do not run from mirrored data; the Accounts and API Spend
+  panes show one "Mirroring another Mac" tile in place of their own. The mirror's own appearance, account
+  layout and menu-bar settings apply, its saved pill and widget selections are kept and never
+  rewritten, and the host's display block is ignored. A mirror hosts nothing, so chains cannot
+  form. Unverified on two real Macs (BUGS.md).
 
 ### Multi-account (Jul 2026)
 
@@ -511,9 +630,10 @@ swift run Headroom --probe-opencode [--opencode-home <dir>] [--opencode-executab
 Headroom.app/Contents/MacOS/Headroom --dump-phone-sync  # what the Mac published for the phone: key names, sizes, ladder level (signed bundle only; `swift run` has no KVS entitlement)
 swift run Headroom --render-widgets <dir> [--widget-style <id>] [--widget-fixture <name>] [--widget-quick] [--widget-transparent]  # headless widget-style renders + overflow sweep; --widget-transparent renders on transparent backgrounds at 4× for compositing
 swift run Headroom --render-popover <dir> --loading-only  # pinned, offscreen loading checkpoints; native acceptance remains separate
-swift run Headroom --render-popover <dir> [--render-scenario <name>] [--account-layout standard|compact]  # one scenario (light + dark) at the popover's real column width; `--render-scenario remembered` poses remembered rows, `--render-scenario merged` the one-row merge
-swift run Headroom --demo [loading|multi-2|multi-3|multi-5|multi-7|multi-20|multi-mixed|spend-states|spend-retained|banked-resets|five-providers|six-providers|copilot-no-reading|opencode-no-go|opencode-update|opencode-limited|remembered|merged]  # fixture data; loading exercises delayed probes/spend and inert setup; multi-20 is the tested envelope; six-providers is the every-provider demo and now carries all seven providers, Antigravity included, in registry order with Antigravity directly above Copilot (five-providers stays Claude, Codex, Grok, Cursor and Copilot); opencode-no-go, opencode-update and opencode-limited pose the no-Go card, the update-required state and a limited monthly window; remembered shows a live default plus a dimmed and a fully reset remembered row for Claude and Codex, from an in-memory record store; merged shows the default login and the extra that reads the same account as one live row, beside a dimmed remembered row (mock scenario B)
-swift build -c release -Xswiftc -DHEADROOM_BENCH && .build/release/Headroom --bench-ui <popover|scroll|drag|settings|switch|counts|scene|all> [--scenario single|multi3|multi5|multi7|multi20] [--account-layout standard|compact] [--meter-style <format>.<shape>.<fill>] [--pane <pane>] [--runs n] [--json <path>]  # offscreen perf bench: main-thread CPU, frame-by-frame probes, body counts
+swift run Headroom --render-popover <dir> [--render-scenario <name>] [--account-layout standard|compact]  # one scenario (light + dark) at the popover's real column width; `--render-scenario remembered` poses remembered rows, `--render-scenario merged` the one-row merge, `--render-scenario mirrored…` each mirror-mode state (names as in --demo)
+swift run Headroom --render-popover <dir> --mirrored-only  # every mirrored scenario in both layouts and appearances, the Mirror another Mac tile's states and the pairing confirmation's copy (JSON): the design-pass sweep
+swift run Headroom --demo [loading|multi-2|multi-3|multi-5|multi-7|multi-20|multi-mixed|spend-states|spend-retained|banked-resets|five-providers|six-providers|copilot-no-reading|opencode-no-go|opencode-update|opencode-limited|remembered|merged|mirrored|mirrored-dimmed|mirrored-past-reset|mirrored-waiting|mirrored-unreachable|mirrored-revoked|mirrored-attention|mirrored-different-mac]  # fixture data; loading exercises delayed probes/spend and inert setup; multi-20 is the tested envelope; six-providers is the every-provider demo and now carries all seven providers, Antigravity included, in registry order with Antigravity directly above Copilot (five-providers stays Claude, Codex, Grok, Cursor and Copilot); opencode-no-go, opencode-update and opencode-limited pose the no-Go card, the update-required state and a limited monthly window; remembered shows a live default plus a dimmed and a fully reset remembered row for Claude and Codex, from an in-memory record store; merged shows the default login and the extra that reads the same account as one live row, beside a dimmed remembered row (mock scenario B); the mirrored poses enter mirror mode through `poseMirror` with no manager (a host "Studio Mac" over Tailscale: live, silent 40 min, a 5-hour reset passed, waiting for first content, offline but fresh, revoked, host attention, a different Mac answering), beside this Mac's own untouched Claude and Codex accounts
+swift build -c release -Xswiftc -DHEADROOM_BENCH && .build/release/Headroom --bench-ui <popover|scroll|drag|settings|switch|counts|scene|all> [--scenario single|multi3|multi5|multi7|multi20|mirrored] [--account-layout standard|compact] [--meter-style <format>.<shape>.<fill>] [--pane <pane>] [--runs n] [--json <path>]  # offscreen perf bench: main-thread CPU, frame-by-frame probes, body counts
 # Release builds only. Without -DHEADROOM_BENCH the body counters and the Settings pane seam compile to nothing: timings still run, counts and pane switches don't. Scripts/bench-trace-summary.py slices a Time Profiler trace by its signposts.
 ./Scripts/build-app.sh             # → Headroom.app (LSUIElement), then: open Headroom.app
 Scripts/dialkit.sh [scenario]      # live-tune the popover with DialKit: inspector + demo with a pinned popover (HEADROOM_DIALKIT=1; values in HeadroomSharedUI/HeadroomTuning.swift, defaults = shipped literals)
@@ -544,8 +664,9 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   scope, over Reduce Motion or accessibility polish. Reviews should report such gaps at low
   priority rather than as blockers.
 - **Both iOS targets include Core by whole folder**: `Models/`, `Notifications/`,
-  `Settings/` (except `LaunchAtLogin.swift`), `Sync/` (`DirectSyncClient.swift` excluded from
-  `HeadroomIOSWidgets` so the widget extension performs zero networking), and `Widgets/` (except
+  `Settings/` (except `LaunchAtLogin.swift`), `Sync/` (`DirectSyncClient.swift` and
+  `DirectSyncTokenStore.swift` excluded from `HeadroomIOSWidgets` so the widget extension performs
+  zero networking and holds no pairing token), and `Widgets/` (except
   `WidgetSnapshotProjector.swift`). Files in those folders reference only types in the
   same five folders; Mac-only logic belongs in `Engine/`, `Sharing/`, `Providers/`, `Credentials/`
   or the Mac app. Do not replace this with a hand-picked file list (KTD4, iOS parity plan).
@@ -722,6 +843,13 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   reloads its timelines; every merge, extras included, marks the phone path dirty
   (`exportPhoneSyncSnapshot()`), and an extra's merge never reloads Mac WidgetKit timelines. A
   full refresh exports once at its end. The publisher coalesces, so this is never a write per merge.
+- **A new store reader chooses its list; a new publishing path reads
+  `publishableCompanionCapture` (mirror KTD1, KTD3).** Anything that decides what to probe, set up
+  or manage reads the engine list (`accounts(for:)`, always local); anything that draws reads the
+  display list, which is the host's while mirroring. Pairing a local `accounts(for:)` with
+  `snapshot(for:)` draws the host's reading under a local row. A path that writes to iCloud or
+  serves Direct Sync must read `publishableCompanionCapture`, never `companionCapture` (which holds
+  host data while mirroring), and must treat nil as "write nothing", never as "sync disabled".
 - **Every `UsageStore` change the phone can see must call `exportPhoneSyncSnapshot()`.** Account
   add/rename/remove/Make Main, the display setters, `reschedulePolling`, widget selection, the
   Spark, provider and reminder switches and "Use email as account name" all do; nothing calls it for you. `PhoneExportTriggerTests`

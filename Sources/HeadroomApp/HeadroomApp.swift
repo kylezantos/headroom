@@ -709,6 +709,7 @@ struct HeadroomApp: App {
         _store = State(initialValue: store)
         _appearancePreference = State(initialValue: preferences.appearancePreference)
         _systemIsDark = State(initialValue: SystemAppearance.isDark())
+        AppDelegate.systemDidWake = { store.handleSystemWake() }
         AppDelegate.startUsageStore = {
             if demoController?.loading == true { demoController?.start() }
             else {
@@ -789,6 +790,8 @@ struct HeadroomApp: App {
                 .preferredColorScheme(resolvedScheme)
                 .task { await store.start() }
                 .task { PopoverTuningModel.shared.showPinnedPopover(store: store) }
+                // Mirror KTD12: a parked pairing link opens Settings. Reads no state here.
+                .task { MirrorPairingConfirmation.shared.installSettingsOpener { openSettings() } }
                 // Attach to the status item's own window once the scene exists (L1A). The menu
                 // bar's appearance is not the process appearance: a light system appearance over
                 // a dark wallpaper still gets a dark menu bar, which is exactly the case the old
@@ -1002,10 +1005,14 @@ enum SystemAppearance {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var startUsageStore: (() -> Void)?
+    /// Mirror KTD6: the store hears the system wake first, so mirrored readings age before
+    /// the mirror reconnects.
+    static var systemDidWake: (() -> Void)?
     static var stopDemo: (@MainActor () async -> Void)?
     /// KTD8: pending phone writes flush before the app quits.
     static var flushPhoneSync: (@MainActor () async -> Void)?
     private var terminationTask: Task<Void, Never>?
+    private var wakeObserver: (any NSObjectProtocol)?
     /// Set from `HeadroomApp.init()`; applied here once `NSApp` exists (`.some(nil)` means
     /// "System" — leave `NSApp.appearance` at its default so it tracks the OS).
     static var startupAppearance: NSAppearance??
@@ -1021,7 +1028,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case let .some(appearance) = Self.startupAppearance {
             NSApp.appearance = appearance
         }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                AppDelegate.systemDidWake?()
+            }
+        }
         Self.startUsageStore?()
+    }
+
+    /// Mirror KTD12: a pairing link never pairs from here. It parks for Settings to confirm.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MirrorPairingConfirmation.shared.receive(urls)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -1233,12 +1254,19 @@ enum AppComposition {
             }
             directSync.bind(
                 captureProvider: { [weak store] in
-                    store?.companionCapture(enabled: true)
+                    store?.publishableCompanionCapture(enabled: true)
                 },
                 checkNowHandler: { request in
                     CompanionSyncObservers.checkNow?.receiveDirectRequest(request)
                         ?? DirectSyncCheckNowResponse(accepted: false, receipt: nil)
                 })
+        }
+        if let mirror = directSyncMirrorManager {
+            store.bindDirectSyncMirror(mirror)
+        }
+        // Mirror KTD5: a paired launch entered mirror mode in the bind above, which suspends
+        // hosting, so this starts nothing then and a later exit starts the server.
+        if let directSync = directSyncCoordinator {
             Task { await directSync.startIfEnabled() }
         }
         return store
@@ -1360,7 +1388,7 @@ enum AppComposition {
         let providers: [any UsageProvider]
         if scenario == .loading, let controller { providers = fixture.accounts.map { controller.provider(for: $0) } }
         else { providers = fixture.providers }
-        return UsageStore(
+        let store = UsageStore(
             providers: providers,
             apiSpendProviders: spendProviders,
             preferences: prefs,
@@ -1376,6 +1404,10 @@ enum AppComposition {
             bankedResetAcknowledgements: BankedResetAcknowledgements(defaults: prefsDefaults),
             now: { [clock = controller?.clock] in clock?.now() ?? Date() }
         )
+        // Mirror KTD13: a mirrored scenario poses mirror mode through the store's seam.
+        // A demo launch has no mirror manager, so nothing pairs, connects or is read locally.
+        DemoFixture.mirrorPose(for: scenario)?.apply(to: store)
+        return store
     }
 
     /// The spend rows a live preview scenario poses. Every other scenario keeps the two
@@ -1768,6 +1800,10 @@ enum AppComposition {
     /// as `companionPhoneSync` (P0-6). Inert under `--demo`, harnesses, and XCTest host.
     @MainActor static let directSyncCoordinator: DirectSyncCoordinator? = makeDirectSyncCoordinator()
 
+    /// The mirror mode client: pairs with and streams from a host Mac over Direct Sync.
+    /// Inert under `--demo`, harnesses, and XCTest host.
+    @MainActor static let directSyncMirrorManager: MacDirectSyncMirrorManager? = makeDirectSyncMirrorManager()
+
     @MainActor private static func makeDirectSyncCoordinator() -> DirectSyncCoordinator? {
         guard !usesInertPhoneSync() else { return nil }
         let lineage = companionPhoneSync?.lineage ?? CompanionLineage(defaults: launchDefaults)
@@ -1775,6 +1811,16 @@ enum AppComposition {
             preferences: launchPreferences,
             lineage: lineage,
             macAppVersion: macAppVersion)
+    }
+
+    @MainActor private static func makeDirectSyncMirrorManager() -> MacDirectSyncMirrorManager? {
+        guard !usesInertPhoneSync() else { return nil }
+        // Mirror R8: the lineage this Mac publishes and hosts under, read without creating one
+        // (a Mac that never shared cannot be the host a link points at).
+        let ownLineage = CompanionLineage(defaults: launchDefaults)
+        return MacDirectSyncMirrorManager(
+            defaults: launchDefaults,
+            ownSourceID: { ownLineage.hasLineage ? ownLineage.sourceID : nil })
     }
 
     /// U16 (KTD19) adds the CloudKit reminder poster here. It implements

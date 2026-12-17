@@ -15,6 +15,19 @@ extension UsageStore {
         companionCapture(enabled: syncToIPhoneEnabled)
     }
 
+    /// Mirror KTD3: the capture every publishing path reads (export triggers, heartbeats,
+    /// check-now finish, Direct Sync). Nil while mirroring: the display list then holds the
+    /// host's content, which must never be published as this Mac's, and a nil capture is
+    /// never the "disabled" one that writes the tombstone and runs the sweep.
+    public func publishableCompanionCapture(enabled: Bool) -> CompanionPublishCapture? {
+        guard runsLocalWork else { return nil }
+        return companionCapture(enabled: enabled)
+    }
+
+    func publishableCompanionCapture() -> CompanionPublishCapture? {
+        publishableCompanionCapture(enabled: syncToIPhoneEnabled)
+    }
+
     public func companionCapture(enabled: Bool) -> CompanionPublishCapture {
         let stamp = CompanionWireDate(date: now()) ?? CompanionWireDate(epochSeconds: 0)!
         let chosen = max(1, Int(schedulerChosenInterval.rounded()))

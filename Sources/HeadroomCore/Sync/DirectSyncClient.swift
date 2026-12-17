@@ -20,6 +20,7 @@ public enum DirectSyncClientError: Error, Equatable, Sendable {
     case localNetworkDenied
     case unreachable(String)
 
+    /// The phone's wording. A mirroring Mac's is `MirrorCopy.clientError(_:)`.
     public var userMessage: String {
         switch self {
         case .invalidURL:

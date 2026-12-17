@@ -14,6 +14,12 @@ public enum DirectSyncProtocol {
     public static let deepLinkScheme = "headroom"
     public static let deepLinkPairHost = "pair"
     public static let deepLinkPairingURLParam = "pairingUrl"
+
+    /// The port Settings offers when Tailscale Serve's port is taken: 48713 off the default
+    /// 443, otherwise the next port. 65535 wraps to 0, which `Preferences` reads back as 443.
+    public static func fallbackTailscaleServePort(after port: UInt16) -> UInt16 {
+        port == defaultTailscaleServePort ? 48713 : port &+ 1
+    }
 }
 
 /// How an advertised Mac endpoint reaches the phone, ordered by preference.

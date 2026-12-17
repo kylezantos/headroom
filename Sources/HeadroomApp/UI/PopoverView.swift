@@ -186,10 +186,12 @@ struct PopoverView: View {
                 ProviderCardView.columnSlots(
                     providerID: id,
                     entries: entriesByProvider[id] ?? [],
-                    capabilityStatus: store.providerCapabilities[id],
+                    capabilityStatus: store.displayCapability(for: id),
                     accountLayout: store.accountLayout,
                     showsCodexSparkCounters: store.showCodexSparkCountersInApp,
-                    antigravityRowVisibility: store.antigravityRowVisibility
+                    antigravityRowVisibility: store.antigravityRowVisibility,
+                    isMirrored: store.isMirroring,
+                    hostCapabilityAttention: store.displayCapabilityAttention(for: id)
                 )
             } + (store.apiSpendProviderOrder.isEmpty ? [] : [PopoverColumnSlot.spend]) }
             let sourceOrder = baseProviderOrder
@@ -243,7 +245,9 @@ struct PopoverView: View {
                     (entriesByProvider[id] ?? []).map(\.snapshot.freshness)
                 },
                 sessions: displayedProviderOrder.flatMap { id in
-                    (accountsByVisibleProvider[id] ?? []).map { providerCardSessionKey(SetupSessions.state(for: $0)) }
+                    (accountsByVisibleProvider[id] ?? []).map {
+                        providerCardSessionKey(CardSetupSessions(isBypassed: store.isMirroring).state(for: $0))
+                    }
                 },
                 // A live poll can add or age out a meter row with freshness unchanged.
                 rows: displayedProviderOrder.flatMap { id in
@@ -267,6 +271,9 @@ struct PopoverView: View {
                     // CS1: the list below no longer clips itself, so the header and footer sit
                     // above it and a card scrolled out of view can never take their clicks.
                     .zIndex(1)
+                if store.isMirroring {
+                    MirrorWaitingLine(store: store)
+                }
                 // Cards scroll once many accounts push past a comfortable popover
                 // height; below the cap the height tracks the measured stack, so the
                 // common case is untouched. Header and footer stay pinned.
@@ -499,7 +506,7 @@ struct PopoverView: View {
                 providerID: id,
                 displayName: store.displayNames[id] ?? id.raw,
                 entries: entries,
-                capabilityStatus: store.providerCapabilities[id],
+                capabilityStatus: store.displayCapability(for: id),
                 percentageMode: store.usagePercentageMode,
                 meterStyle: store.meterStyle,
                 anyProviderMultiAccount: anyProviderMultiAccount,
@@ -528,11 +535,14 @@ struct PopoverView: View {
                 // CA-P14: Stop Waiting on a never-signed-in extra can remove the account it
                 // made. The card offers it only where `UsageStore.stopWaitingRemovesAccount`
                 // holds; the removal is the one Settings runs.
-                onRemoveAccount: { account in
+                onRemoveAccount: store.isMirroring ? nil : { account in
                     Task { await AccountsSettingsInteractions.stopWaitingAndRemove(account, from: store) }
                 },
                 hasReadingOnRecord: { store.hasReadingOnRecord($0) },
-                antigravityRowVisibility: store.antigravityRowVisibility
+                antigravityRowVisibility: store.antigravityRowVisibility,
+                isMirrored: store.isMirroring,
+                hostAttention: { store.displayAttention(for: $0) },
+                hostCapabilityAttention: store.displayCapabilityAttention(for: id)
             )
             .id(meterRecipeKey)
             .transition(.opacity)
@@ -754,21 +764,26 @@ struct PopoverView: View {
         }
     }
 
-    /// The header now speaks only when a setup card needs the user; the freshness stamp lives
-    /// in the footer beside Refresh (Sep 2026). A setup phrase and a waiting clock are
-    /// different lines, so `.id(status.kind)` replaces the view and the outer `.crossfade`
-    /// scope dissolves it. The ZStack keeps both copies in one slot mid-crossfade so the
-    /// header doesn't relayout under them.
+    /// The header now speaks only when a setup card needs the user, or when mirroring another
+    /// Mac over Tailscale; the freshness stamp lives in the footer beside Refresh (Sep 2026).
+    @ViewBuilder
     private func headerStatusSlot(now: Date, baselineOffset: CGFloat) -> some View {
-        HeaderSetupStatusSlot(
-            input: statusInput(now: now),
-            setupProviderID: headerSetupProviderID,
-            scroll: scroll
-        ) { status in
-            statusSlotContent(status)
-        }
-        .alignmentGuide(.firstTextBaseline) { d in
-            d[.firstTextBaseline] + baselineOffset
+        if store.isMirroring {
+            MirrorHeaderStatus(store: store)
+                .alignmentGuide(.firstTextBaseline) { d in
+                    d[.firstTextBaseline] + baselineOffset
+                }
+        } else {
+            HeaderSetupStatusSlot(
+                input: statusInput(now: now),
+                setupProviderID: headerSetupProviderID,
+                scroll: scroll
+            ) { status in
+                statusSlotContent(status)
+            }
+            .alignmentGuide(.firstTextBaseline) { d in
+                d[.firstTextBaseline] + baselineOffset
+            }
         }
     }
 
@@ -902,7 +917,7 @@ struct PopoverView: View {
     }
 
     private var claudeGuidedSetupOutcome: ProviderSetupOutcome? {
-        guard store.providerOrder.contains(.claude),
+        guard !store.isMirroring, store.providerOrder.contains(.claude),
               case .stale(let reason) = store.appDisplaySnapshot(for: .claude).freshness else { return nil }
         switch reason.providerSetupOutcome {
         case .claudeLoginRequired, .claudeTrustRequired:
@@ -915,13 +930,45 @@ struct PopoverView: View {
     /// PA10: the header reads the *same* action enum the Codex card below it reads, instead
     /// of collapsing four states into "does Codex need connecting".
     private var codexConnectionAction: CodexConnectionAction? {
-        guard store.providerOrder.contains(.codex) else { return nil }
+        guard !store.isMirroring, store.providerOrder.contains(.codex) else { return nil }
         return store.appDisplaySnapshot(for: .codex).codexConnectionAction
     }
 
     private func footer(now: Date) -> some View {
         let freshness = PopoverHeaderStatusResolver.freshness(statusInput(now: now))
         return RefreshFooter(store: store, freshness: freshness)
+    }
+}
+
+/// The mirrored host's connection line in the header. A leaf, so a reachability change
+/// redraws only it, never `PopoverView.body`.
+private struct MirrorHeaderStatus: View {
+    let store: UsageStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text(MirrorCopy.connectionState(store.mirroredConnectionState, hostName: store.mirroredMacName))
+            .font(.system(size: 11))
+            .foregroundStyle(ProviderStyle.shellStatusInk(scheme: colorScheme))
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+}
+
+/// Mirror R11: a paired Mac with no host content yet says it is waiting, once, in place of
+/// cards. A leaf, so only it reads the mirrored state's waiting flag (plan risk: popover cost).
+/// Unstyled beyond the status ink; the design pass owns its look.
+private struct MirrorWaitingLine: View {
+    let store: UsageStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if store.isWaitingForMirroredContent {
+            Text(CompanionFreshnessCopy.waitingForMac)
+                .font(.system(size: 11))
+                .foregroundStyle(ProviderStyle.shellStatusInk(scheme: colorScheme))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -980,12 +1027,14 @@ private struct RefreshFooter: View {
                 // stop out-shouting the data. Resting container kept; only size and weight move.
                 // Footer size (Kyle, 2026-11-24: "a touch too small"): back to the regular
                 // control size at 12pt, one step up from CA-P6, still medium weight.
+                let refreshEnabled = store.isMirroring ? !store.isRefreshing : recipe.isEnabled
                 Button { store.refreshNow() } label: {
-                    Text("Refresh").opacity(recipe.isEnabled ? 1 : 0)
+                    Text(store.isMirroring && store.isRefreshing ? "Refreshing…" : "Refresh")
+                        .opacity(store.isMirroring || recipe.isEnabled ? 1 : 0)
                 }
-                .disabled(!recipe.isEnabled)
+                .disabled(!refreshEnabled)
                 .overlay {
-                    if !recipe.isEnabled {
+                    if !store.isMirroring && !recipe.isEnabled {
                         ZStack {
                             HalftonePillRow(pills: recipe.pills)
                                 // KTD19: changing to an unrequested main crossfades uniformly;
@@ -1000,14 +1049,14 @@ private struct RefreshFooter: View {
                     }
                 }
                 .animation(HeadroomMotion.resolved(HeadroomMotion.settle, .crossfade,
-                            reduceMotion: reduceMotion), value: recipe.isEnabled)
+                            reduceMotion: reduceMotion), value: refreshEnabled)
                 // R2M8: ⌘R follows the work, never a click-specific animation. R5 keeps
                 // it enabled during setup-only checks; KTD9 disables through spend and hold.
                 .keyboardShortcut("r", modifiers: .command)
                 // CA-F1 (UX-05): the shortcut was invisible. The tooltip names the binding that
                 // already exists; no new key is bound.
                 .help(PopoverShortcutHelp.refresh)
-                .accessibilityLabel(recipe.isEnabled ? "Refresh" : "Refreshing usage")
+                .accessibilityLabel(refreshEnabled ? "Refresh" : "Refreshing usage")
                 ZStack(alignment: .leading) {
                     if let receipt {
                         receiptLine(receipt)

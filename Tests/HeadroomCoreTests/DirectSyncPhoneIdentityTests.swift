@@ -213,7 +213,7 @@ private struct PairedMac {
 /// A loopback HTTP host that answers the environment request with a scripted `sourceID`
 /// sequence (the last repeats) and every other request with a Headroom-style 401, or forwards
 /// other requests to `forwardTo`. Records each request's path and whether it carried a token.
-private final class StubHost: @unchecked Sendable { // guarded by `lock`
+final class StubHost: @unchecked Sendable { // guarded by `lock`
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "DirectSyncPhoneIdentityTests.stub")
     private var listener: NWListener?
@@ -345,7 +345,7 @@ private final class StubHost: @unchecked Sendable { // guarded by `lock`
     }
 }
 
-private final class ResumeOnce: @unchecked Sendable { // guarded by `lock`
+final class ResumeOnce: @unchecked Sendable { // guarded by `lock`
     private let lock = NSLock()
     private var done = false
     func claim() -> Bool {

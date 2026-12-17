@@ -384,7 +384,7 @@ enum UIBenchHarness {
             case .multi3: .multiThree
             case .multi5: .multiFive
             case .multi7: .multiSeven
-            case .single, .multi20: preconditionFailure("handled by their own cases")
+            case .single, .multi20, .mirrored: preconditionFailure("handled by their own cases")
             }
             let fixture = DemoFixture.multiFixture(for: demoScenario)
             providers = fixture.providers
@@ -414,6 +414,10 @@ enum UIBenchHarness {
             let pairs = DemoFixture.settledEnvelopePairs()
             providers = pairs.map(\.provider)
             accounts = pairs.map(\.account)
+        case .mirrored:
+            let fixture = DemoFixture.multiFixture(for: .mirrored)
+            providers = fixture.providers
+            accounts = fixture.accounts
         }
         if changingClaudePrimary,
            let index = providers.firstIndex(where: { $0.id == .claude && $0.accountID == .primary }) {
@@ -450,10 +454,17 @@ enum UIBenchHarness {
             providerFactory: factory,
             defaultLoginRecords: records
         )
-        await store.refreshAll()
+        // Mirror KTD13: the mirrored pose goes through the store's seam before any
+        // refresh, so nothing local is read; its host content is the drawn state.
+        if scenario == .mirrored {
+            DemoFixture.mirrorPose(for: .mirrored)?.apply(to: store)
+        } else {
+            await store.refreshAll()
+        }
         // Let any trailing main-actor merges land.
         try? await Task.sleep(for: .milliseconds(50))
-        let all = store.providerOrder.flatMap { store.accounts(for: $0) }
+        // The display list: a mirroring store draws the host's rows, not its engine list.
+        let all = store.providerOrder.flatMap { store.displayAccounts(for: $0) }
         let live = all.filter { store.snapshot(for: $0.key).freshness == .live }.count
         say("# store \(scenario.rawValue): providers \(store.providerOrder.map(\.raw)) accounts \(all.count) live \(live)")
         return (store, preferences)

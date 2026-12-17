@@ -216,6 +216,13 @@ struct SettingsView: View {
             ))
         }
         .builtInSignInConfirmation()
+        // Mirror KTD12: an opened pairing link is confirmed here, on Widgets & iPhone. Before
+        // `loadPreferences` picks the first pane, it picks this one (LP1).
+        .mirrorPairingConfirmation {
+            guard sidebarSelection != nil else { return }
+            paneSwitchIsInstant = false
+            sidebarSelection = .widgets
+        }
     }
 
     /// The pane on screen. `sidebarSelection` is optional because `List(selection:)` demands
@@ -446,8 +453,13 @@ struct SettingsView: View {
     /// R2B1: "signed in" for the first-open default means at least one configured account has
     /// produced a reading. A never-signed-in stale reason — or nothing fetched at all — is the
     /// case Accounts exists to answer, so that is the room the window opens in.
-    private var hasSignedInAccount: Bool {
-        store.registeredProviderOrder.contains { providerID in
+    ///
+    /// Mirror R14/R22: `snapshot(for:)` is the host's while mirroring, so it is never
+    /// paired with local accounts here; a mirroring Mac has nothing to set up and never opens
+    /// on Accounts.
+    static func hasSignedInAccount(in store: UsageStore) -> Bool {
+        if store.isMirroring { return true }
+        return store.registeredProviderOrder.contains { providerID in
             store.accounts(for: providerID).contains { account in
                 let snapshot = store.snapshot(for: account.key)
                 if case .stale(let reason) = snapshot.freshness,
@@ -470,7 +482,9 @@ struct SettingsView: View {
         // R4: reopen on the last-visited destination; an unknown stored value already
         // decodes to General in `Preferences`. R2B1: on the *first* open — nothing stored —
         // a Mac with no account signed in opens on Accounts instead, where all of its work is.
-        let storedPane = preferences.initialSettingsPane(hasSignedInAccount: hasSignedInAccount)
+        let storedPane = MirrorPairingConfirmation.shared.pending != nil
+            ? .widgets
+            : preferences.initialSettingsPane(hasSignedInAccount: Self.hasSignedInAccount(in: store))
         // LP1: the opening pane arrives with the window, not as a pane switch.
         paneSwitchIsInstant = true
         sidebarSelection = storedPane
@@ -564,7 +578,7 @@ struct SettingsView: View {
 /// Claude refresh re-render the whole window and its open pane once Accounts had been
 /// visited. Here a refresh re-runs only this empty view, and the root re-renders only when
 /// the badges themselves change.
-private struct ClaudeDuplicateLoginScan: View {
+struct ClaudeDuplicateLoginScan: View {
     let store: UsageStore
     let detector: ClaudeDuplicateLoginDetector
     @Binding var labels: [AccountKey: String]
@@ -573,19 +587,16 @@ private struct ClaudeDuplicateLoginScan: View {
         let _ = BenchCounters.hit("ClaudeDuplicateLoginScan")
         Color.clear
             .accessibilityHidden(true)
-            .task(id: fingerprint) {
+            .task(id: Self.fingerprint(store)) {
+                guard let input = Self.scanInput(store) else {
+                    if !labels.isEmpty { labels = [:] }
+                    return
+                }
                 // Off-main: `.claude.json` can be large (the CLI writes project history
                 // into it), so the identity reads never block the settings surface.
                 let detector = detector
-                let accounts = store.accounts(for: .claude).map { account in
-                    var displayed = account
-                    displayed.label = store.desktopAccountName(for: account)
-                    return displayed
-                }
-                // U10: a row the one-row merge hides is not shown, so it badges nothing.
-                let mergedAway = store.displayProjection(for: .claude).mergeMap
                 let scanned = await Task.detached {
-                    detector.duplicateLabels(for: accounts, mergedAway: mergedAway)
+                    detector.duplicateLabels(for: input.accounts, mergedAway: input.mergedAway)
                 }.value
                 // The detached scan outlives this .task's cancellation, so a slow stale
                 // scan can finish after a newer one — never let it overwrite the fresh
@@ -595,12 +606,32 @@ private struct ClaudeDuplicateLoginScan: View {
             }
     }
 
+    struct ScanInput: Sendable {
+        let accounts: [ProviderAccount]
+        let mergedAway: [AccountKey: AccountKey]
+    }
+
+    /// Mirror R14: local accounts only, compared by their own `.claude.json`. The
+    /// badges draw only in the local Accounts tile, so nothing is scanned while mirroring, when
+    /// the display projection and `snapshot(for:)` are the host's.
+    static func scanInput(_ store: UsageStore) -> ScanInput? {
+        guard !store.isMirroring else { return nil }
+        let accounts = store.accounts(for: .claude).map { account in
+            var displayed = account
+            displayed.label = store.desktopAccountName(for: account)
+            return displayed
+        }
+        // U10: a row the one-row merge hides is not shown, so it badges nothing.
+        return ScanInput(accounts: accounts, mergedAway: store.displayProjection(for: .claude).mergeMap)
+    }
+
     /// Recompute duplicate badges when the Claude account list changes, a row is
     /// renamed (badges quote account labels), a row's signed-in identity changes, or
     /// a fresh capture lands (a re-login to a different accountUuid under the same
     /// email only surfaces as a new `capturedAt` — the scan is cheap off-main and
     /// only runs while the settings window is open). A merge starting or ending rescans.
-    private var fingerprint: String {
+    static func fingerprint(_ store: UsageStore) -> String {
+        if store.isMirroring { return "mirroring" }
         let mergedAway = store.displayProjection(for: .claude).mergeMap
         return store.accounts(for: .claude)
             .map { account in

@@ -199,6 +199,14 @@ final class AccountProbeScheduler {
         }
     }
 
+    /// Mirror KTD2: the Mac stopped running local work. Every queued user request is
+    /// withdrawn so its waiters return, and the run they belonged to ends; a probe in
+    /// flight finishes on its own and its result is refused by the host.
+    func withdrawAllUserWork() {
+        withdraw(Array(userPending) + lanes.values.flatMap(\.priority))
+        userRun = nil
+    }
+
     /// Timer tick, popover open, or a surface change: start every idle lane that has due
     /// work the gate allows. Draining lanes serve their own queue and are left alone.
     func dispatchDue() {
@@ -514,7 +522,8 @@ final class AccountProbeScheduler {
         records[key]?.forcedDue = true
         // A user who asked for this account gets one more read inside the same refresh;
         // `finish` leaves the request open while the follow-up is queued.
-        guard userPending.contains(key), identityRequeued.insert(key).inserted else { return }
+        guard userPending.contains(key), host?.schedulerIsEligible(key) == true,
+              identityRequeued.insert(key).inserted else { return }
         enqueuePriority(key)
     }
 

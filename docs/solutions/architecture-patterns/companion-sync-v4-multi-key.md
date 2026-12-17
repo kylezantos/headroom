@@ -38,6 +38,10 @@ also rewrites every account whenever one changes. So v4 splits by provider:
 - `headroom.sync.v4.manifest`: lineage, generation, status, provider order, and for each
   provider `{payloadGeneration, digest, effectiveIntervalSeconds}`, plus the display block,
   widget selection, reminder summary, recent check-now answers and the ladder level.
+  The display block's optional `o` array carries the Mac's independent menu bar order:
+  phone cards still use the manifest's provider order, while the strip follows `display.o`.
+  Older manifests omit it (the strip then follows card order); older readers ignore it.
+  This field changes order only, preserving the strip's existing provider inclusion rule.
 - `headroom.sync.v4.provider.<id>`: that provider's accounts, self-describing (source ID,
   generation, body). All account-level data lives only here, so a provider is always internally
   consistent; the phone never joins accounts from two keys.

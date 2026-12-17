@@ -12,6 +12,15 @@ public enum WidgetProjectionContext: Sendable, Equatable {
     /// so `primaryProjection()` of the paired v4 publish reproduces it exactly.
     /// `attention` is each provider's main-account attention after any session overlay.
     case phoneSync(attention: [ProviderID: CompanionAttention])
+    /// Mirror KTD7: the Mac's own widget file while it mirrors another Mac. The local widget's
+    /// form, but a stale provider prints the host's typed attention (`attention`, each
+    /// provider's main account) pointed at the host, never a category rebuilt from the reason.
+    case mirroredWidget(attention: [ProviderID: CompanionAttention])
+
+    var isPhoneSync: Bool {
+        if case .phoneSync = self { return true }
+        return false
+    }
 }
 
 /// Converts the app's richer provider snapshots into the small, safe contract consumed
@@ -31,8 +40,8 @@ public enum WidgetSnapshotProjector {
         generatedAt: Date = .now,
         context: WidgetProjectionContext = .localWidget
     ) -> WidgetSnapshotEnvelope {
-        let stamp = context == .localWidget
-            ? generatedAt : (CompanionWireDate.canonicalize(generatedAt) ?? generatedAt)
+        let stamp = context.isPhoneSync
+            ? (CompanionWireDate.canonicalize(generatedAt) ?? generatedAt) : generatedAt
         guard widgetsEnabled else { return .disabled(generatedAt: stamp) }
         let providers = providerOrder.map { id in
             providerSummary(
@@ -77,11 +86,17 @@ public enum WidgetSnapshotProjector {
         context: WidgetProjectionContext
     ) -> WidgetProviderSummary {
         guard case .phoneSync(let attention) = context else {
+            let freshness: WidgetProviderFreshness
+            if case .mirroredWidget(let attention) = context {
+                freshness = mirroredProviderFreshness(snapshot.freshness, attention: attention[id])
+            } else {
+                freshness = localProviderFreshness(snapshot.freshness)
+            }
             return WidgetProviderSummary(
                 id: id.raw,
                 displayName: displayName,
                 planLabel: snapshot.exportedPlanLabel,
-                freshness: localProviderFreshness(snapshot.freshness),
+                freshness: freshness,
                 windows: snapshot.windows.compactMap {
                     windowSummary(
                         $0,
@@ -124,6 +139,19 @@ public enum WidgetSnapshotProjector {
             needsAttention: reason.isPermanent)
     }
 
+    /// Mirror KTD7, R15: the host's typed category pointed at the host. A provider the host
+    /// reported no category for (a reading dimmed because the host went quiet) falls back to
+    /// the reason's category, as the local widget does.
+    private static func mirroredProviderFreshness(
+        _ freshness: Freshness, attention: CompanionAttention?
+    ) -> WidgetProviderFreshness {
+        guard case .stale(let reason) = freshness else { return self.freshness(freshness) }
+        return .stale(
+            message: CompanionAttentionCopy.account(
+                attention ?? CompanionAttentionMapping.attention(for: reason), audience: .mirroringMac),
+            needsAttention: reason.isPermanent)
+    }
+
     private static func freshness(_ freshness: Freshness) -> WidgetProviderFreshness {
         switch freshness {
         case .pending:
@@ -138,7 +166,7 @@ public enum WidgetSnapshotProjector {
     private static func apiSpendSummary(
         _ snapshot: APISpendSnapshot, context: WidgetProjectionContext
     ) -> WidgetAPISpendSummary? {
-        guard context != .localWidget else {
+        guard context.isPhoneSync else {
             return WidgetAPISpendSummary(
                 id: snapshot.providerID.raw,
                 displayName: snapshot.displayName,

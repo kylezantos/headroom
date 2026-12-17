@@ -65,6 +65,19 @@ public final class DirectSyncCoordinator {
         }
     }
 
+    /// Mirror KTD5 (R3): while this Mac mirrors another, it hosts nothing. Runtime only:
+    /// never persisted, and `isEnabled` (the saved "Share over Tailscale" choice) is never
+    /// written for it, so the choice takes effect again on exit, relaunches included.
+    public var isHostingSuspended = false {
+        didSet {
+            guard isHostingSuspended != oldValue else { return }
+            requestApply()
+        }
+    }
+
+    /// The saved choice, unless mirroring suspends it (mirror KTD5).
+    private var hostsServer: Bool { isEnabled && !isHostingSuspended }
+
     public var allowLAN: Bool {
         didSet {
             preferences.directSyncAllowLAN = allowLAN
@@ -75,6 +88,14 @@ public final class DirectSyncCoordinator {
     public var tailscaleServeEnabled: Bool {
         didSet {
             preferences.directSyncTailscaleServeEnabled = tailscaleServeEnabled
+            requestApply()
+        }
+    }
+
+    public var tailscaleServePort: UInt16 {
+        didSet {
+            guard tailscaleServePort != oldValue else { return }
+            preferences.directSyncTailscaleServePort = tailscaleServePort
             requestApply()
         }
     }
@@ -145,6 +166,7 @@ public final class DirectSyncCoordinator {
         self.isEnabled = preferences.directSyncEnabled
         self.allowLAN = preferences.directSyncAllowLAN
         self.tailscaleServeEnabled = preferences.directSyncTailscaleServeEnabled
+        self.tailscaleServePort = preferences.directSyncTailscaleServePort
         self.pairedDevices = authStore.pairedDevices()
         self.publisher = DirectSyncPublishScheduler(
             delay: publishDelay,
@@ -172,9 +194,10 @@ public final class DirectSyncCoordinator {
         self.checkNowHandler = checkNowHandler
     }
 
-    /// Starts the server if the user preference is already enabled on launch.
+    /// Starts the server if the user preference is already enabled on launch and hosting is
+    /// not suspended (a paired mirror launch suspends it before this runs).
     public func startIfEnabled() async {
-        guard isEnabled else { return }
+        guard hostsServer else { return }
         requestApply()
         await applyTask?.value
     }
@@ -247,20 +270,20 @@ public final class DirectSyncCoordinator {
     /// iCloud is also on). Sent losslessly at ladder level 0 once the burst settles, and only
     /// while a phone holds the event stream open.
     public func publishStampedCapture(_ capture: CompanionPublishCapture) {
-        guard isEnabled, server != nil else { return }
+        guard hostsServer, server != nil else { return }
         publisher.submit(.stamped(capture))
     }
 
     /// The store changed and iCloud sync is off, so Direct Sync stamps its own generation
     /// from the shared `CompanionLineage`. Nothing is captured until it is sent.
     public func captureDidChange() {
-        guard isEnabled, server != nil else { return }
+        guard hostsServer, server != nil else { return }
         publisher.submit(.fresh)
     }
 
     /// The iCloud facade's check-now finish: sent at once, ahead of its receipt (KTD14.5).
     public func publishForcedStampedCapture(_ capture: CompanionPublishCapture) {
-        guard isEnabled, server != nil else { return }
+        guard hostsServer, server != nil else { return }
         _ = publisher.publishForced(capture)
     }
 
@@ -270,7 +293,7 @@ public final class DirectSyncCoordinator {
         _ capture: CompanionPublishCapture,
         answering: (Int64) -> [CompanionAnsweredRequest]
     ) -> Int64? {
-        guard isEnabled, server != nil else { return nil }
+        guard hostsServer, server != nil else { return nil }
         var stamped = capture
         stamped.generation = lineage.nextGeneration()
         stamped.answeredRequests = CompanionAnsweredRequest.terminalHistory(answering(stamped.generation))
@@ -281,13 +304,13 @@ public final class DirectSyncCoordinator {
 
     /// Broadcasts a live `CheckNowCoordinator` receipt to all connected SSE devices.
     public func broadcastCheckNowReceipt(_ receipt: CompanionReceipt) {
-        guard isEnabled else { return }
+        guard hostsServer else { return }
         server?.publishCheckNowReceipt(receipt)
     }
 
     /// A phone is about to read the snapshot (see `DirectSyncServer.onSnapshotNeeded`).
     func prepareSnapshotForClient() {
-        guard isEnabled, server != nil else { return }
+        guard hostsServer, server != nil else { return }
         publisher.prepareForClient()
     }
 
@@ -398,7 +421,7 @@ public final class DirectSyncCoordinator {
 
     private func applyDesiredState() async {
         guard !isShuttingDown else { return }
-        guard isEnabled else {
+        guard hostsServer else {
             if server != nil || managedServe != nil || isWatchingNetwork {
                 await tearDown()
             }
@@ -568,7 +591,7 @@ public final class DirectSyncCoordinator {
     /// retries what an earlier apply could not do: start the listener, add the Serve route.
     private func applyNetworkChange() async {
         guard !isShuttingDown, isWatchingNetwork else { return }
-        if isEnabled {
+        if hostsServer {
             if server == nil {
                 guard await startServer() else { return }
             }

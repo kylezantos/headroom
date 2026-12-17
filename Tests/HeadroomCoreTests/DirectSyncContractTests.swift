@@ -113,6 +113,44 @@ struct DirectSyncContractTests {
         }
     }
 
+    /// Review #7: the Serve port conflict's offered fallback. The wrap at 65535 is today's
+    /// behaviour, pinned rather than changed.
+    @Test("The Tailscale Serve fallback port is 48713 after 443, otherwise the next port")
+    func tailscaleServeFallbackPort() {
+        #expect(DirectSyncProtocol.fallbackTailscaleServePort(after: DirectSyncProtocol.defaultTailscaleServePort) == 48713)
+        #expect(DirectSyncProtocol.fallbackTailscaleServePort(after: 48713) == 48714)
+        #expect(DirectSyncProtocol.fallbackTailscaleServePort(after: 8443) == 8444)
+        #expect(DirectSyncProtocol.fallbackTailscaleServePort(after: UInt16.max) == 0)
+    }
+
+    /// Review #8: a host carrying a user or password would show a trusted-looking name before
+    /// the `@` while the request goes to the host after it, so it is refused, never stripped.
+    @Test("A pairing host with userinfo is refused by parse and normalizeHostURL")
+    func pairingHostWithUserInfoIsRefused() {
+        let code = "ABCD-EFGH-JKLM"
+        let disguised = [
+            "http://studio-mac.tail1234.ts.net@203.0.113.5:3773/#token=\(code)",
+            "http://studio-mac.tail1234.ts.net:secret@203.0.113.5:3773/#token=\(code)",
+            "studio-mac.tail1234.ts.net@203.0.113.5:3773",
+            "user:pass@203.0.113.5:3773",
+        ]
+        for raw in disguised {
+            let parsed = DirectSyncPairingURL.parse(raw)
+            #expect(parsed.host.isEmpty, "\(raw)")
+            #expect(parsed.code.isEmpty, "\(raw)")
+            #expect(DirectSyncPairingURL.normalizeHostURL(raw).isEmpty, "\(raw)")
+
+            let deepLink = DirectSyncPairingURL.buildAppDeepLink(pairingURL: raw)
+            let parsedDeepLink = DirectSyncPairingURL.parse(deepLink)
+            #expect(parsedDeepLink.host.isEmpty, "\(deepLink)")
+            #expect(parsedDeepLink.code.isEmpty, "\(deepLink)")
+        }
+
+        let plain = DirectSyncPairingURL.parse("http://203.0.113.5:3773/#token=\(code)")
+        #expect(plain.host == "http://203.0.113.5:3773")
+        #expect(plain.code == code)
+    }
+
     @Test("Code formatting and normalization strips punctuation and uppercases")
     func codeNormalization() {
         #expect(DirectSyncPairingURL.normalizeCode("abcd-efgh jklm") == "ABCDEFGHJKLM")

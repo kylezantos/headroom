@@ -387,6 +387,19 @@ public final class SetupSessionCoordinator {
         activeHandoffs.contains(key)
     }
 
+    /// Mirror KTD8: every account with a Terminal handoff still open or a session Headroom
+    /// would still act on (staging, waiting, checking, or blocked behind another sign-in).
+    public var accountsWithOpenSessions: Set<AccountKey> {
+        activeHandoffs.union(states.compactMap { key, state in
+            switch state {
+            case .preparing, .waiting, .verifying, .blockedByOpenHandoff, .blockedByProviderLogin:
+                key
+            case .idle, .connected, .failed, .cancelled, .removing, .removalFailed, .removed:
+                nil
+            }
+        })
+    }
+
     /// Whether a fresh begin of `purpose` would start a new session for `key`, rather than
     /// being refused (a session already in progress, settled or removed) or turned into
     /// `.blockedByOpenHandoff`. `start` decides with the same rule, so a caller that records

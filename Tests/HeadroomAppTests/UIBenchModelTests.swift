@@ -23,6 +23,12 @@ struct UIBenchModelTests {
         #expect(options.resolvedPanes == [.apiSpend])
     }
 
+    /// `mirrored` poses a live host, so mirror mode's idle popover cost can be
+    /// measured beside `multi3`.
+    @Test func parsesTheMirroredScenario() throws {
+        #expect(try parse("popover --scenario mirrored --runs 5").scenario == .mirrored)
+    }
+
     /// Popover account layout plan (U8): `multi7` is the reported two-column case, and the
     /// account layout reaches every section so Compact can be measured too.
     @Test func parsesTheMultiSevenScenarioAndTheAccountLayout() throws {

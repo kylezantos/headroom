@@ -160,6 +160,137 @@ struct PhoneExportTriggerTests {
         #expect(f.phone.last?.v3.widgetProviderSelection == ["claude"])
     }
 
+    @Test func reorderingProvidersExportsTheNewOrderOnce() async throws {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let widgets = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [
+                DemoUsageProvider(id: .claude, displayName: "Claude", snapshot: live(.claude, used: 30)),
+                DemoUsageProvider(id: .codex, displayName: "Codex", snapshot: live(.codex, used: 40)),
+            ],
+            preferences: preferences, accountRegistry: AccountRegistry(defaults: defaults),
+            accountStorage: DemoAccountStorage(), widgetExporter: widgets, phoneSyncExporter: phone)
+        await store.refreshAll()
+        #expect(store.providerOrder == [.claude, .codex])
+
+        let captures = phone.captures.count
+        let exports = widgets.exports.count
+        store.moveProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+        #expect(phone.last?.providerOrder == ["codex", "claude"])
+
+        // A drop that leaves the order as it was writes nothing.
+        store.moveProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+    }
+
+    @Test func addingAPillPublishesAChangedOrderOnce() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let before = phone.captures.count
+        store.addMenuBarProvider(.claude)
+        #expect(phone.captures.count == before + 1)
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+        store.addMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == before + 1) // Inclusion changes, order does not.
+        #expect(store.selectedMenuBarProviders == [.codex, .claude])
+    }
+
+    @Test func settingsChangesReplayOnceWithoutASecondCommitOrExport() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let before = phone.captures.count
+        store.moveProvider(.codex, to: .top, replayOnNextOpen: true)
+        #expect(store.providerOrderBeforeSettingsChange == [.claude, .codex])
+        #expect(phone.captures.count == before + 1)
+        #expect(store.consumeProviderOrderReplay() == [.claude, .codex])
+        #expect(store.consumeProviderOrderReplay() == nil)
+        #expect(phone.captures.count == before + 1)
+        store.resetProviderOrder(replayOnNextOpen: true)
+        store.moveProvider(.codex, to: .top, replayOnNextOpen: true)
+        #expect(store.providerOrderBeforeSettingsChange == nil) // Returned to the last drawn order.
+        store.moveProvider(.claude, to: .top) // Popover-origin changes do not queue a replay.
+        #expect(store.providerOrderBeforeSettingsChange == nil)
+    }
+
+    @Test func independentPillMovesPublishOnceWithoutReorderingPhoneCards() async {
+        let defaults = freshDefaults()
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        preferences.menuBarFillSource = .providers([.claude, .codex])
+        let phone = SpyPhoneSync()
+        let store = UsageStore(providers: [ProviderID.claude, .codex].map {
+            DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+        }, preferences: preferences, accountStorage: DemoAccountStorage(), phoneSyncExporter: phone)
+        await store.refreshAll()
+        let captures = phone.captures.count
+        store.moveMenuBarProvider(.claude, before: .codex)
+        #expect(phone.captures.count == captures)
+        #expect(preferences.menuBarProviderOrder.isEmpty)
+        store.moveMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        #expect(phone.last?.providerOrder == ["claude", "codex"])
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+        store.moveMenuBarProvider(.codex, before: .claude)
+        #expect(phone.captures.count == captures + 1)
+        store.moveProvider(.codex, to: .top)
+        #expect(phone.captures.count == captures + 2)
+        #expect(phone.last?.providerOrder == ["codex", "claude"])
+        #expect(phone.last?.display?.menuBarProviderOrder == ["codex", "claude"])
+    }
+
+    @Test func movesAndResetWriteAndPublishExactlyOnce() async {
+        let defaults = OrderCountingDefaults(suiteName: "headroom.order-writes.\(UUID().uuidString)")!
+        let preferences = Preferences(defaults: defaults)
+        preferences.syncToIPhoneEnabled = true
+        let phone = SpyPhoneSync()
+        let widgets = SpyWidgetExporter()
+        let store = UsageStore(
+            providers: [ProviderID.claude, .codex].map {
+                DemoUsageProvider(id: $0, displayName: $0.displayName, snapshot: live($0, used: 30))
+            }, preferences: preferences, accountStorage: DemoAccountStorage(),
+            widgetExporter: widgets, phoneSyncExporter: phone)
+        await store.refreshAll()
+        let captures = phone.captures.count
+        let exports = widgets.exports.count
+        let writes = defaults.orderWrites
+        store.moveProvider(.codex, to: .top)
+        #expect(defaults.orderWrites == writes + 1)
+        #expect(phone.captures.count == captures + 1)
+        #expect(widgets.exports.count == exports + 1)
+        #expect(store.hasCustomProviderOrder)
+        store.moveProvider(.codex, to: .top)
+        #expect(defaults.orderWrites == writes + 1)
+        #expect(phone.captures.count == captures + 1)
+        store.resetProviderOrder()
+        #expect(defaults.orderWrites == writes + 2)
+        #expect(phone.captures.count == captures + 2)
+        #expect(widgets.exports.count == exports + 2)
+        #expect(phone.last?.providerOrder == ["claude", "codex"])
+        #expect(!store.hasCustomProviderOrder)
+        #expect(defaults.object(forKey: "providerOrder") == nil)
+        store.resetProviderOrder()
+        #expect(defaults.orderWrites == writes + 2)
+        #expect(phone.captures.count == captures + 2)
+    }
+
     @Test func displaySettersExportANewDisplayBlock() async throws {
         let (f, _) = fixture()
         await f.store.refreshAll()
@@ -838,3 +969,118 @@ private final class EmailMutableProvider: UsageProvider, @unchecked Sendable {
     func set(_ snapshot: UsageSnapshot) { lock.withLock { self.snapshot = snapshot } }
     func fetchSnapshot() async -> UsageSnapshot { lock.withLock { snapshot } }
 }
+
+private final class OrderCountingDefaults: UserDefaults {
+    var orderWrites = 0
+    private var removing = false
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        if defaultName == "providerOrder", !removing { orderWrites += 1 }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        if defaultName == "providerOrder" { orderWrites += 1 }
+        // UserDefaults may route removal through set(nil); count that call only once.
+        removing = true
+        defer { removing = false }
+        super.removeObject(forKey: defaultName)
+    }
+}
+
+#if os(macOS)
+// MARK: Mirror mode (mirror KTD3, R2, R20)
+
+extension PhoneExportTriggerTests {
+    private static let hostAccount = AccountID("host-work")
+
+    private func enterMirror(_ store: UsageStore) {
+        store.enterMirrorMode()
+        store.mirroredState = MirrorSilenceRig.hostState(at: Date(timeIntervalSince1970: 2_000_000))
+    }
+
+    /// The boundary is the capture itself: while mirroring no trigger hands the publisher
+    /// anything, so host content can never be stamped as this Mac's.
+    @Test func everyTriggerFiredInMirrorModeProducesZeroSubmits() async throws {
+        let (f, extras) = fixture()
+        f.store.setSurfaceEnabled(true, for: .codexSubscription)
+        await f.store.refreshAll()
+        enterMirror(f.store)
+        let before = f.phone.captures.count
+
+        f.store.exportPhoneSyncSnapshot()
+        await f.store.refreshAll()
+        f.store.refreshNow()
+        _ = f.store.addAccount(for: .claude, label: "Studio")
+        f.store.renameAccount(extras[0].key, to: "Lab")
+        _ = f.store.promoteAccount(extras[0].key)
+        _ = await f.store.removeAccount(extras[0].key)
+        _ = await f.store.stopTrackingBuiltInAccount(for: .claude)
+        _ = f.store.resumeTrackingBuiltInAccount(for: .claude)
+        f.store.setWidgetPrioritySource(.providers([.claude]))
+        f.store.moveProvider(.codex, before: .claude)
+        f.store.moveProvider(.claude, to: .top, replayOnNextOpen: true)
+        f.store.resetProviderOrder()
+        f.store.addMenuBarProvider(.codex)
+        f.store.moveMenuBarProvider(.codex, before: .claude)
+        f.store.removeMenuBarProvider(.codex)
+        f.store.setUsagePercentageMode(.used)
+        f.store.setAccountTitleInk(.brand)
+        f.store.setMeterStyle(.default)
+        f.store.setShowCodexSparkCountersInApp(!f.store.showCodexSparkCountersInApp)
+        f.store.setShowCodexSparkCountersInWidgets(!f.store.showCodexSparkCountersInWidgets)
+        f.store.setUseEmailAsAccountName(true)
+        f.preferences.pollIntervalMinutes = 10
+        f.store.reschedulePolling()
+        f.store.setUseItUpRemindersEnabled(!f.store.useItUpRemindersEnabled)
+        f.store.setBankedResetNotificationsEnabled(!f.store.bankedResetNotificationsEnabled)
+        f.store.setReminderScope([.fiveHour])
+        _ = f.store.addReminderRule()
+        f.store.setSurfaceEnabled(false, for: .codexSubscription)
+        f.store.setSurfaceEnabled(true, for: .openAIAPI)
+        f.store.setShowsAntigravityFiveHourWindows(false)
+        f.store.setShowsAntigravityOtherWeeklyRow(false)
+        f.store.setShowsAntigravityColabCredits(true)
+        f.store.setAntigravityColabBillingDay(10, for: .primary)
+        f.store.setSyncToIPhoneEnabled(false)
+        f.store.setSyncToIPhoneEnabled(true)
+
+        #expect(f.phone.captures.count == before)
+        #expect(f.phone.captureProvider?() == nil)
+    }
+
+    /// R20: the switch cannot change while mirroring, so no sync-off tombstone is asked for.
+    @Test func turningSyncOffInMirrorModeLeavesThePreferenceAndTheStoreUnchanged() async throws {
+        let (f, _) = fixture()
+        await f.store.refreshAll()
+        enterMirror(f.store)
+        let before = f.phone.captures.count
+        f.store.setSyncToIPhoneEnabled(false)
+        #expect(f.preferences.syncToIPhoneEnabled)
+        #expect(f.store.syncToIPhoneEnabled)
+        #expect(f.phone.captures.count == before)
+        #expect(!f.phone.captures.contains { $0.status == .disabled })
+    }
+
+    /// KTD3, KTD10: exit itself exports nothing; the first capture follows the launch
+    /// refresh's first local reading and carries this Mac's accounts only.
+    @Test func afterExitTheFirstExportFollowsTheFirstLocalRefreshWithLocalAccountsOnly() async throws {
+        let (f, extras) = fixture()
+        await f.store.refreshAll()
+        enterMirror(f.store)
+        let before = f.phone.captures.count
+
+        let launch = f.store.exitMirrorMode()
+        #expect(f.phone.captures.count == before)
+        await launch?.value
+        #expect(f.phone.captures.count > before)
+        let first = f.phone.captures[before]
+        let ids = accounts(first).map(\.id)
+        #expect(Set(ids) == ["primary", extras[0].id.raw])
+        #expect(!ids.contains(Self.hostAccount.raw))
+        #expect(accounts(first).contains { $0.freshness == .live })
+        #expect(f.phone.captures[before...].allSatisfy { !accounts($0).map(\.id).contains(Self.hostAccount.raw) })
+        #expect(f.phone.captureProvider?() != nil)
+    }
+}
+#endif

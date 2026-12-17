@@ -26,6 +26,8 @@ struct NotificationsPanePresentation: Equatable {
     static let installedAppHelp = "Notifications need the installed Headroom app."
     static let permissionNotice =
         "Notifications are turned off for Headroom in System Settings, so nothing here can be sent."
+    /// Mirror R21: reminders and banked-reset notices never run from mirrored data.
+    static let mirroringNotice = "While this Mac mirrors another Mac, nothing here is sent."
 
     /// Nil until the first check lands; read as undecided, so nothing flashes a notice.
     let authorization: NotificationAuthorization?
@@ -35,6 +37,7 @@ struct NotificationsPanePresentation: Equatable {
     let settingsAreDefault: Bool
     /// R9: the slowest effective interval, in whole minutes (`PollCadencePresentation`).
     let latenessMinutes: Int
+    let isMirroring: Bool
 
     @MainActor
     init(store: UsageStore, authorization: NotificationAuthorization?, latenessMinutes: Int) {
@@ -44,10 +47,14 @@ struct NotificationsPanePresentation: Equatable {
         self.ruleCount = store.reminderRules.count
         self.settingsAreDefault = store.reminderSettingsAreDefault
         self.latenessMinutes = latenessMinutes
+        self.isMirroring = store.isMirroring
     }
 
     /// R18: the notice tile at the top of the pane.
     var showsPermissionNotice: Bool { authorization == .denied }
+
+    /// Mirror R21: a documented limit, stated where the reminders are set.
+    var showsMirroringNotice: Bool { isMirroring }
 
     /// R18 / KTD11: denied and unavailable both leave the switches unreachable.
     var switchesEnabled: Bool { authorization != .denied && authorization != .unavailable }
@@ -190,6 +197,9 @@ struct NotificationsSettingsPane: View {
         let _ = BenchCounters.hit("NotificationsSettingsPane")
         let presentation = presentation
         SettingsPaneScaffold(SettingsPane.notifications.label) {
+            if presentation.showsMirroringNotice {
+                mirroringNotice
+            }
             if presentation.showsPermissionNotice {
                 permissionNotice
                     .transition(.settingsReveal(reduceMotion: reduceMotion))
@@ -212,16 +222,35 @@ struct NotificationsSettingsPane: View {
     /// look like another setting. The step material says it is a state of the pane; r10
     /// matches the tiles it stands beside.
     private var permissionNotice: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return HStack(alignment: .center, spacing: 9) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(ProviderStyle.severityColor(for: .low, scheme: colorScheme))
-                .accessibilityHidden(true)
-            SettingsHelpText(text: NotificationsPanePresentation.permissionNotice)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        notice(symbol: "exclamationmark.triangle.fill",
+               tint: ProviderStyle.severityColor(for: .low, scheme: colorScheme),
+               text: NotificationsPanePresentation.permissionNotice) {
             Button("Open System Settings…", action: onOpenSystemSettings)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+        }
+    }
+
+    /// Mirror R21: the permission notice's container, with no action to take.
+    private var mirroringNotice: some View {
+        notice(symbol: "info.circle.fill", tint: .secondary,
+               text: NotificationsPanePresentation.mirroringNotice) { EmptyView() }
+    }
+
+    private func notice<Action: View>(
+        symbol: String,
+        tint: some ShapeStyle,
+        text: String,
+        @ViewBuilder action: () -> Action
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return HStack(alignment: .center, spacing: 9) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            SettingsHelpText(text: text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            action()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

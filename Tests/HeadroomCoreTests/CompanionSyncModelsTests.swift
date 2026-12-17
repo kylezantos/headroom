@@ -386,6 +386,18 @@ struct CompanionSyncModelsTests {
         stale["f"] = "stale"
         #expect(throws: (any Error).self) { try decode(CompanionSpendSummary.self, stale) }
     }
+    @Test func menuBarOrderIsAnOptionalBackwardCompatibleDisplayField() throws {
+        let old = try decode(CompanionDisplayBlock.self, [:])
+        #expect(old.menuBarProviderOrder == nil)
+        #expect(try object(old)["o"] == nil)
+        let current = CompanionDisplayBlock(menuBarProviderOrder: ["codex", "claude", "codex", "future"])
+        #expect(current.menuBarProviderOrder == ["codex", "claude"])
+        try roundtrip(current)
+        #expect(try object(current)["o"] as? [String] == ["codex", "claude"])
+        #expect(throws: (any Error).self) { try decode(CompanionDisplayBlock.self, ["o": 7]) }
+        #expect(throws: (any Error).self) { try decode(CompanionDisplayBlock.self, ["o": NSNull()]) }
+    }
+
     @Test func displayUsesExistingParsersAndPreservesStoredFullTubeChoice() throws {
         let defaults = try decode(CompanionDisplayBlock.self, [:])
         #expect(defaults.meterStyle == .default && defaults.percentageMode == .remaining)

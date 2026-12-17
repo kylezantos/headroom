@@ -177,7 +177,8 @@ struct CompanionPayloadBudgetTests {
                     chosenIntervalSeconds: 300,
                     display: CompanionDisplayBlock(
                         meterStyle: MeterStyle(launchToken: "full.segmented.ghost") ?? .default,
-                        percentageMode: .used, accountTitleInk: .brand, appSparkEnabled: true),
+                        percentageMode: .used, accountTitleInk: .brand, appSparkEnabled: true,
+                        menuBarProviderOrder: values.keys.sorted()),
                     widgetProviderSelection: ["codex", "claude"], widgetSparkEnabled: true,
                     reminderSummary: CompanionReminderSummary(
                         macUseItUpEnabled: true, macBankedResetEnabled: true,

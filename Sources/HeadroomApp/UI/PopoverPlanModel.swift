@@ -92,11 +92,28 @@ final class PopoverPlanModel {
     }
 
     private static func drawn(_ plan: AccountColumnsPlan?, for slots: [PopoverColumnSlot]) -> AccountColumnsPlan {
-        AccountColumnsPlanner.carried(plan, to: slots.map(\.placeholderItem))
+        guard let plan, Set(plan.itemIDs) == Set(slots.map(\.id)), plan.itemIDs != slots.map(\.id) else {
+            return AccountColumnsPlanner.carried(plan, to: slots.map(\.placeholderItem))
+        }
+        // PO11: order-only menu/Settings moves keep the open generation and column count.
+        // Explicit drops install their destination-aware plan before the store changes.
+        return AccountColumnsPlan(columnCount: plan.columnCount,
+            splitIndex: min(plan.splitIndex, slots.count), itemIDs: slots.map(\.id), generation: plan.generation)
+    }
+
+    func moveProvider(_ id: ProviderID, to placement: ProviderOrder.Placement,
+                      destinationColumn: Int, slots: [PopoverColumnSlot]) {
+        let previous = drawnPlan(for: slots)
+        plan = previous.movingProvider(id, to: placement, in: slots.map(\.placeholderItem),
+            destinationColumn: destinationColumn)
+        drawnRevision += 1
     }
 
     func update(slots newSlots: [PopoverColumnSlot]) {
         guard newSlots != slots else { return }
+        if let plan, Set(plan.itemIDs) == Set(newSlots.map(\.id)) {
+            self.plan = Self.drawn(plan, for: newSlots)
+        }
         slots = newSlots
         slotIDs = newSlots.map(\.id)
         // Removed accounts' heights would otherwise linger for the life of the popover.
@@ -241,6 +258,23 @@ struct PopoverCardFragment: Identifiable, Equatable {
     let column: Int
 
     var isSpend: Bool { providerID == nil }
+
+    /// A lift alone preserves every original fragment. After a real move, neighbors
+    /// keep their account ranges and columns while the lifted provider becomes one
+    /// hidden whole card at its proposed destination.
+    static func draggingFragments(slots: [PopoverColumnSlot], plan: AccountColumnsPlan,
+                                  projection: ProviderReorderProjection) -> [PopoverCardFragment] {
+        let original = fragments(slots: slots, plan: plan)
+        guard !projection.retainsSourceSpace else { return original }
+        let order = projection.order(among: original.compactMap(\.providerID))
+        let providers = order.flatMap { id -> [PopoverCardFragment] in
+            let pieces = original.filter { $0.providerID == id }
+            guard id == projection.provider, let first = pieces.first else { return pieces }
+            return [PopoverCardFragment(id: first.id, providerID: id, accountRange: nil,
+                isFirstFragment: true, column: projection.target.column)]
+        }
+        return providers + original.filter(\.isSpend)
+    }
 
     /// The fragments to draw for `plan`, in reading order (R5).
     static func fragments(slots: [PopoverColumnSlot], plan: AccountColumnsPlan) -> [PopoverCardFragment] {

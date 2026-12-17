@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
-import HeadroomCore
+@testable import HeadroomCore
 @testable import Headroom
 
 /// U6 (2026-09-26 notifications plan): the Notifications pane's states and effects, driven
@@ -54,6 +54,25 @@ struct NotificationsSettingsPaneTests {
         #expect(SettingsPane.notifications.label == "Notifications")
         #expect(SettingsPane.notifications.symbolName == "bell")
         #expect(SettingsPane.notifications.symbolScale == SettingsPane.widgets.symbolScale)
+    }
+
+    // MARK: Mirror R21
+
+    /// Mirror mode: reminders and banked-reset notices never run from mirrored data, and
+    /// the pane says so only while mirroring.
+    @Test func mirroringLineShowsOnlyWhileMirroring() async {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        #expect(!presentation(fixture.store, .authorized).showsMirroringNotice)
+
+        fixture.store.enterMirrorMode()
+        #expect(presentation(fixture.store, .authorized).showsMirroringNotice)
+        #expect(NotificationsPanePresentation.mirroringNotice
+            == "While this Mac mirrors another Mac, nothing here is sent.")
+
+        await fixture.store.exitMirrorMode()?.value
+        fixture.store.engine?.stop()
+        #expect(!presentation(fixture.store, .authorized).showsMirroringNotice)
     }
 
     // MARK: R3, R6, R8, R9 default state

@@ -81,6 +81,12 @@ enum PopoverRenderHarness {
                 for path in failedPaths { print("✗ Failed to render \(path)") }
                 exit(failedPaths.isEmpty ? 0 : 1)
             }
+            // Mirror R25: every mirrored state for the design pass, headless.
+            if CommandLine.arguments.contains("--mirrored-only") {
+                failedPaths = await renderMirrorReview(to: outDir)
+                for path in failedPaths { print("✗ Failed to render \(path)") }
+                exit(failedPaths.isEmpty ? 0 : 1)
+            }
             if CommandLine.arguments.contains("--loading-only") {
                 do {
                     try await PopoverLoadingRenderHarness.run(to: outDir)
@@ -176,10 +182,17 @@ enum PopoverRenderHarness {
             // U8 (popover account layout plan): one popover scenario in both appearances, so a
             // multi-20 or multi-7 check doesn't wait on every other capture.
             if let name = renderScenarioArgument() {
-                let scenario = MultiAccountScenario(rawValue: name)
-                let state = State(rawValue: name)
+                // U12 (provider order): `--render-scenario reordered` poses the six-providers
+                // fixture in the order given by `--reorder a,b,c`, so the popover draws the seeded
+                // provider order deterministically (PO1/PO2/PO8/PO9/PO10). It is a harness alias,
+                // not a `MultiAccountScenario` case, so no exhaustive switch outside this file
+                // changes; the `--reorder` seed below also applies to other multi-account scenarios.
+                let isReordered = name == "reordered"
+                let scenario: MultiAccountScenario? = isReordered ? .sixProviders : MultiAccountScenario(rawValue: name)
+                let state = isReordered ? nil : State(rawValue: name)
                 if scenario == nil, state == nil {
-                    let valid = State.allCases.map(\.rawValue) + MultiAccountScenario.allCases.map(\.rawValue)
+                    let valid = ["reordered"] + State.allCases.map(\.rawValue)
+                        + MultiAccountScenario.allCases.map(\.rawValue)
                     FileHandle.standardError.write(Data("✗ Unknown --render-scenario '\(name)'. Valid: \(valid.joined(separator: ", "))\n".utf8))
                     exit(2)
                 }
@@ -191,6 +204,13 @@ enum PopoverRenderHarness {
                         await render(state: state ?? .connected, percentageMode: .remaining, dark: dark, to: url)
                     }
                     if ok { print("✓ \(url.path)") } else { failedPaths.append(url.path) }
+                    if isReordered {
+                        let settingsURL = outDir.appendingPathComponent("settings-accounts-reordered-\(dark ? "dark" : "light").png")
+                        if await renderSettings(pane: .accounts, percentageMode: .remaining, dark: dark,
+                            multiAccount: true, providerScenario: .sixProviders, to: settingsURL) {
+                            print("✓ \(settingsURL.path)")
+                        } else { failedPaths.append(settingsURL.path) }
+                    }
                 }
                 for path in failedPaths { print("✗ Failed to render \(path)") }
                 exit(failedPaths.isEmpty ? 0 : 1)
@@ -357,14 +377,21 @@ enum PopoverRenderHarness {
         }
     }
 
-    private static func renderMulti(scenario: MultiAccountScenario, dark: Bool, to url: URL) async -> Bool {
+    private static func renderMulti(
+        scenario: MultiAccountScenario, dark: Bool, layout: AccountLayout? = nil, to url: URL
+    ) async -> Bool {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         ClaudeSetupSession.openedSetupAt = nil
         CodexSetupSession.openedSetupAt = nil
         let store = multiStore(for: scenario)
-        store.refreshNow()
-        try? await Task.sleep(for: .milliseconds(700))
-        await awaitSettledRefresh(store)
+        if let layout { store.setAccountLayout(layout) }
+        applyReorderSeed(to: store)
+        // A mirroring store reads nothing locally, so there is no refresh to settle.
+        if !store.isMirroring {
+            store.refreshNow()
+            try? await Task.sleep(for: .milliseconds(700))
+            await awaitSettledRefresh(store)
+        }
         return await snapshotPopover(store: store, dark: dark, to: url)
     }
 
@@ -388,15 +415,40 @@ enum PopoverRenderHarness {
                 preferences.setSurfaceEnabled(true, for: surface)
             }
         }
-        return UsageStore(
+        let store = UsageStore(
             providers: pairs.map(\.provider),
             apiSpendProviders: spendProviders,
             preferences: preferences,
+            // U12: a seeded `--reorder` lives only in memory for the render, never in the
+            // isolated render suite or the user's defaults (demo persistence isolation).
+            persistsProviderOrder: false,
             accounts: pairs.map(\.account),
             // Default-login U11: the fixture's in-memory records (`remembered` poses its
             // remembered rows from them); never the user's `defaultLoginRecords.v1`.
             defaultLoginRecords: multiFixture(for: scenario).makeDefaultLoginRecordStore()
         )
+        // Mirror KTD13: the mirrored scenarios pose mirror mode through the seam.
+        DemoFixture.mirrorPose(for: scenario)?.apply(to: store)
+        return store
+    }
+
+    /// U12: the provider order posed by `--reorder claude,codex,…`, empty when the flag is
+    /// absent (so every other scenario and the no-arg sweep are unaffected). Only CommandLine
+    /// arguments are read — no defaults, network, providers or services.
+    static func reorderSeed(arguments: [String] = CommandLine.arguments) -> [ProviderID] {
+        guard let index = arguments.firstIndex(of: "--reorder"),
+              arguments.indices.contains(index + 1) else { return [] }
+        return arguments[index + 1]
+            .split(separator: ",")
+            .map { ProviderID(String($0).trimmingCharacters(in: .whitespaces)) }
+            .filter { !$0.raw.isEmpty }
+    }
+
+    /// Applies `reorderSeed` by moving each named provider to the end in turn, which makes the
+    /// store's saved registered order equal the seed (PO8B append semantics). The store does not
+    /// persist its order, so nothing is written anywhere.
+    static func applyReorderSeed(to store: UsageStore) {
+        for id in reorderSeed() { store.moveProvider(id, before: nil) }
     }
 
     private static func renderDevin(noQuota: Bool, layout: AccountLayout, dark: Bool, to url: URL) async -> Bool {
@@ -697,12 +749,14 @@ enum PopoverRenderHarness {
         percentageMode: UsagePercentageMode,
         dark: Bool,
         multiAccount: Bool = false,
+        providerScenario: MultiAccountScenario? = nil,
         height heightOverride: CGFloat? = nil,
         width widthOverride: CGFloat? = nil,
         menuBarPercentages: Bool? = nil,
         menuBarShelf: Bool = false,
         menuBarFullValues: Bool = false,
         notifications: NotificationsRenderState = .firstOpen,
+        mirrorScenario: MultiAccountScenario? = nil,
         softwareUpdates: SoftwareUpdateControlling = DisabledSoftwareUpdateController(),
         launchControl: any LaunchAtLoginControlling = RenderLaunchAtLogin(status: .notRegistered),
         launchAtLoginPose: LaunchAtLoginSwitchState? = nil,
@@ -753,8 +807,14 @@ enum PopoverRenderHarness {
             preferences.reminderScope = [.weekly, .billingPeriod, .fiveHour]
         }
         let store: UsageStore
-        if multiAccount {
-            let fixture = multiFixture(for: .multiMixed)
+        if let mirrorScenario {
+            let fixture = multiFixture(for: mirrorScenario)
+            store = UsageStore(
+                providers: fixture.providers, preferences: preferences, persistsProviderOrder: false,
+                accounts: fixture.accounts, defaultLoginRecords: fixture.makeDefaultLoginRecordStore())
+            DemoFixture.mirrorPose(for: mirrorScenario)?.apply(to: store)
+        } else if multiAccount {
+            let fixture = multiFixture(for: providerScenario ?? .multiMixed)
             // A live registry + factory so account management renders enabled (the real
             // app always has both); seeded with the fixture accounts. The registry MUST
             // live in its own suite — seeding .standard would clobber the user's real
@@ -779,7 +839,7 @@ enum PopoverRenderHarness {
                     DemoSpendProvider(id: .claude, displayName: "Anthropic API", snapshot: DemoFixture.anthropicSpend),
                     DemoSpendProvider(id: .codex, displayName: "OpenAI API", snapshot: DemoFixture.openAISpend),
                 ],
-                preferences: preferences,
+                preferences: preferences, persistsProviderOrder: false,
                 accounts: fixture.accounts,
                 accountRegistry: registry,
                 providerFactory: factory
@@ -818,10 +878,11 @@ enum PopoverRenderHarness {
                     DemoSpendProvider(id: .claude, displayName: "Anthropic API", snapshot: DemoFixture.anthropicSpend),
                     DemoSpendProvider(id: .codex, displayName: "OpenAI API", snapshot: DemoFixture.openAISpend),
                 ],
-                preferences: preferences
+                preferences: preferences, persistsProviderOrder: false
             )
         }
         if pane == .menuBar { await store.refreshAll() }
+        applyReorderSeed(to: store)
         let width = widthOverride ?? SettingsView.windowWidth
         let root = SettingsView(
             store: store,
@@ -959,6 +1020,151 @@ enum PopoverRenderHarness {
         case .codexConnected, .connect, .waiting, .connected:
             return DemoFixture.codexSnapshot
         }
+    }
+}
+
+/// Mirror R25: the review sweep behind `--mirrored-only`. Popover captures pose each
+/// mirrored scenario through the store's KTD13 seam; the Mirror another Mac tile is drawn
+/// from `MirrorSettingsTileBody` with each state handed in, because a real tile reads a
+/// mirror manager and no harness constructs one. The pairing confirmation is a system
+/// dialog, which no offscreen path draws, so only its copy is written out (JSON), for the
+/// review page's labelled mock.
+extension PopoverRenderHarness {
+    static func renderMirrorReview(to outDir: URL) async -> [String] {
+        var failed: [String] = []
+        func record(_ ok: Bool, _ url: URL) {
+            if ok { print("✓ \(url.path)") } else { failed.append(url.path) }
+        }
+        let scenarios = MultiAccountScenario.allCases.filter(\.isMirrored)
+        for scenario in scenarios {
+            for layout in AccountLayout.allCases {
+                for dark in [false, true] {
+                    let url = outDir.appendingPathComponent(
+                        "popover-\(scenario.rawValue)-\(layout.rawValue)-\(dark ? "dark" : "light").png")
+                    record(await renderMulti(scenario: scenario, dark: dark, layout: layout, to: url), url)
+                }
+            }
+        }
+        let panes: [(String, SettingsPane, MultiAccountScenario)] = [
+            ("accounts", .accounts, .mirrored),
+            ("apiSpend", .apiSpend, .mirrored),
+            ("notifications", .notifications, .mirrored),
+            ("widgets", .widgets, .mirrored),
+            ("accounts-revoked", .accounts, .mirroredRevoked),
+        ]
+        for (name, pane, scenario) in panes {
+            for dark in [false, true] {
+                let url = outDir.appendingPathComponent("settings-mirrored-\(name)-\(dark ? "dark" : "light").png")
+                record(await renderSettings(
+                    pane: pane, percentageMode: .remaining, dark: dark,
+                    height: pane == .widgets ? 1100 : nil, mirrorScenario: scenario, to: url), url)
+            }
+        }
+        for pose in MirrorTilePose.all {
+            for dark in [false, true] {
+                let url = outDir.appendingPathComponent("tile-mirror-\(pose.name)-\(dark ? "dark" : "light").png")
+                record(await renderMirrorTile(pose, dark: dark, to: url), url)
+            }
+        }
+        let copyURL = outDir.appendingPathComponent("mirror-confirmation-copy.json")
+        record(writeConfirmationCopy(to: copyURL), copyURL)
+        return failed
+    }
+
+    /// One state of the Mirror another Mac tile, as the manager would hand it over.
+    struct MirrorTilePose {
+        let name: String
+        let paired: MirrorSettingsTileBody.Paired?
+        let message: MirrorTileMessage
+        var link = ""
+        var code = ""
+        var isPairing = false
+
+        static let host = DemoFixture.mirrorHostName
+
+        static func paired(_ state: MacDirectSyncMirrorState, syncedAgo: TimeInterval) -> MirrorSettingsTileBody.Paired {
+            MirrorSettingsTileBody.Paired(
+                serverName: host, state: state, lastSyncedAt: Date().addingTimeInterval(-syncedAgo), isCheckingMac: false)
+        }
+
+        @MainActor static var all: [MirrorTilePose] {
+            let unreachable = MirrorCopy.clientError(.unreachable(""))
+            let wrongCode = MacMirrorPairingError.client(.invalidCode).userMessage
+            return [
+                MirrorTilePose(name: "unpaired", paired: nil, message: .none),
+                MirrorTilePose(
+                    name: "exchanging", paired: nil, message: .none,
+                    link: "http://100.101.102.103:48712", code: "K7Q4-9XPM", isPairing: true),
+                MirrorTilePose(name: "live", paired: paired(.live(.tailscaleHTTPS), syncedAgo: 60), message: .none),
+                MirrorTilePose(name: "reconnecting", paired: paired(.reconnecting, syncedAgo: 4 * 60), message: .none),
+                MirrorTilePose(name: "offline", paired: paired(.offline, syncedAgo: 40 * 60), message: .error(unreachable)),
+                MirrorTilePose(
+                    name: "different-mac", paired: paired(.differentMac, syncedAgo: 3 * 60),
+                    message: .error(MirrorCopy.differentMac)),
+                MirrorTilePose(
+                    name: "revocation", paired: nil,
+                    message: .revocation(MirrorCopy.revocationNotice(hostName: host))),
+                MirrorTilePose(
+                    name: "pairing-error", paired: nil, message: .error(wrongCode),
+                    link: "http://100.101.102.103:48712", code: "K7Q4-9XPN"),
+                // R17: a link that failed while mirroring leaves the pairing; its error shows.
+                MirrorTilePose(
+                    name: "pairing-error-while-mirroring", paired: paired(.live(.tailscaleHTTPS), syncedAgo: 60),
+                    message: .error(MacMirrorPairingError.client(.pairingExpired).userMessage)),
+            ]
+        }
+    }
+
+    private static func renderMirrorTile(_ pose: MirrorTilePose, dark: Bool, to url: URL) async -> Bool {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        // The detail column's tile width at the default window: 800 − 216 sidebar − 2 × 20.
+        let tileWidth: CGFloat = 544
+        let root = SettingsTile("Mirror another Mac") {
+            MirrorSettingsTileBody(
+                paired: pose.paired, message: pose.message,
+                hostOrLinkInput: .constant(pose.link), codeInput: .constant(pose.code),
+                isPairing: pose.isPairing,
+                canSubmitPairing: MirrorPairingInput.submission(linkOrHost: pose.link, typedCode: pose.code) != nil)
+        }
+            .frame(width: tileWidth)
+            .padding(20)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: tileWidth + 40, height: 10)
+        hosting.frame = NSRect(origin: .zero, size: NSSize(width: tileWidth + 40, height: max(hosting.fittingSize.height, 80)))
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = hosting.appearance
+        window.contentView = hosting
+        // Below the wallpaper, as every other capture here: composited, never seen.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        keepOnOneDisplay(window)
+        window.orderFrontRegardless()
+        window.displayIfNeeded()
+        try? await Task.sleep(for: .milliseconds(300))
+        let captured = capture(window: window, to: url)
+        window.orderOut(nil)
+        return captured
+    }
+
+    /// R16: the three wordings, straight from `MirrorPairingConfirmationCopy`.
+    private static func writeConfirmationCopy(to url: URL) -> Bool {
+        let address = "http://100.101.102.103:48712"
+        let current = MirrorPairingCurrentHost(name: DemoFixture.mirrorHostName, addresses: [address])
+        let cases: [(String, MirrorPairingConfirmationCopy)] = [
+            ("not-mirroring", .make(address: address, currentHost: nil)),
+            ("same-host", .make(address: address, currentHost: current)),
+            ("different-address", .make(address: "http://100.64.0.12:48712", currentHost: current)),
+        ]
+        let json = cases.map { name, copy in
+            ["case": name, "title": copy.title, "message": copy.message, "confirm": copy.confirmLabel, "cancel": "Cancel"]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else {
+            return false
+        }
+        return (try? data.write(to: url)) != nil
     }
 }
 

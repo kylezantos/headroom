@@ -11,9 +11,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run. Runs on main are never cancelled: branches
+# need not be up to date to merge, so the run on main is the only test of each merged result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   swift-package:
@@ -23,7 +25,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: xcodebuild -version && swift --version
       - run: swift build
       # These suites launch real programs and time them against deadlines of a few seconds.
@@ -46,7 +48,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Unpack Sparkle
         run: ./Scripts/build-app.sh --deps-only
       - name: Cold-host handoff cleanup
@@ -66,7 +68,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: HeadroomIOS
         run: |
           xcodebuild -project Headroom.xcodeproj -scheme HeadroomIOS \

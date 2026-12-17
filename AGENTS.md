@@ -886,7 +886,21 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   invented deadline. Decode
   preferred+fallback fields (schema migrated recently, deprecated cent fields) — don't
   "fix" the parser when the source changed. `GROK_HOME` isolation is verified the same way
-  as Claude/Codex; re-diagnose with `--probe-grok`.
+  as Claude/Codex; re-diagnose with `--probe-grok` (it prints which route ran).
+  **Grok Build 2.x (issue #314, Dec 2026).** The unified 2.x build keeps its login as a Cursor
+  session (`cursor::session` in `auth.json`) and also answers `x.ai/billing` with `-32601`.
+  `GrokCLIUsageSource` reads `grok --version` and sends 2.0 and later to the official
+  `grok usage --json`, the only other entry in the closed `GrokCommand` set (`grok` treats
+  unknown words as a prompt); older or unreadable versions keep ACP then HTTP unchanged. Never
+  send, refresh or reuse the `cursor::session` token, and never call cursor.com, api2.cursor.sh
+  or x.ai with it: `GrokAuthBlob.parse` refuses it (`authFromNewerClient`, transient, never
+  "Sign in again", since that sign-in works) and only its `email` is read, for identity.
+  Classify 2.x from exit status and stdout only; exit 1 with empty stdout is signed out only
+  when the account has no `auth.json`. The signed-in JSON shape is unverified (BUGS.md):
+  `GrokUsageCommandParser` decodes only `usedPercent`, `resetsAtMs` and `period`, names the 2.0.21
+  binary carries, and refuses anything ambiguous. `GROK_AUTH_PATH` and `GROK_AUTH` outrank
+  `GROK_HOME` (verified on 2.0.21), so every read and sign-in handoff clears them
+  (`GrokLoginOverride`). See `docs/solutions/grok-build-usage-feasibility.md`.
 - **Cursor usage comes from driving the official `cursor-agent` `/usage` TUI panel in a
   PTY** (`CursorUsageCLIProbe`), same official-client boundary as Claude — never reuse
   `WorkosCursorSessionToken`, read `state.vscdb`, or call private dashboard endpoints (ToS

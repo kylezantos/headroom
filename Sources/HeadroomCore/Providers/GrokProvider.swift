@@ -47,8 +47,12 @@ public struct GrokProvider: UsageProvider {
 
     private func fetchUsageSnapshot() async -> UsageSnapshot {
         switch await source.fetchUsage() {
+        case .payload(let data, .usageCommand): return decodeUsageCommand(data)
         case .payload(let data, _): return decode(data)
         case .methodUnavailable: return stale(.providerSetup(.grokTransientCapture))
+        // Issue #314: a 2.x login met on the 1.x path (its version unreadable) is transient,
+        // never "unreadable, sign in again": that sign-in works and the prompt would loop.
+        case .authFromNewerClient: return stale(.transient(GrokUsageCommandCopy.newerClient))
         case .cliNotFound: return stale(.providerSetup(.grokCLIMissing))
         case .authAbsent: return stale(.providerSetup(.grokAuthAbsent))
         case .authPermissionDenied: return stale(.providerSetup(.grokPermissionDenied))
@@ -71,6 +75,20 @@ public struct GrokProvider: UsageProvider {
             providerID: id,
             windows: [window],
             planLabel: dto.subscriptionTier,
+            capturedAt: now(),
+            freshness: .live
+        )
+    }
+
+    /// Grok Build 2.x. The plan name is not decoded: no evidence places it in the print.
+    private func decodeUsageCommand(_ body: Data) -> UsageSnapshot {
+        guard let window = GrokUsageCommandParser.window(from: body) else {
+            return stale(.decode(GrokUsageCommandCopy.unrecognized))
+        }
+        return UsageSnapshot(
+            providerID: id,
+            windows: [window],
+            planLabel: nil,
             capturedAt: now(),
             freshness: .live
         )

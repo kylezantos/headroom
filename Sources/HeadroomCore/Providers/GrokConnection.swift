@@ -15,9 +15,12 @@ public enum GrokCLI {
         mode: SetupHandoffMode = .standard,
         executablePath: String? = nil
     ) -> String {
-        let home = grokHome.map { "GROK_HOME=\(shellQuoted($0)) " } ?? "env -u GROK_HOME "
+        // Issue #314: an inherited login override outranks `GROK_HOME`, so the login would
+        // land in another account's file. One `env` clears them for this command only.
+        let unsetOverrides = GrokLoginOverride.variables.map { "-u \($0)" }.joined(separator: " ")
+        let home = grokHome.map { "GROK_HOME=\(shellQuoted($0)) " } ?? "-u GROK_HOME "
         let executable = executablePath.map(shellQuoted) ?? "grok"
-        return "\(home)\(executable) \(loginArguments(for: mode).joined(separator: " "))"
+        return "env \(unsetOverrides) \(home)\(executable) \(loginArguments(for: mode).joined(separator: " "))"
     }
 
     public static func loginScript(
@@ -26,7 +29,8 @@ public enum GrokCLI {
         mode: SetupHandoffMode = .standard,
         completionMarker: SetupCompletionMarker? = nil
     ) -> String {
-        let accountExport = grokHome.map { "export GROK_HOME=\(shellQuoted($0))\n" } ?? "unset GROK_HOME\n"
+        let accountExport = (grokHome.map { "export GROK_HOME=\(shellQuoted($0))\n" } ?? "unset GROK_HOME\n")
+            + "unset \(GrokLoginOverride.variables.joined(separator: " "))\n"
         let accountNote = grokHome == nil ? "" : """
         echo "Sign in with the Grok account you want to add. This login is kept separate"
         echo "from your main Grok Build account."

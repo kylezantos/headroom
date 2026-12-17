@@ -27,7 +27,8 @@ public extension GrokAccountEmailReading {
 /// the composition root hands this the reader it already built for that account, not
 /// because a parallel resolver guesses the same directory again.
 ///
-/// The credential itself never leaves this type: only the extracted email is returned.
+/// The credential itself never leaves this type: only the extracted email is returned. A
+/// Grok Build 2.x `cursor::session` login is read for its email only (issue #314).
 public struct GrokCredentialEmailReader: GrokAccountEmailReading {
     private let authReader: any GrokAuthReading
 
@@ -36,12 +37,12 @@ public struct GrokCredentialEmailReader: GrokAccountEmailReading {
     }
 
     public func readAccountEmail() -> String? {
-        AccountEmail.normalized((try? authReader.readGrokCredential())?.email)
+        AccountEmail.normalized((try? authReader.readGrokAccountEmail()) ?? nil)
     }
 
     public func readAccountIdentity() -> AccountIdentityRead {
         do {
-            let email = AccountEmail.normalized(try authReader.readGrokCredential().email)
+            let email = AccountEmail.normalized(try authReader.readGrokAccountEmail())
             return AccountIdentity.grok(email: email).map { .identity($0, email: email) } ?? .absent
         } catch CredentialError.notLoggedIn {
             return .absent

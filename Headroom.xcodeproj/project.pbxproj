@@ -304,6 +304,7 @@
 		61AEE4C12CA5652095E6559A /* SetupCompletionCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35FDD3E9954F1D0C7FE0BC7B /* SetupCompletionCommand.swift */; };
 		61E201D44AE0B93B6C1D160B /* GrokAccountEmailReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B371EDE73E7D7D689ADFED6 /* GrokAccountEmailReader.swift */; };
 		62B21917D1E85812A16FEBDF /* ProviderOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487B9F8944A6744FFFDD4FC /* ProviderOrder.swift */; };
+		632F33782D730548E28F5109 /* GrokUsageCommandSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9946493E50C200D29B011796 /* GrokUsageCommandSource.swift */; };
 		63BAF6C50AD544D079ED4CC3 /* BankedResetNotificationBaseline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F20CCF51B5304F622A8D2C4 /* BankedResetNotificationBaseline.swift */; };
 		6413B5DB6069379CDB583B80 /* CompactAccountRowRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9501B828B59C64F77A8A184A /* CompactAccountRowRecipe.swift */; };
 		642756141F309A75FF31D15E /* WidgetVesselGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1403220889349066990732C4 /* WidgetVesselGeometry.swift */; };
@@ -1083,6 +1084,7 @@
 		978F48660B10AF971A6E76E4 /* SetupSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSessions.swift; sourceTree = "<group>"; };
 		97F76A65E918F593C48D2640 /* CompanionDemoModeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionDemoModeStore.swift; sourceTree = "<group>"; };
 		9939940F4B8449F613A466EE /* CompanionPayloadBudget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionPayloadBudget.swift; sourceTree = "<group>"; };
+		9946493E50C200D29B011796 /* GrokUsageCommandSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokUsageCommandSource.swift; sourceTree = "<group>"; };
 		9965B78C8766A7FA857A6F6D /* HeadroomWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadroomWidgets.swift; sourceTree = "<group>"; };
 		9966C9BF452574E82D0C02BB /* CompanionMirrorProjector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionMirrorProjector.swift; sourceTree = "<group>"; };
 		9A6CFE1FD3BFB7466F97A7B4 /* ProviderReorderSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderReorderSurface.swift; sourceTree = "<group>"; };
@@ -1946,6 +1948,7 @@
 				F461F3CFADEDB16809F8BB7F /* GrokConnection.swift */,
 				3D2DD5C8BCCC8BADC9508D07 /* GrokDTOs.swift */,
 				517F99ED6491D1BC1A6858EF /* GrokProvider.swift */,
+				9946493E50C200D29B011796 /* GrokUsageCommandSource.swift */,
 				3CFDB70D92C7145AFEEAF520 /* GrokUsageSource.swift */,
 				AD1C5E48B35958680F7C0822 /* OpenCodeConnection.swift */,
 				203F62D3B1CF38D4B51DBA56 /* OpenCodeDTOs.swift */,
@@ -2417,6 +2420,7 @@
 				70B419358A09B982B2549663 /* GrokConnection.swift in Sources */,
 				07FEC9311797B972C4DBC492 /* GrokDTOs.swift in Sources */,
 				6B973081D0827D6B75293F95 /* GrokProvider.swift in Sources */,
+				632F33782D730548E28F5109 /* GrokUsageCommandSource.swift in Sources */,
 				D7CAC892DFB775932331FFBA /* GrokUsageSource.swift in Sources */,
 				11357F0336085A2018072034 /* HalftoneGeometry.swift in Sources */,
 				7A415B4E9246C1CB4DF06150 /* HeadroomIOSWidgetConfiguration.swift in Sources */,

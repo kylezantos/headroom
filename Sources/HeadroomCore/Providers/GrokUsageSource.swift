@@ -4,6 +4,8 @@ import Darwin
 public enum GrokUsageTransport: String, Sendable, Equatable {
     case stdio
     case http
+    /// Grok Build 2.x: the official `grok usage --json` print (`GrokUsageCommandSource`).
+    case usageCommand
 }
 
 public enum GrokUsageSourceResult: Sendable, Equatable {
@@ -15,8 +17,22 @@ public enum GrokUsageSourceResult: Sendable, Equatable {
     case authUnsafePermissions
     case authMalformed
     case authIOFailure
+    /// Issue #314: `auth.json` holds only Grok Build 2.x's `cursor::session` login. It is a
+    /// Cursor session token, so the 1.x billing request is never sent with it, and it is not
+    /// "unreadable": the sign-in works, so telling the user to sign in again would loop.
+    case authFromNewerClient
     case rejectedAuth
     case failure(FailureReason)
+}
+
+/// Environment variables the official Grok CLI reads to pick a login other than the one under
+/// its home. `GROK_AUTH_PATH` names another login file and outranks `GROK_HOME`; `GROK_AUTH`
+/// carries a login inline and outranks the file. Both verified on Grok Build 2.0.21 from the
+/// CLI's own log of the path it read (`docs/solutions/grok-build-usage-feasibility.md`); 1.0.112
+/// carries the same names. Headroom clears both on every read and every sign-in handoff, so
+/// each account reads only the login under its own home.
+public enum GrokLoginOverride {
+    public static let variables = ["GROK_AUTH_PATH", "GROK_AUTH"]
 }
 
 public protocol GrokUsageSource: Sendable {
@@ -40,25 +56,60 @@ public struct GrokCredential: Sendable, Equatable {
 
 public protocol GrokAuthReading: Sendable {
     func readGrokCredential() throws -> GrokCredential
+    /// The signed-in account's email only, for identity and the row label. Unlike
+    /// `readGrokCredential`, it also reads a Grok Build 2.x `cursor::session` login, whose
+    /// token is never taken.
+    func readGrokAccountEmail() throws -> String?
+}
+
+public extension GrokAuthReading {
+    func readGrokAccountEmail() throws -> String? {
+        try readGrokCredential().email
+    }
+}
+
+/// Thrown when `auth.json` has no first-party x.ai login but does hold Grok Build 2.x's
+/// `cursor::session` login (issue #314). Distinct from `CredentialError.malformed`: the file
+/// is the newer client's, and its token is never used.
+public enum GrokAuthFormatError: Error, Equatable {
+    case newerClientLogin
 }
 
 public enum GrokAuthBlob {
+    /// Grok Build 2.x writes its one login under this key, for "Sign in with Grok" too
+    /// (issue #314). The record is a Cursor session: only its email is ever read.
+    static let cursorSessionScope = "cursor::session"
+
     public static func parse(_ data: Data) throws -> GrokCredential {
         let root = try CredentialError.jsonObject(data)
-        let candidates = root.keys.sorted().compactMap { scope -> (String, [String: Any])? in
-            guard scope.hasPrefix("https://auth.x.ai::"),
-                  let entry = root[scope] as? [String: Any]
-            else { return nil }
-            return (scope, entry)
+        guard let entry = firstPartyRecord(in: root) else {
+            if root[cursorSessionScope] is [String: Any] { throw GrokAuthFormatError.newerClientLogin }
+            throw CredentialError.malformed
         }
-        guard let entry = candidates.first?.1,
-              (entry["auth_mode"] as? String)?.lowercased() != "web_login",
+        guard (entry["auth_mode"] as? String)?.lowercased() != "web_login",
               let token = entry["key"] as? String, !token.isEmpty,
               let userID = entry["user_id"] as? String, !userID.isEmpty
         else { throw CredentialError.malformed }
         // Best-effort identity out of the *same* selected record — never a second scan,
         // so the email always belongs to the account whose token we just took.
         return GrokCredential(accessToken: token, userID: userID, email: email(in: entry))
+    }
+
+    /// The account email for identity. A 1.x file keeps exactly the record `parse` selects;
+    /// a file with no first-party record reads the 2.x `cursor::session` record's `email`
+    /// field and nothing else from it. Throws `.malformed` when neither record exists.
+    public static func accountEmail(_ data: Data) throws -> String? {
+        let root = try CredentialError.jsonObject(data)
+        if firstPartyRecord(in: root) != nil { return try parse(data).email }
+        guard let session = root[cursorSessionScope] as? [String: Any] else { throw CredentialError.malformed }
+        return email(in: session)
+    }
+
+    private static func firstPartyRecord(in root: [String: Any]) -> [String: Any]? {
+        root.keys.sorted().lazy.compactMap { scope -> [String: Any]? in
+            guard scope.hasPrefix("https://auth.x.ai::") else { return nil }
+            return root[scope] as? [String: Any]
+        }.first
     }
 
     private static func email(in entry: [String: Any]) -> String? {
@@ -89,11 +140,21 @@ public struct GrokAuthFileReader: GrokAuthReading {
     }
 
     public func readGrokCredential() throws -> GrokCredential {
+        try read(GrokAuthBlob.parse)
+    }
+
+    public func readGrokAccountEmail() throws -> String? {
+        try read(GrokAuthBlob.accountEmail)
+    }
+
+    private func read<T>(_ decode: (Data) throws -> T) throws -> T {
         do {
             let data = try readData(path)
             guard permissionsAreSafe(path) else { throw CredentialError.unsafePermissions }
-            return try GrokAuthBlob.parse(data)
+            return try decode(data)
         } catch let error as CredentialError {
+            throw error
+        } catch let error as GrokAuthFormatError {
             throw error
         } catch let error as CocoaError {
             switch error.code {
@@ -262,6 +323,9 @@ public struct GrokACPUsageSource: GrokUsageSource {
         // The built-in account always means the official CLI default. A custom value
         // inherited from a Terminal launch must not silently select another account.
         if overrides["GROK_HOME"] == nil { result.removeValue(forKey: "GROK_HOME") }
+        // Issue #314: an inherited login override outranks `GROK_HOME`, so an extra account
+        // would read the main login. Cleared for every account.
+        GrokLoginOverride.variables.forEach { result.removeValue(forKey: $0) }
         overrides.forEach { result[$0.key] = $0.value }
         result["PATH"] = loginPath
         return result
@@ -296,6 +360,8 @@ public struct GrokHTTPUsageSource: GrokUsageSource {
             return .authUnsafePermissions
         } catch CredentialError.malformed {
             return .authMalformed
+        } catch GrokAuthFormatError.newerClientLogin {
+            return .authFromNewerClient
         } catch {
             return .authIOFailure
         }

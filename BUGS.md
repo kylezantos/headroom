@@ -4,6 +4,53 @@ Non-blocking items. The earlier OAuth/Keychain-token approach and its U9 spike a
 Anthropic prohibits and blocks third-party subscription-OAuth use, so Claude now reads the
 official `claude` CLI's `/usage` panel instead.
 
+## Grok Build 2.x: unverified until a signed-in capture (issue #314, 2026-12-16)
+
+Every 2.x check ran signed out, from a scratch home (`docs/solutions/grok-build-usage-feasibility.md`).
+
+- **The signed-in `grok usage --json` shape is unverified.** `GrokUsageCommandParser` takes
+  `usedPercent`, `resetsAtMs` and `period` (names 2.0.21's own binary carries) from the top-level
+  object or exactly one direct child, and refuses anything else as "Headroom can’t read this
+  Grok Build version’s usage yet". The fixtures in `GrokBuild2Tests` are synthetic. One
+  sanitized capture (`swift run Headroom --probe-grok` prints the route, then the parsed window)
+  should replace the search with the real envelope, add a real fixture, and say whether the plan
+  name is in the print (it is not decoded now).
+- **No model call and no lingering service are documented, not observed.** The CLI's help says
+  `grok usage` with no session ID reads the plan's limit from its background service. A signed-in
+  run should confirm it spends nothing and leaves no service process behind (a signed-out run
+  exits in about a second and leaves none). Its first run unpacks about 350 MB into
+  `$HOME/.grok/runtime` even for an extra account's `GROK_HOME`.
+- **Signed out reads transient while `auth.json` exists.** The CLI prints "Not signed in" on
+  stderr, which Headroom does not read, so exit 1 with empty stdout is Sign In only when the
+  account's `auth.json` is absent. Whether 2.x `grok logout` removes the file is unverified.
+- **An upgraded 1.x file holding both records** names the account from the `auth.x.ai` record,
+  which 2.x may no longer use.
+- **"Usage limits are managed by your team." with `--json`.** The documentation gives it for
+  `grok usage`; whether `--json` prints it, or a JSON variant (`managedByTeam`), is unseen. The
+  JSON variant reads as unrecognised.
+- **Second 2.x account untested**, as in the issue thread.
+
+## Cursor row can drive Grok Build 2.x as `cursor-agent` (issue #314, 2026-12-16)
+
+Investigated only; the Cursor probe is unchanged. The unified installer
+(`https://x.ai/cli/unified/install.sh`, read 2026-12-16) links `~/.local/bin/cursor-agent` to
+Grok's `agent-host` when nothing has that name and no Cursor switch record exists ("A Cursor
+editor's `cursor agent` shim runs cursor-agent, which this build answers to"). `~/.local/bin`
+is the first of `CursorUsageCLIProbe.fallbackPaths`, so someone with Grok 2.x and no Cursor CLI
+gets a Cursor row that runs Grok. In a scratch home, 2.0.21 run as `cursor-agent`:
+
+- `cursor-agent --version` prints `grok 2.0.21 (87734434fd21, public 1.0.112) [unified]`.
+- `cursor-agent status --format json` answers Cursor's shape (`"status": "unauthenticated"`,
+  `"isAuthenticated": false`), so `classifyAuthStatus` reads it as Cursor signed out: the row
+  asks to sign in to Cursor, and that handoff's `cursor-agent login` would be Grok's login.
+- In a PTY, with no input sent, the first screen sets the window title `grok` and waits on
+  terminal queries (OSC 7501, XTVERSION) without painting Cursor's "Ask (shift+tab to cycle)"
+  prompt, so the probe's ready gate never passes and it types nothing; the row ends transient or
+  "Cursor Agent opened an unrecognized screen". Signed in, unobserved.
+
+A fix would detect the Grok binary (its `--version` print) before any Cursor read and say so on
+the Cursor row, rather than offering a Cursor sign-in.
+
 ## Mirror mode: unverified on two real Macs, and open items (2026-12-16)
 
 Mirror mode (a second Mac showing a host Mac's usage over Direct Sync, AGENTS.md › Mirror Mode)
@@ -229,9 +276,12 @@ The Claude probe drops an inherited `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKE
   otherwise.
 - **Other routing variables are unchecked**: Bedrock/Vertex switches, a custom base URL,
   `apiKeyHelper`. Verify each against the official CLI before stripping anything.
-- **Grok is unchecked.** Whether an inherited `XAI_API_KEY` (or similar) changes what
-  `grok agent stdio` billing reports is unknown. Cursor and Copilot already drop theirs; Codex
-  reads over HTTP and has no CLI environment.
+- **Grok is partly checked (issue #314, 2026-12-16).** `GROK_AUTH_PATH` and `GROK_AUTH` outrank
+  `GROK_HOME` (seen on 2.0.21) and are now cleared on every read and sign-in handoff. Whether an
+  inherited `XAI_API_KEY`, `CURSOR_API_KEY` or `CURSOR_ACCESS_TOKEN` changes what `grok usage`
+  or `grok agent stdio` reports is still unchecked: 2.0.21's strings show each one can
+  authenticate, but testing it would send a made-up key to x.ai or Cursor. Cursor and Copilot
+  already drop theirs; Codex reads over HTTP and has no CLI environment.
 
 ## Open contributor PRs: maintainer-side work (2026-11-17)
 

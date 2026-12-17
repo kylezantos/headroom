@@ -20,11 +20,19 @@ Every 2.x check ran signed out, from a scratch home (`docs/solutions/grok-build-
   run should confirm it spends nothing and leaves no service process behind (a signed-out run
   exits in about a second and leaves none). Its first run unpacks about 350 MB into
   `$HOME/.grok/runtime` even for an extra account's `GROK_HOME`.
-- **Signed out reads transient while `auth.json` exists.** The CLI prints "Not signed in" on
-  stderr, which Headroom does not read, so exit 1 with empty stdout is Sign In only when the
-  account's `auth.json` is absent. Whether 2.x `grok logout` removes the file is unverified.
-- **An upgraded 1.x file holding both records** names the account from the `auth.x.ai` record,
-  which 2.x may no longer use.
+- **Signed out reads transient while a `cursor::session` record exists.** The CLI prints "Not
+  signed in" on stderr, which Headroom does not read, so exit 1 with empty stdout is Sign In only
+  when the account's `auth.json` holds no `cursor::session` record. Whether 2.x `grok logout`
+  removes that record is unverified.
+- **An upgraded 1.x file holding both usable records** names the account from the `auth.x.ai`
+  record, which 2.x may no longer use.
+- **Each read ends the CLI's whole process group.** `GrokProcessRunner` uses
+  `StdioChildProcess.terminate()`, which signals the group after every run. If 2.x's background
+  service (which `grok usage` needs) lives in that group, every poll kills it and the next
+  cold-starts it, which may answer exit 1 with empty stdout every time (read here as transient,
+  or Sign In when no 2.x record exists). The first run's ~350 MB unpack into
+  `$HOME/.grok/runtime` may also outlast the 30 s deadline. Both unverified without a signed-in
+  account; `StdioChildProcess` is unchanged.
 - **"Usage limits are managed by your team." with `--json`.** The documentation gives it for
   `grok usage`; whether `--json` prints it, or a JSON variant (`managedByTeam`), is unseen. The
   JSON variant reads as unrecognised.

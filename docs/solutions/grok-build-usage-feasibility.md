@@ -97,17 +97,29 @@ serializer strings carry `PlanUsage` with `period`, `usedPercent`, `resetsAtMs`,
 `partialFailure`, inside an internally tagged `AccountUsage` (`planUsage`, `managedByTeam`,
 `apiKey`, `modelEndpoint`, `noBillingData`).
 
-What Headroom does on 2.x (`GrokUsageCommandSource.swift`): `grok --version` (memoized per
-resolved path and modification date, asked again on a user request) routes 2.0 and later to
-`grok usage --json`, the only other command in the closed `GrokCommand` set; older or
-unreadable versions keep the 1.x path unchanged. Classification reads exit status and stdout
-only: exit 1 with empty stdout is signed out only when the account's `auth.json` does not
-exist, otherwise transient; every unmatched case is transient. The `cursor::session` token is
-never taken or sent: `GrokAuthBlob.parse` throws `newerClientLogin` for a file that
-holds only that record, so the HTTP fallback sends nothing and the row reads "Couldn’t read
-Grok Build 2 usage" instead of "sign-in data is unreadable. Sign in again". Only the record's
-`email` is read, for identity. Every read and sign-in handoff clears `GROK_AUTH_PATH` and
-`GROK_AUTH`.
+`grok usage` is not on every 1.x: 1.0.112 has it (same help text as 2.0.21), but 1.0.13
+(`grok 1.0.13 (5e9a58528b76)`, fetched from `https://x.ai/cli/grok-1.0.13-macos-aarch64`, which
+publishes no `.sha256`; only `--version` and `--help` were run) lists no `usage` among its
+commands and reads `grok [OPTIONS] [PROMPT] [COMMAND]`, so there `usage --json` would be a prompt.
+
+What Headroom does on 2.x (`GrokUsageCommandSource.swift`): `grok --version` routes 2.0 and
+later to `grok usage --json`, the only other command in the closed `GrokCommand` set; older or
+unreadable versions keep the 1.x path unchanged. Because of 1.0.13, the version is read right
+before every `usage` run and a 2.x verdict is never reused; only an older-than-2.0 verdict is
+remembered for timer polls (per resolved path and modification date, asked again on a user
+request), since the 1.x path runs no `usage`. Both run from `~/Library/Application
+Support/Headroom/GrokProbe`. Classification reads exit status and stdout only: exit 1 with
+empty stdout is signed out when the account's `auth.json` holds no `cursor::session` record
+(missing, unreadable, or only a 1.x `auth.x.ai` record that 2.x does not read, the usual state
+just after upgrading), and transient when it holds one; every unmatched case is transient. The
+`cursor::session` token is never taken or sent: `GrokAuthBlob.parse` throws `newerClientLogin`
+for any file with that record and no usable first-party record, so the HTTP fallback sends
+nothing and the row reads "Couldn’t read Grok Build 2 usage" instead of "sign-in data is
+unreadable. Sign in again". Only the record's `email` is read, for identity, including when an
+unusable `auth.x.ai` record sits beside it. The parser also refuses a truthy `partialFailure`,
+a `resetsAtMs` outside plausible milliseconds, and a reset not after the reading's time; a
+`usedPercent` above 100 is kept and clamped for display, as for every provider. Every read and
+sign-in handoff clears `GROK_AUTH_PATH` and `GROK_AUTH`.
 
 Unverified, needing one signed-in 2.x capture (BUGS.md):
 
@@ -118,10 +130,12 @@ Unverified, needing one signed-in 2.x capture (BUGS.md):
 - Whether `grok usage --json` makes any model call (its documentation says it reads the plan's
   limit from the background service), and whether a signed-in run leaves a background service
   running after it exits.
-- Whether `grok logout` on 2.x removes `auth.json` (if it leaves the file, a signed-out row
-  reads transient rather than Sign In).
-- What 2.x keeps in `auth.json` after an upgrade from 1.x; when both an `auth.x.ai` and a
-  `cursor::session` record exist, the email comes from the `auth.x.ai` one.
+- Whether `grok logout` on 2.x removes the `cursor::session` record (if it leaves it, a
+  signed-out row reads transient rather than Sign In).
+- What 2.x keeps in `auth.json` after an upgrade from 1.x; when a usable `auth.x.ai` and a
+  `cursor::session` record both exist, the email comes from the `auth.x.ai` one.
+- Whether the background service runs in the CLI's process group (each read ends that group)
+  and whether the first-run unpack fits the 30 s deadline (BUGS.md).
 
 ## Remaining boundaries
 

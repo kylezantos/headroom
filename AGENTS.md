@@ -895,8 +895,10 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   send, refresh or reuse the `cursor::session` token, and never call cursor.com, api2.cursor.sh
   or x.ai with it: `GrokAuthBlob.parse` refuses it (`authFromNewerClient`, transient, never
   "Sign in again", since that sign-in works) and only its `email` is read, for identity.
-  Classify 2.x from exit status and stdout only; exit 1 with empty stdout is signed out only
-  when the account has no `auth.json`. The signed-in JSON shape is unverified (BUGS.md):
+  The version is read before every `usage` run, never memoized for it: 1.0.13 has no `usage`
+  subcommand, so a swapped-in old 1.x would take `usage --json` as a prompt. Classify 2.x from
+  exit status and stdout only; exit 1 with empty stdout is signed out when the account's
+  `auth.json` holds no `cursor::session` record (a 1.x-only file after upgrading included). The signed-in JSON shape is unverified (BUGS.md):
   `GrokUsageCommandParser` decodes only `usedPercent`, `resetsAtMs` and `period`, names the 2.0.21
   binary carries, and refuses anything ambiguous. `GROK_AUTH_PATH` and `GROK_AUTH` outrank
   `GROK_HOME` (verified on 2.0.21), so every read and sign-in handoff clears them

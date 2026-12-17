@@ -92,8 +92,10 @@ enum GrokUsageCommandClassifier {
     /// with nothing on stdout (its sentence goes to stderr), and so do the "background service
     /// can't report usage yet" and "shell route" answers. Those cannot be told apart from
     /// stdout, so exit 1 with empty stdout is signed out only when this account's `auth.json`
-    /// does not exist, and transient otherwise: never a sign-in prompt for a working login.
-    static func classifyUsage(_ output: GrokRunOutput?, authFileExists: Bool) -> GrokUsageSourceResult {
+    /// holds no 2.x `cursor::session` record (missing, unreadable, or only a 1.x `auth.x.ai`
+    /// record, which 2.x does not read), and transient when it holds one: never a sign-in
+    /// prompt for a working 2.x login, and never a dead end for a 1.x login after an upgrade.
+    static func classifyUsage(_ output: GrokRunOutput?, hasNewerClientLogin: Bool) -> GrokUsageSourceResult {
         guard let output else { return .failure(.transient("Couldn’t start Grok usage probe")) }
         guard !output.timedOut, !output.overflowed, let exitCode = output.exitCode else {
             return .failure(.providerSetup(.grokTransientCapture))
@@ -110,7 +112,7 @@ enum GrokUsageCommandClassifier {
             else { return .failure(.decode(GrokUsageCommandCopy.unrecognized)) }
             return .payload(output.stdout, transport: .usageCommand)
         case 1 where text.isEmpty:
-            return authFileExists ? .failure(.providerSetup(.grokTransientCapture)) : .authAbsent
+            return hasNewerClientLogin ? .failure(.providerSetup(.grokTransientCapture)) : .authAbsent
         default:
             return .failure(.providerSetup(.grokTransientCapture))
         }
@@ -125,8 +127,17 @@ enum GrokUsageCommandClassifier {
 /// So the record is taken from the top-level object or from exactly one of its direct child
 /// objects, and anything else, including two candidate records, is refused as unrecognised.
 /// Replace this with the real shape after one signed-in capture (BUGS.md).
+///
+/// Also refused: a record whose `partialFailure` is anything but absent, null or false (the
+/// reading may be incomplete); a `resetsAtMs` outside plausible Unix milliseconds (a
+/// seconds-scale value would read as January 1970); and a reset not after `now`. A
+/// `usedPercent` above 100 is kept as reported, like every other provider's utilization:
+/// `UsageWindow.percentUsed` clamps it for display.
 enum GrokUsageCommandParser {
-    static func window(from data: Data) -> UsageWindow? {
+    /// 2001-09-09 and 5138-11-16 in Unix milliseconds: any seconds-scale value is below the floor.
+    static let plausibleMilliseconds: ClosedRange<Double> = 1e12...1e14
+
+    static func window(from data: Data, now: Date) -> UsageWindow? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var candidates: [[String: Any]] = []
         if isPlanUsage(root) { candidates.append(root) }
@@ -135,8 +146,11 @@ enum GrokUsageCommandParser {
         }
         guard candidates.count == 1, let record = candidates.first,
               let usedPercent = number(record["usedPercent"]), usedPercent.isFinite, usedPercent >= 0,
-              let resetsAtMs = number(record["resetsAtMs"]), resetsAtMs.isFinite, resetsAtMs > 0
+              let resetsAtMs = number(record["resetsAtMs"]), plausibleMilliseconds.contains(resetsAtMs),
+              !hasPartialFailure(record)
         else { return nil }
+        let resetsAt = Date(timeIntervalSince1970: resetsAtMs / 1_000)
+        guard resetsAt > now else { return nil }
         // Scheduled reset evidence requires a genuine date (AGENTS.md Grok gotcha); a missing
         // or zero `resetsAtMs` is refused above rather than given a manufactured deadline.
         return UsageWindow(
@@ -145,8 +159,16 @@ enum GrokUsageCommandParser {
                 durationSeconds: nil
             ),
             utilization: usedPercent,
-            resetsAt: Date(timeIntervalSince1970: resetsAtMs / 1_000)
+            resetsAt: resetsAt
         )
+    }
+
+    private static func hasPartialFailure(_ record: [String: Any]) -> Bool {
+        switch record["partialFailure"] {
+        case nil, is NSNull: false
+        case let flag as NSNumber where CFGetTypeID(flag) == CFBooleanGetTypeID(): flag.boolValue
+        default: true
+        }
     }
 
     private static func isPlanUsage(_ object: [String: Any]) -> Bool {
@@ -193,14 +215,13 @@ public actor GrokCLIUsageSource: GrokUsageSource {
     private let resolveLoginPath: @Sendable () -> String
     private let inheritedEnvironment: @Sendable () -> [String: String]
     private let environmentOverrides: [String: String]
-    private let authFileExists: @Sendable () -> Bool
+    private let hasNewerClientLogin: @Sendable () -> Bool
     private let runner: Runner
     private let memoKey: @Sendable (String) -> AnyHashable?
 
-    /// The binary last read as 2.x, and the one last read as older. Timer polls reuse them;
-    /// a user request (Check Now, setup checks) always asks again, which is the only way a
-    /// shim that swaps the version behind an unchanged file is noticed.
-    private var usageCommandVersion: AnyHashable?
+    /// The binary last read as older than 2.0. Timer polls reuse it (the 1.x path runs no
+    /// `usage`, so a swap behind an unchanged file costs at most a transient reading); a user
+    /// request always asks again. A 2.x verdict is never reused (see `fetchUsage`).
     private var legacyVersion: AnyHashable?
     private var resolved: (String, String)?
     /// Which path the last read took, for `--probe-grok` only. Nil until a CLI was found.
@@ -222,7 +243,7 @@ public actor GrokCLIUsageSource: GrokUsageSource {
         self.init(
             legacy: legacy,
             environmentOverrides: environmentOverrides,
-            authFileExists: { FileManager.default.fileExists(atPath: authFile.path) },
+            hasNewerClientLogin: { GrokAuthFileReader(path: authFile).hasNewerClientLogin() },
             resolveExecutable: resolveExecutable,
             resolveLoginPath: resolveLoginPath,
             inheritedEnvironment: inheritedEnvironment,
@@ -234,7 +255,7 @@ public actor GrokCLIUsageSource: GrokUsageSource {
     init(
         legacy: any GrokUsageSource,
         environmentOverrides: [String: String],
-        authFileExists: @escaping @Sendable () -> Bool,
+        hasNewerClientLogin: @escaping @Sendable () -> Bool,
         resolveExecutable: @escaping @Sendable () -> String?,
         resolveLoginPath: @escaping @Sendable () -> String,
         inheritedEnvironment: @escaping @Sendable () -> [String: String],
@@ -243,7 +264,7 @@ public actor GrokCLIUsageSource: GrokUsageSource {
     ) {
         self.legacy = legacy
         self.environmentOverrides = environmentOverrides
-        self.authFileExists = authFileExists
+        self.hasNewerClientLogin = hasNewerClientLogin
         self.resolveExecutable = resolveExecutable
         self.resolveLoginPath = resolveLoginPath
         self.inheritedEnvironment = inheritedEnvironment
@@ -265,8 +286,10 @@ public actor GrokCLIUsageSource: GrokUsageSource {
             overrides: environmentOverrides,
             loginPath: loginPath
         )
-        if key == nil || key != usageCommandVersion || isUserRequested {
-            usageCommandVersion = nil
+        // The usage run is never memoized: 1.0.13 has no `usage` subcommand (`grok [PROMPT]
+        // [COMMAND]`), so a shim that swaps an old 1.x in behind an unchanged file would turn
+        // `usage --json` into a prompt. `--version` is read right before every usage run.
+        do {
             legacyVersion = nil
             let runner = runner
             let output = await CLIProcessThread.run { runner(.version, executable, environment) }
@@ -281,13 +304,12 @@ public actor GrokCLIUsageSource: GrokUsageSource {
                 legacyVersion = key
                 return await readLegacy()
             }
-            usageCommandVersion = key
         }
         lastRoute = .usageCommand
 
         let runner = runner
         let usage = await CLIProcessThread.run { runner(.planUsage, executable, environment) }
-        return GrokUsageCommandClassifier.classifyUsage(usage, authFileExists: authFileExists())
+        return GrokUsageCommandClassifier.classifyUsage(usage, hasNewerClientLogin: hasNewerClientLogin())
     }
 
     private func readLegacy(versionUnreadable: Bool = false) async -> GrokUsageSourceResult {
@@ -333,7 +355,7 @@ public actor GrokCLIUsageSource: GrokUsageSource {
             command,
             executable: executable,
             environment: environment,
-            workingDirectory: NSHomeDirectory(),
+            workingDirectory: GrokCLI.defaultWorkingDirectory.path,
             deadline: command == .version ? defaultVersionDeadline : defaultDeadline
         )
     }
@@ -351,6 +373,7 @@ enum GrokProcessRunner {
         workingDirectory: String,
         deadline: TimeInterval
     ) -> GrokRunOutput? {
+        try? FileManager.default.createDirectory(atPath: workingDirectory, withIntermediateDirectories: true)
         let launchPath = interpreter ?? executable
         let arguments = (interpreter.map { [$0, executable] } ?? [executable]) + command.arguments
         guard let process = StdioChildProcess.spawn(

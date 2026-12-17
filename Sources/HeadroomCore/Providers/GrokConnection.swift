@@ -6,6 +6,14 @@ public enum GrokCLI {
     public static let executableName = "grok"
     public static let loginCommand = "grok login"
 
+    /// The Headroom-owned folder `grok --version` and `grok usage --json` run from, as
+    /// OpenCode's and Antigravity's reads do, so the CLI never starts in a user's project.
+    public static var defaultWorkingDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("Headroom/GrokProbe", isDirectory: true)
+    }
+
     public static func resolveExecutable() -> String? {
         GrokACPUsageSource.resolveGrokPath()
     }

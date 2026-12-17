@@ -82,14 +82,15 @@ public enum GrokAuthBlob {
 
     public static func parse(_ data: Data) throws -> GrokCredential {
         let root = try CredentialError.jsonObject(data)
-        guard let entry = firstPartyRecord(in: root) else {
-            if root[cursorSessionScope] is [String: Any] { throw GrokAuthFormatError.newerClientLogin }
-            throw CredentialError.malformed
-        }
-        guard (entry["auth_mode"] as? String)?.lowercased() != "web_login",
+        // A file with the 2.x login is the newer client's whenever no usable first-party
+        // record sits beside it: never "malformed", which would send the user to sign in
+        // again with a sign-in that works.
+        let unusable: any Error = hasCursorSession(root) ? GrokAuthFormatError.newerClientLogin : CredentialError.malformed
+        guard let entry = firstPartyRecord(in: root),
+              (entry["auth_mode"] as? String)?.lowercased() != "web_login",
               let token = entry["key"] as? String, !token.isEmpty,
               let userID = entry["user_id"] as? String, !userID.isEmpty
-        else { throw CredentialError.malformed }
+        else { throw unusable }
         // Best-effort identity out of the *same* selected record — never a second scan,
         // so the email always belongs to the account whose token we just took.
         return GrokCredential(accessToken: token, userID: userID, email: email(in: entry))
@@ -100,9 +101,24 @@ public enum GrokAuthBlob {
     /// field and nothing else from it. Throws `.malformed` when neither record exists.
     public static func accountEmail(_ data: Data) throws -> String? {
         let root = try CredentialError.jsonObject(data)
-        if firstPartyRecord(in: root) != nil { return try parse(data).email }
-        guard let session = root[cursorSessionScope] as? [String: Any] else { throw CredentialError.malformed }
-        return email(in: session)
+        do {
+            return try parse(data).email
+        } catch GrokAuthFormatError.newerClientLogin {
+            // No usable first-party record (absent, `web_login`, or missing its fields)
+            // beside a 2.x login: name the account from the 2.x record.
+            guard let session = root[cursorSessionScope] as? [String: Any] else { throw CredentialError.malformed }
+            return email(in: session)
+        }
+    }
+
+    /// Whether the file holds a 2.x `cursor::session` record, as an object. Reads no field of it.
+    public static func hasCursorSession(_ data: Data) -> Bool {
+        guard let root = try? CredentialError.jsonObject(data) else { return false }
+        return hasCursorSession(root)
+    }
+
+    private static func hasCursorSession(_ root: [String: Any]) -> Bool {
+        root[cursorSessionScope] is [String: Any]
     }
 
     private static func firstPartyRecord(in root: [String: Any]) -> [String: Any]? {
@@ -145,6 +161,13 @@ public struct GrokAuthFileReader: GrokAuthReading {
 
     public func readGrokAccountEmail() throws -> String? {
         try read(GrokAuthBlob.accountEmail)
+    }
+
+    /// Whether this account's file holds a Grok Build 2.x login record. False when the file is
+    /// missing or unreadable. Only the key's presence is checked; no field is taken.
+    public func hasNewerClientLogin() -> Bool {
+        guard let data = try? readData(path) else { return false }
+        return GrokAuthBlob.hasCursorSession(data)
     }
 
     private func read<T>(_ decode: (Data) throws -> T) throws -> T {

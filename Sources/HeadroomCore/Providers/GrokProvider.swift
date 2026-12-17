@@ -82,7 +82,7 @@ public struct GrokProvider: UsageProvider {
 
     /// Grok Build 2.x. The plan name is not decoded: no evidence places it in the print.
     private func decodeUsageCommand(_ body: Data) -> UsageSnapshot {
-        guard let window = GrokUsageCommandParser.window(from: body) else {
+        guard let window = GrokUsageCommandParser.window(from: body, now: now()) else {
             return stale(.decode(GrokUsageCommandCopy.unrecognized))
         }
         return UsageSnapshot(

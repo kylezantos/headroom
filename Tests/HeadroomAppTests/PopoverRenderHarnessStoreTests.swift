@@ -16,7 +16,7 @@ struct PopoverRenderHarnessStoreTests {
 
     @Test func envelopeShowsEveryProviderInTheFixture() {
         let store = PopoverRenderHarness.multiStore(for: .envelope)
-        #expect(store.providerOrder == [.claude, .codex, .grok, .cursor, .copilot])
+        #expect(store.providerOrder == [.claude, .codex, .grok, .cursor, .copilot, .devin])
     }
 
     /// Copilot plan U7: Copilot defaults OFF like Grok and Cursor, so the five-provider

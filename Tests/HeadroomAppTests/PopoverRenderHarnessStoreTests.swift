@@ -16,14 +16,14 @@ struct PopoverRenderHarnessStoreTests {
 
     @Test func envelopeShowsEveryProviderInTheFixture() {
         let store = PopoverRenderHarness.multiStore(for: .envelope)
-        #expect(store.providerOrder == [.claude, .codex, .grok, .cursor, .copilot])
+        #expect(store.providerOrder == [.claude, .codex, .grok, .cursor, .copilot, .devin])
     }
 
     /// Copilot plan U7: Copilot defaults OFF like Grok and Cursor, so the five-provider
     /// capture must enable it or the card never draws.
     @Test func fiveProviderScenarioShowsEveryRegisteredProvider() {
         let store = PopoverRenderHarness.multiStore(for: .fiveProviders)
-        #expect(store.providerOrder == DemoFixture.registeredProviderOrder.filter { $0 != .opencode && $0 != .antigravity })
+        #expect(store.providerOrder == DemoFixture.registeredProviderOrder.filter { $0 != .opencode && $0 != .antigravity && $0 != .devin })
     }
 
     /// OpenCode plan U9 (KTD14): OpenCode defaults OFF like Copilot, so the six-provider

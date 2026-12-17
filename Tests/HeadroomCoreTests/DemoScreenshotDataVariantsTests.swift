@@ -302,7 +302,7 @@ struct DemoScreenshotDataVariantsTests {
     /// plan name and no spend row.
     @Test func fiveProvidersAddsCopilotsMonthlyPool() throws {
         let content = try content(.fiveProviders)
-        #expect(content.providers.map(\.id) == DemoFixture.registeredProviderOrder.filter { $0 != .opencode && $0 != .antigravity }.map(\.raw))
+        #expect(content.providers.map(\.id) == DemoFixture.registeredProviderOrder.filter { $0 != .opencode && $0 != .antigravity && $0 != .devin }.map(\.raw))
         let copilot = try provider("copilot", in: content)
         #expect(copilot.accounts.count == 1)
         #expect(copilot.mainAccount?.planName == nil)
@@ -408,7 +408,8 @@ struct DemoScreenshotDataVariantsTests {
     @Test func multi20CarriesEveryAccountWithSparkRowsWithinBudget() throws {
         let publication = try CompanionDemoData.publication(.multi20, now: now)
         let content = try content(.multi20)
-        #expect(content.providers.map { $0.accounts.count } == [20, 20, 20, 1, 1])
+        // Claude, Codex, Grok, Cursor, Copilot, Devin.
+        #expect(content.providers.map { $0.accounts.count } == [20, 20, 20, 1, 1, 20])
         #expect(content.providers.allSatisfy { $0.omittedAccountCount == 0 })
         #expect(content.display?.appSparkEnabled == true)
         #expect(try provider("codex", in: content).mainAccount?.windows.contains(where: \.isSpark) == true)
@@ -427,8 +428,8 @@ struct DemoScreenshotDataVariantsTests {
         let content = try content(.aboveEnvelope)
         #expect(content.ladder == .accountCap)
         let omitted = CompanionDemoData.aboveEnvelopeCount - CompanionSyncBudget.accountEnvelope
-        #expect(content.providers.map(\.omittedAccountCount) == [omitted, omitted, omitted, 0, 0])
-        #expect(content.providers.map { $0.accounts.count } == [20, 20, 20, 1, 1])
+        #expect(content.providers.map(\.omittedAccountCount) == [omitted, omitted, omitted, 0, 0, omitted])
+        #expect(content.providers.map { $0.accounts.count } == [20, 20, 20, 1, 1, 20])
     }
 
     @Test func oldMacShowsMainAccountsOnlyWithTheUpdateLine() throws {

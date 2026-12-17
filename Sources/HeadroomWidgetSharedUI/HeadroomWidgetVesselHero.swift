@@ -98,7 +98,8 @@ struct HeadroomWidgetVesselHero<Mark: View>: View {
     private var large: some View {
         let providers = context.recipe.providers
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 16) {
+            // Two 100% heroes must fit the 338pt iPhone tile without shrinking numerals.
+            HStack(alignment: .top, spacing: 12) {
                 ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
                     if index > 0 { HeadroomWidgetRule(.vertical) }
                     VStack(alignment: .leading, spacing: 16) {

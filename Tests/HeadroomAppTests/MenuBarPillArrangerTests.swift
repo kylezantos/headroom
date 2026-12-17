@@ -234,6 +234,34 @@ struct MenuBarPillArrangerTests {
         }
     }
 
+    /// U4 (eighth provider, Devin): eight registered cards split evenly four over four, still
+    /// at the four-card width, so each draws a standard pill with carets and keeps its name at
+    /// the 720pt floor and the default window. The split past six is (count + 1) / 2 = 4.
+    @Test func eightCardsWrapFourOverFour() {
+        let columns = PillShelfModel.columns(forCount: 8)
+        #expect(columns == 4)
+        let shelf = Dictionary(uniqueKeysWithValues: (0..<8).map {
+            (ProviderID("p\($0)"), PillShelfSlot(shelf: .notShown, index: $0))
+        })
+        #expect(PillShelfModel.rowCount(in: .notShown, slots: shelf, columns: columns) == 2)
+        // Four over four: the first row fills before the second.
+        #expect(shelf.filter { $0.value.index < 4 }.count == 4)
+        #expect(shelf.filter { $0.value.index >= 4 }.count == 4)
+        // Same four-card width and standard geometry as the seven-card wrap.
+        #expect(PillShelfModel.cardWidth(forWidth: Self.floorWell, count: columns) == 98)
+        #expect(PillShelfModel.cardWidth(forWidth: Self.defaultWell, count: columns) == 100)
+        for well in [Self.floorWell, Self.defaultWell] {
+            let width = PillShelfModel.cardWidth(forWidth: well, count: columns)
+            #expect(PillShelfModel.cardGeometry(cardWidth: width, showsPercentage: true)
+                == PillCardGeometry(pill: .standard, showsCarets: true))
+        }
+        for well in stride(from: Self.floorWell, through: 1_200, by: 1) {
+            let width = PillShelfModel.cardWidth(forWidth: well, count: columns)
+            #expect(2 * PillShelfModel.wellPadding + CGFloat(columns) * width
+                + CGFloat(columns - 1) * PillShelfModel.spacing <= well, "well \(well)")
+        }
+    }
+
     /// In a wrapped menu bar well the travel picks the column and the pointer's row picks
     /// the row, so a pill moves between rows in both directions and the commit reproduces it.
     @Test func aPillDraggedBetweenRowsOfTheMenuBarWellLandsThere() {

@@ -424,6 +424,18 @@ struct LockScreenWidgetRecipeTests {
         for name in DemoScreenshotData.lockScreenFixtureNames {
             #expect(DemoScreenshotData.lockScreenFixture(name, now: F.now) != nil, "\(name)")
         }
+        for name in ["full", "empty"] {
+            let extreme = try #require(DemoScreenshotData.lockScreenFixture(name, now: F.now))
+            #expect(Set(extreme.providers.map(\.id)) == Set(CompanionSyncKeys.knownProviderIDs))
+            let devin = try #require(extreme.providers.first { $0.id == "devin" })
+            #expect(devin.windows.map(\.label) == ["Daily", "Weekly"])
+            #expect(devin.windows.first?.billingPeriodDuration == 86_400)
+            for style in WidgetLayoutStyle.allCases {
+                let pinned = LockScreenWidgetRecipe(style: style, family: .rectangle,
+                    providerChoice: .devin, state: .content(extreme), now: F.now)
+                #expect(pinned.slots.first?.providerID == "devin")
+            }
+        }
         #expect(DemoScreenshotData.lockScreenFixture("unknown", now: F.now) == nil)
         let third = try #require(DemoScreenshotData.lockScreenFixture("thirdProviderTightest", now: F.now))
         #expect(!third.widgetProviders.contains { $0.id == "cursor" })

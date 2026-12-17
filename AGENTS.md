@@ -7,7 +7,7 @@ changes.
 
 A native macOS 15+ menu bar app (Swift 6 / SwiftUI) showing remaining AI-subscription
 usage — 5-hour and weekly windows, reset times, manual renewal dates — for **Claude**,
-**ChatGPT/Codex**, Grok, Cursor, Antigravity, GitHub Copilot and OpenCode (Go), behind one provider
+**ChatGPT/Codex**, Grok, Cursor, Antigravity, GitHub Copilot, OpenCode (Go) and Devin, behind one provider
 abstraction so more can be added. Tahoe uses Liquid
 Glass; Sequoia uses a native material popover surface.
 
@@ -22,7 +22,7 @@ no in-repo definition.
   reliably, and solidly as possible.** A growing number of people rely on Headroom to manage
   their usage; reliability and honesty of the numbers come before new surface area.
 - **Provider parity by default.** Any feature, enhancement, or behavior change applies to all
-  providers (Claude, Codex, Grok, Cursor, Antigravity, Copilot, OpenCode) and to every account of each, unless a provider's
+  providers (Claude, Codex, Grok, Cursor, Antigravity, Copilot, OpenCode, Devin) and to every account of each, unless a provider's
   transport or official-client boundary genuinely prevents it. When parity is not possible,
   say so explicitly in the plan, PR, or reply, with the reason, rather than silently scoping
   the change to one provider. "Cheap for this provider" is never a reason to leave it out.
@@ -67,7 +67,8 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     (openpty + posix_spawn), `ClaudeUsageParser`, `CodexProvider` (+ `UsageHTTPClient`,
     DTOs), `CodexConnection`, the Grok, Cursor and Copilot sources, `OpenCodeProvider` (via
     `OpenCodeUsageSource`, `OpenCodeConnection`), `AntigravityProvider` (via
-    `AntigravityUsageSource`, `AntigravityConnection`), shared login-shell `CLIExecutableResolver`,
+    `AntigravityUsageSource`, `AntigravityConnection`), `DevinProvider` (via
+    `DevinUsageCLIProbe`, `DevinUsageParser`, `DevinConnection`), shared login-shell `CLIExecutableResolver`,
     `RedirectBlocker`, `AccountStorage` (per-account config homes).
   - `Credentials/` — `CredentialStore` (Codex-only), `CodexAuthReader`, `Redaction`.
   - `Engine/` — `PollingEngine` (wake timer), `LaneSchedule` (pure cadence decisions),
@@ -260,9 +261,13 @@ Durable reasoning:
   once per chosen interval; status, account set, main account, titles, display block, intervals
   and widget selection force an immediate flush. Change detection ignores timestamps, but a key is
   rewritten once any observation in it advances by a chosen interval, so "Updated" stays honest.
-  One flush writes at most one key per provider plus the manifest and v3: nine with seven
+  One flush writes at most one key per provider plus the manifest and v3: ten with eight
   providers. The publisher test derives that bound from the provider count rather than pinning
-  it. The multi-20 publisher test with Antigravity as the seventh provider (one account), on a
+  it. The current eight-provider multi-20 test (20 Claude, Codex, Grok, OpenCode and Devin;
+  one Cursor, Copilot and Antigravity), at two minutes for 30 simulated minutes, measures
+  192 writes / 6.4 per minute, busiest minute 8 and largest flush 8 (bound 10). Devin's key is
+  written 15 times. This passes the unchanged 6.5 average limit with little margin. The historical seven-provider
+  multi-20 publisher test with Antigravity as the seventh provider (one account), on a
   2-minute interval, averages 5.4 key writes a minute with a busiest minute of 7 and a largest
   flush of 7 under the test's provider-by-provider pacing. With six providers, interleaving the
   multi-account providers' reads, so every key changes every minute, measured 6.93 a minute with
@@ -271,8 +276,14 @@ Durable reasoning:
 - **Budget ladder (KTD7).** `CompanionPayloadBudget` measures the whole v4 namespace before
   every write (requests and receipt included): 15,000 bytes per provider key, 64,000 for the set.
   Level 1 drops extra accounts' model rows; level 2 caps extras only above 20 per provider. Over
-  budget after that, the publisher writes nothing and keeps the last good content. Multi-20 with
-  Spark rows, the single Copilot account, 20 OpenCode accounts and the single Antigravity account
+  budget after that, the publisher writes nothing and keeps the last good content. The current
+  eight-provider multi-20 fixture with Devin's Daily+Weekly, including the optional menu bar
+  order display field, measures 41,637 bytes at level 0 and 33,984 at level 1; Devin's key is
+  5,681 at both levels (Daily is not a model row). With email titles the level-0 set is 44,208
+  bytes. With 20 Antigravity accounts plus Colab and 20 Devin accounts it is 50,612 / 36,496,
+  with every key under 15,000. Twenty engine plus twenty remembered rows each for Claude and
+  Codex chooses level 1 at 48,470 bytes.
+  Historical seven-provider multi-20 with Spark rows, the single Copilot account, 20 OpenCode accounts and the single Antigravity account
   including the optional menu bar order display field, measures 35,833 bytes for the whole set at level 0 and 28,180 at level 1 (35,858 and 28,205
   with a Colab balance and refill day on the Antigravity account; 20 Antigravity accounts with
   Colab measure 44,808 and 30,692, each key under 15,000). OpenCode's monthly window is a
@@ -415,9 +426,11 @@ That Mac is the **host**; the Mac reading it is the **mirror**. Code comments ci
 
 ### Multi-account (Jul 2026)
 
-Claude, Codex, Grok, OpenCode and Antigravity each carry any number of signed-in accounts up to a **tested
+Claude, Codex, Grok, OpenCode, Antigravity and Devin each implement signed-in accounts up to a **tested
 envelope** of 20 (`AccountRegistry.testedEnvelope`, Sep 2026 — the bound the suites and the
-`multi-20` demo exercise, not an advertised limit); Cursor is deliberately
+`multi-20` demo exercise, not an advertised limit; `multi-20` includes 20 Devin accounts).
+Devin's fresh-home sign-in plus isolated usage read passed on 2026-12-17 with the same Devin
+account in both homes (see its entry below). Cursor is deliberately
 single-account because its CLI exposes no isolated config-home mechanism, and Copilot is
 single-account because a Headroom-owned `COPILOT_HOME` would never receive the session logs
 its meter reads. An extra Antigravity account signs in with `agy`'s file token storage forced
@@ -425,7 +438,7 @@ into its own folder and is read with an isolated `HOME`, so the Keychain login s
 built-in account's (see the Antigravity entry below). Snapshots are keyed
 by `AccountKey` (provider + account); one `UsageProvider` instance exists per account. The
 **built-in** `.primary` account reads the CLI's default config (`~/.claude`, `~/.codex`,
-`~/.grok`, `~/.local/share/opencode`) exactly as before — zero migration for existing installs. **Extra** accounts get
+`~/.grok`, `~/.local/share/opencode`, `~/.local/share/devin`) exactly as before — zero migration for existing installs. **Extra** accounts get
 Headroom-owned config homes under `~/Library/Application Support/Headroom/Accounts/…` and
 route the same compliant paths there: the Claude probe runs with `CLAUDE_CONFIG_DIR` set,
 Codex reads the `auth.json` that official `codex login` wrote under that account's
@@ -469,8 +482,8 @@ exit with the same 5-minute timeout (a device login can outlast the ladder). Ant
 `agy acp --login` completes on process exit too, and no check runs while its Terminal is open:
 a read on a signed-out `agy` would open another browser sign-in.
 
-**Follow the default login (Nov 2026).** Every Claude, Codex, Grok, Cursor and
-Copilot reading carries the identity of the account it came from (`AccountIdentity`, a SHA-256
+**Follow the default login (Nov 2026).** Every Claude, Codex, Grok, Cursor, Copilot and
+Devin reading carries the identity of the account it came from (`AccountIdentity`, a SHA-256
 digest of the CLI's own metadata, never the upstream id). Claude, Codex and Grok read their account file
 before and after the usage read; if the two reads disagree or exactly one fails, the reading is refused
 on `UsageProviderFetchResult.discard` and read again at the lane's next turn, with no backoff
@@ -488,6 +501,7 @@ kept in the record store and return if that account does. Parity, forced by what
 | Grok | email, weak | Yes | Yes | No |
 | Cursor | email from `status`, weak | No (the read runs beside the capture) | Yes | No |
 | Copilot | login, weak, up to an hour old | No | Yes | No |
+| Devin | email from `auth status`, weak | No (preflight only) | Yes | No |
 | Claude | `accountUuid` + `organizationUuid` from `.claude.json`, strong | Yes | Yes | Yes |
 
 OpenCode is not in this table: its readings carry no identity yet (the usage read's workspace
@@ -625,14 +639,16 @@ xcodebuild -project Headroom.xcodeproj -scheme HeadroomIOS -destination 'platfor
 # --deps-only unpacks the Sparkle XCFramework the project references (package resolution alone doesn't); the pinned derived data avoids a cached "no XCFramework found" build description.
 # Without the maintainer's Apple team (contributors, CI), append CODE_SIGNING_ALLOWED=NO to both xcodebuild commands: the app tests and the iOS build pass unsigned. `.github/workflows/ci.yml` runs all three checks on the `xcode-27` runner.
 swift run Headroom --probe-claude  # diagnostic: prints live parsed /usage windows
+swift run Headroom --probe-devin [--devin-home <dir>]  # parsed windows or typed outcome only; see docs/solutions/devin-cli-usage-feasibility.md
 swift run Headroom --probe-antigravity  # one Antigravity read through agy's no-turn /usage: parsed rows or the outcome name only. On a signed-out agy it prints antigravitySignedOut and the no-op `open` shim keeps the sign-in page closed; see docs/solutions/antigravity-cli-usage-feasibility.md
 swift run Headroom --probe-opencode [--opencode-home <dir>] [--opencode-executable <path>]  # one OpenCode usage read: parsed windows or the outcome name only. Without --opencode-home it reads the built-in default home (a 2.x client migrates a 1.x home one way: never run it bare on a home that must stay 1.x). --opencode-executable is DEBUG-only and needs --opencode-home; see docs/solutions/opencode-cli-usage-feasibility.md
 Headroom.app/Contents/MacOS/Headroom --dump-phone-sync  # what the Mac published for the phone: key names, sizes, ladder level (signed bundle only; `swift run` has no KVS entitlement)
 swift run Headroom --render-widgets <dir> [--widget-style <id>] [--widget-fixture <name>] [--widget-quick] [--widget-transparent]  # headless widget-style renders + overflow sweep; --widget-transparent renders on transparent backgrounds at 4× for compositing
+swift run Headroom --render-popover <dir> --devin-only  # inert live/no-quota fixtures, Standard + Compact, light + dark; no new demo scenario
 swift run Headroom --render-popover <dir> --loading-only  # pinned, offscreen loading checkpoints; native acceptance remains separate
 swift run Headroom --render-popover <dir> [--render-scenario <name>] [--account-layout standard|compact]  # one scenario (light + dark) at the popover's real column width; `--render-scenario remembered` poses remembered rows, `--render-scenario merged` the one-row merge, `--render-scenario mirrored…` each mirror-mode state (names as in --demo)
 swift run Headroom --render-popover <dir> --mirrored-only  # every mirrored scenario in both layouts and appearances, the Mirror another Mac tile's states and the pairing confirmation's copy (JSON): the design-pass sweep
-swift run Headroom --demo [loading|multi-2|multi-3|multi-5|multi-7|multi-20|multi-mixed|spend-states|spend-retained|banked-resets|five-providers|six-providers|copilot-no-reading|opencode-no-go|opencode-update|opencode-limited|remembered|merged|mirrored|mirrored-dimmed|mirrored-past-reset|mirrored-waiting|mirrored-unreachable|mirrored-revoked|mirrored-attention|mirrored-different-mac]  # fixture data; loading exercises delayed probes/spend and inert setup; multi-20 is the tested envelope; six-providers is the every-provider demo and now carries all seven providers, Antigravity included, in registry order with Antigravity directly above Copilot (five-providers stays Claude, Codex, Grok, Cursor and Copilot); opencode-no-go, opencode-update and opencode-limited pose the no-Go card, the update-required state and a limited monthly window; remembered shows a live default plus a dimmed and a fully reset remembered row for Claude and Codex, from an in-memory record store; merged shows the default login and the extra that reads the same account as one live row, beside a dimmed remembered row (mock scenario B); the mirrored poses enter mirror mode through `poseMirror` with no manager (a host "Studio Mac" over Tailscale: live, silent 40 min, a 5-hour reset passed, waiting for first content, offline but fresh, revoked, host attention, a different Mac answering), beside this Mac's own untouched Claude and Codex accounts
+swift run Headroom --demo [loading|multi-2|multi-3|multi-5|multi-7|multi-20|multi-mixed|spend-states|spend-retained|banked-resets|five-providers|six-providers|copilot-no-reading|opencode-no-go|opencode-update|opencode-limited|remembered|merged|mirrored|mirrored-dimmed|mirrored-past-reset|mirrored-waiting|mirrored-unreachable|mirrored-revoked|mirrored-attention|mirrored-different-mac]  # fixture data; loading exercises delayed probes/spend and inert setup; multi-20 is the tested envelope; six-providers is the every-provider demo and now carries all eight providers, Antigravity and Devin included, in registry order with Antigravity directly above Copilot (five-providers stays Claude, Codex, Grok, Cursor and Copilot); opencode-no-go, opencode-update and opencode-limited pose the no-Go card, the update-required state and a limited monthly window; remembered shows a live default plus a dimmed and a fully reset remembered row for Claude and Codex, from an in-memory record store; merged shows the default login and the extra that reads the same account as one live row, beside a dimmed remembered row (mock scenario B); the mirrored poses enter mirror mode through `poseMirror` with no manager (a host "Studio Mac" over Tailscale: live, silent 40 min, a 5-hour reset passed, waiting for first content, offline but fresh, revoked, host attention, a different Mac answering), beside this Mac's own untouched Claude and Codex accounts
 swift build -c release -Xswiftc -DHEADROOM_BENCH && .build/release/Headroom --bench-ui <popover|scroll|drag|settings|switch|counts|scene|all> [--scenario single|multi3|multi5|multi7|multi20|mirrored] [--account-layout standard|compact] [--meter-style <format>.<shape>.<fill>] [--pane <pane>] [--runs n] [--json <path>]  # offscreen perf bench: main-thread CPU, frame-by-frame probes, body counts
 # Release builds only. Without -DHEADROOM_BENCH the body counters and the Settings pane seam compile to nothing: timings still run, counts and pane switches don't. Scripts/bench-trace-summary.py slices a Time Profiler trace by its signposts.
 ./Scripts/build-app.sh             # → Headroom.app (LSUIElement), then: open Headroom.app
@@ -944,7 +960,7 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   (`antigravity-light`/`antigravity-dark`, LobeHub `@lobehub/icons-static-svg` 1.102.0, MIT). The
   every-provider demo is `--demo six-providers` (popover) / the `sixProviders`
   `DemoScreenshotData` and companion demo variant (iOS widget and the Lock Screen demo); it now
-  carries all seven providers, Antigravity included, under the old name.
+  carries all eight providers, Antigravity and Devin included, under the old name.
   `five-providers`/`fiveProviders` keep Claude, Codex, Grok, Cursor and Copilot, and `multi-4`/`fourProviders` Claude, Codex, Grok and Cursor. `multi-5`
   means five accounts, not five providers.
 - Copilot reads the official CLI's own output and never sends a prompt (Nov 2026).
@@ -1138,14 +1154,13 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   - The floor is 1.5.9, the version the bucket shape was captured on; older shapes are
     unverified. Demos, harnesses and the XCTest host never start `agy`
     (`AppComposition.usesInertAntigravity`).
-  - Seven providers: Settings pill wells wrap four over three above six cards (six or fewer keep
-    one row, so every user sees the wrap because Antigravity is always registered),
-    `HalftonePillRow` draws up to seven pills, and the companion flush bound is the provider count
-    plus two.
+  - Eight registered providers now give Settings pill wells four cards over four (six or fewer
+    keep one row). `HalftonePillRow` draws up to eight pills with 4.5pt reprint columns;
+    `maximumMenuBarPills` remains six. The companion flush bound is the provider count plus two.
   Antigravity registers between Cursor and Copilot, so by default its card sits directly above
-  Copilot and OpenCode stays last — but that is the **built-in** order only: the person can
-  reorder the provider cards (see "Provider order" below), and every card surface follows the
-  saved order, so no card position is fixed. The append-only stored enums (`UsageSurface`,
+  Copilot, and Devin follows OpenCode at the end — but that is the **built-in** order only: the
+  person can reorder the provider cards (see "Provider order" below), and every card surface
+  follows the saved order, so no card position is fixed. The append-only stored enums (`UsageSurface`,
   `LockScreenProviderChoice`, `PlanStatus` raw values) keep it appended at the end.
   Antigravity is off by default and reaches the phone, widgets, the Lock Screen provider choice
   and Siri like the others. The fixtures come from a live 1.5.9 capture except the synthetic
@@ -1155,6 +1170,49 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   - No plan label: `agy` reports no plan or tier name, and an AI-credits balance is not a plan.
   - No default-login identity (see the table above).
   - A sign-out shows once per user request rather than being re-checked on every poll.
+- **Devin reads the official `devin` CLI's `auth status` and `/usage` panel; it never reads
+  `credentials.toml` (Dec 2026).** Both auth and TUI use `--process-model in-process`.
+  Signed-out auth short-circuits before the TUI. The TUI uses Headroom's empty, owner-only
+  `DevinProbe` directory with `--respect-workspace-trust false`, a 40×120 PTY and fixed
+  256-color negotiation. That directory's own `.devin/config.json` (`DevinCLI.probeProjectConfig`)
+  turns every `read_config_from` import off, so the MCP servers the CLI would import from Claude
+  Code, Cursor and other tools' files do not start on each read; the probe starts no `devin`
+  if it cannot write it, and never touches the user's Devin config. It answers requested
+  OSC10/11, DSR, kitty and DA1 queries, each exactly once, and makes one bounded
+  resize/SIGWINCH repaint nudge. Two positive gates require
+  the current ready screen, then exactly one highlighted `│ /usage Show session usage` row
+  before the only CR; each is rechecked after settling. A bounded cell reducer applies cursor
+  moves/erasures so old rows cannot authorize input; it consumes only the exact kitty keyboard
+  mode changes (`CSI > flags u`, `CSI < n u`, `CSI = flags ; mode u`), which 3000.17.20 sends
+  after the kitty reply, and any other unknown CSI still refuses input. Unknown, trust and MCP
+  screens are refused, never automatically handed to Terminal. The CLI logs show read-only
+  status RPCs with zero model turns.
+  - Maintainer live evidence: Free on 3000.17.20 (2026-12-17) and 3000.17.16, Daily and Weekly
+    through the Swift probe; contributor evidence: Max/Weekly on 3000.14.30821. Daily maps to
+    `.billingPeriod("Daily", 86_400)`, not five-hour. No-quota gives an unavailable Weekly row,
+    never zero; that shape, below-hour countdowns and absolute UTC displays remain synthetic.
+  - Countdown provenance is set at parse time. Continuity holds a prior deadline within one
+    hour, including one restored from cache; a larger jump is a new cycle. Absolute resets are
+    never held. An expired held Weekly deadline is kept unavailable for at most that hour,
+    preserving cycle identity without an old numeric value. The flag is Mac-local, not cached
+    or synced. Minute truncation best fits the live changes; finer-reading refinement is deferred.
+  - Four isolated XDG paths and stripped inherited `DEVIN_*`/`XDG_*` are shared by reads and
+    sign-in scripts. Fresh-home signed-out isolation and fresh-home sign-in plus isolated
+    Swift reads are verified (same Devin account in both homes, 2026-12-17). Sign-in is the
+    official `auth login` in Terminal with exit-signalled completion; the user chooses browser
+    login from its menu.
+  - Reads save no sessions, prompts, messages or transcripts. Each leaves one stale lock and
+    about three logs, connects the CLI's cloud handoff to `api.devin.ai` (a new remote session
+    on a fresh home's first launch) and rewrites its update-check cache; with default settings the CLI
+    downloads and installs a release mid-read (seen 2026-12-17). No per-launch switch exists for
+    the update or the handoff: `auto_update` is user-config-only and `--config` replaces the
+    user's whole config, so neither is used. User-level Devin MCP servers and hooks are out of
+    the probe config's reach. Housekeeping is tracked in BUGS.md.
+  - Parity exceptions: no API-spend row for extra balance; weak email identity with no mid-change
+    refusal, remembered accounts or display merge; no version floor; no dedicated Devin demo
+    pose (`six-providers` shows Daily and Weekly, `multi-20` 20 Devin accounts). Opt-in/off by
+    default, appended after OpenCode. Re-diagnose with `--probe-devin`; see
+    `docs/solutions/devin-cli-usage-feasibility.md` for versioned evidence and remaining gaps.
 - **The menu bar sloshes and prints its first live reading (Oct 2026).** A pill's liquid surface travels
   while its provider's main account is being probed, timer polls included
   (`UsageStore.menuBarUpdatingProviders` → `MenuBarSlosh` → `VesselGlyph` wave frames). The
@@ -1185,7 +1243,7 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   `MenuBarPillSource`, the display list's main account), which overturns L5D's "the first
   account is the menu-bar account". A provider's only account carries it too (MB4, Nov 2026,
   overturning CA-MB3's two-account minimum): providers can be left out of the menu bar. Every provider
-  with artwork gets a mark (all seven); Codex is re-cut on 1× bars (`openCodexPrompt`), and the
+  with artwork gets a mark (all eight); Codex is re-cut on 1× bars (`openCodexPrompt`), and the
   real menu bar look is still unaccepted (`BUGS.md`).
 - **Check-now (Oct 2026, iPhone parity U6) joins one full refresh.** `refreshAll()` keeps one
   in-flight full-refresh task (`fullRefreshStartedAt`); every other caller — popover, launch, a

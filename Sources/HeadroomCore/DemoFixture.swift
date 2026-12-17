@@ -30,6 +30,8 @@ public enum DemoFixture {
             windows = [UsageWindow(kind: .fiveHour, utilization: 18, resetsAt: date.addingTimeInterval(9_600)),
                        UsageWindow(kind: .weekly, utilization: 47, resetsAt: date.addingTimeInterval(281_000)),
                        UsageWindow(kind: OpenCodeProvider.monthlyKind, utilization: 71, resetsAt: date.addingTimeInterval(1_641_600))]
+        case .devin:
+            windows = [UsageWindow(kind: .weekly, utilization: 22, resetsAt: date.addingTimeInterval(432_000))]
         default:
             windows = [UsageWindow(kind: .billingPeriod(label: "Monthly", duration: 2_592_000),
                                    utilization: 44, resetsAt: date.addingTimeInterval(1_036_800))]
@@ -178,6 +180,23 @@ public enum DemoFixture {
                 UsageWindow(kind: OpenCodeProvider.monthlyKind, utilization: 71, resetsAt: soon(days: 19, minutes: 30), resetLabel: "Resets Dec 1"),
             ],
             planLabel: nil,
+            capturedAt: Date().addingTimeInterval(-135),
+            freshness: .live
+        )
+    }
+
+    /// Devin subscription: the Daily and Weekly rows in the order `/usage` prints them (the
+    /// live Free shape, 2026-12-11 and 2026-12-17), with a reset countdown and plan label.
+    public static var devinSnapshot: UsageSnapshot {
+        UsageSnapshot(
+            providerID: .devin,
+            windows: [
+                // 46% used → 54% left: healthy, distinct from Weekly so a render tells them apart.
+                UsageWindow(kind: DevinProvider.dailyKind, utilization: 46, resetsAt: soon(hours: 11, minutes: 30), resetLabel: "Resets in 11h 30m"),
+                UsageWindow(kind: .weekly, utilization: 22, resetsAt: soon(days: 5, hours: 4, minutes: 30), resetLabel: "Resets in 5d 4h"),
+            ],
+            planLabel: "Max",
+            accountEmail: "personal@example.com",
             capturedAt: Date().addingTimeInterval(-135),
             freshness: .live
         )
@@ -508,7 +527,8 @@ extension DemoFixture {
         /// second column (Standard) or the Compact rows to fit without scrolling.
         case multiSeven = "multi-7"
         /// R15 (2026-09-19 polling plan): the tested envelope — 20 Claude, 20 Codex, 20 Grok,
-        /// 1 Cursor. Claude and Grok rows simulate a 4-second probe: 20 × 4 s spends the
+        /// 1 Cursor, 1 Copilot, 20 Devin (Daily and Weekly, so the envelope shows Devin's two
+        /// rows). Claude and Grok rows simulate a 4-second probe: 20 × 4 s spends the
         /// 2-minute interval's 120 s budget partway through the second pass, so the measured
         /// duty-cycle gate and the Settings cadence row are observable (3 s would sit exactly
         /// on the ceiling and never close it).
@@ -619,7 +639,7 @@ extension DemoFixture {
     /// Canonical demo provider order, mirroring `AppComposition`'s subscription registry.
     /// Parity checks derive their expected provider list from this instead of hardcoding a
     /// Claude/Codex literal (KTD9 switch-site inventory).
-    public static let registeredProviderOrder: [ProviderID] = [.claude, .codex, .grok, .cursor, .antigravity, .copilot, .opencode]
+    public static let registeredProviderOrder: [ProviderID] = [.claude, .codex, .grok, .cursor, .antigravity, .copilot, .opencode, .devin]
 
     /// One scenario resolved to its accounts + one fixture provider per account.
     public struct MultiAccountFixture: Sendable {
@@ -709,13 +729,14 @@ extension DemoFixture {
         return (0..<count).map { index -> (account: ProviderAccount, provider: any UsageProvider) in
             let label = index == 0 ? "Personal" : "Account \(index + 1)"
             let id = "\(providerID.raw)-generated-\(index + 1)"
-            if providerID == .grok {
+            // Grok and Devin have no 5-hour window, so they reuse their own snapshot's shape.
+            if providerID == .grok || providerID == .devin {
                 let accountID: AccountID = index == 0 ? .primary : AccountID(id)
-                let account = ProviderAccount(id: accountID, providerID: .grok, label: label, isBuiltIn: index == 0)
+                let account = ProviderAccount(id: accountID, providerID: providerID, label: label, isBuiltIn: index == 0)
                 let provider: any UsageProvider = DemoUsageProvider(
-                    id: .grok,
-                    displayName: ProviderID.grok.displayName,
-                    snapshot: grokSnapshot,
+                    id: providerID,
+                    displayName: providerID.displayName,
+                    snapshot: providerID == .grok ? grokSnapshot : devinSnapshot,
                     accountID: accountID,
                     probeDuration: probeDuration
                 )
@@ -742,6 +763,7 @@ extension DemoFixture {
             + generatedAccounts(provider: .grok, count: 20)
             + [builtInProviderPair(provider: .cursor, snapshot: cursorSnapshot),
                builtInProviderPair(provider: .copilot, snapshot: copilotSnapshot)]
+            + generatedAccounts(provider: .devin, count: 20)
     }
 
     /// A single built-in account posed from a ready-made snapshot — used for the
@@ -840,6 +862,7 @@ extension DemoFixture {
                 + generatedAccounts(provider: .grok, count: 20, probeDuration: 4)
                 + [builtInProviderPair(provider: .cursor, snapshot: cursorSnapshot),
                    builtInProviderPair(provider: .copilot, snapshot: copilotSnapshot)]
+                + generatedAccounts(provider: .devin, count: 20)
         case .multiMixed:
             pairs = [
                 demoAccount(provider: .claude, id: "personal", label: "Personal", plan: "Max", fiveHour: 28, weekly: 62, builtIn: true),
@@ -901,6 +924,7 @@ extension DemoFixture {
                 builtInProviderPair(provider: .antigravity, snapshot: antigravityColabSnapshot()),
                 builtInProviderPair(provider: .copilot, snapshot: copilotSnapshot),
                 builtInProviderPair(provider: .opencode, snapshot: opencodeSnapshot),
+                builtInProviderPair(provider: .devin, snapshot: devinSnapshot),
             ]
         case .opencodeNoGo:
             pairs = [

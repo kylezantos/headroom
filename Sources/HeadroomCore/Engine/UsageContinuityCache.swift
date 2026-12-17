@@ -447,6 +447,15 @@ enum UsageContinuityPolicy {
            !prior.windows.isEmpty {
             return snapshotByRetainingValidWindows(prior, reason: reason, at: mergeDate)
         }
+        // DV-KTD2: a Devin countdown deadline drifts by up to one hour between polls; hold the
+        // previous reading's deadline for the whole cycle so it doesn't wander (R1) and a
+        // use-it-up rule fires once. Runs here because the previous snapshot — including the one
+        // restored at launch — is available.
+        if fresh.providerID == .devin,
+           fresh.freshness == .live,
+           let prior {
+            return holdingDevinCountdownDeadlines(in: fresh, from: prior)
+        }
         guard fresh.providerID == .claude,
               fresh.freshness == .live,
               let prior
@@ -454,6 +463,36 @@ enum UsageContinuityPolicy {
             return fresh
         }
         return preservingClaudeWeeklySubLimits(in: fresh, from: prior)
+    }
+
+    /// DV-KTD2: replace each countdown-derived deadline with the previous reading's deadline
+    /// when the new estimate is within one hour of it (the same cycle). An absolute reset
+    /// (`resetIsCountdownDerived == false`) and a window without a prior scheduled deadline pass
+    /// through unchanged, so a real fixed reset is never held.
+    private static func holdingDevinCountdownDeadlines(
+        in fresh: UsageSnapshot,
+        from prior: UsageSnapshot
+    ) -> UsageSnapshot {
+        let priorDeadlines = Dictionary(
+            prior.windows.compactMap { window -> (WindowKind, Date)? in
+                guard case .scheduled(let deadline) = window.resetSchedule else { return nil }
+                return (window.kind, deadline)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var didHold = false
+        let windows = fresh.windows.map { window -> UsageWindow in
+            guard window.resetIsCountdownDerived,
+                  case .scheduled(let estimate) = window.resetSchedule,
+                  let previous = priorDeadlines[window.kind]
+            else { return window }
+            let held = CountdownResetDeadline.held(previous: previous, estimate: estimate)
+            guard held != estimate else { return window }
+            didHold = true
+            return window.withResetSchedule(.scheduled(held))
+        }
+        guard didHold else { return fresh }
+        return fresh.replacingWindows(windows)
     }
 
     private static func snapshotByRetainingValidWindows(
@@ -512,6 +551,11 @@ enum UsageContinuityPolicy {
         at restorationDate: Date
     ) -> UsageWindow? {
         if providerID == .claude, ClaudeUsageParser.isMisreadAllModelsRow(window.kind) { return nil }
+        let keepsDevinResetAnchor = providerID == .devin && window.kind == .weekly
+            && window.resetSchedule.deadline != nil
+        if keepsDevinResetAnchor, case .unavailable(let since) = window.freshness {
+            return restorationDate.timeIntervalSince(since) <= CountdownResetDeadline.defaultTolerance ? window : nil
+        }
         if case .unavailable(let since) = window.freshness {
             return restorationDate.timeIntervalSince(since) < ResetSchedulePolicy.fallbackLifetime(for: window.kind)
                 ? window
@@ -528,6 +572,13 @@ enum UsageContinuityPolicy {
         )
         if expiredAt > restorationDate {
             return window.withFreshness(.stale(observedAt: observedAt))
+        }
+        // DV-KTD2: a coarse deadline can precede the actual reset by an hour. Retain
+        // its anchor through that uncertainty, with no old number, so a relaunch or failed
+        // poll cannot re-arm an already-fired reminder for the same cycle.
+        if keepsDevinResetAnchor {
+            return restorationDate.timeIntervalSince(expiredAt) <= CountdownResetDeadline.defaultTolerance
+                ? window.withFreshness(.unavailable(since: expiredAt), observedAt: observedAt) : nil
         }
         guard (isClaudeWeeklySubLimit(window, providerID: providerID) || window.kind.isBillingPeriod),
               restorationDate.timeIntervalSince(expiredAt) < ResetSchedulePolicy.fallbackLifetime(for: window.kind)

@@ -294,11 +294,22 @@ enum Entry {
                 print("account home: built-in")
             }
 
-            let source = GrokFallbackUsageSource(
-                primary: GrokACPUsageSource(environmentOverrides: overrides),
-                fallback: GrokHTTPUsageSource(authReader: GrokAuthFileReader(path: authPath))
+            let authFile = authPath
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".grok/auth.json")
+            let source = GrokCLIUsageSource(
+                legacy: GrokFallbackUsageSource(
+                    primary: GrokACPUsageSource(environmentOverrides: overrides),
+                    fallback: GrokHTTPUsageSource(authReader: GrokAuthFileReader(path: authPath))
+                ),
+                environmentOverrides: overrides,
+                authFile: authFile
             )
-            let result = await source.fetchUsage()
+            // A diagnostic is a user request: the version is read fresh, never memoized.
+            let result = await UserRequestedProbeContext.$isUserRequested.withValue(true) {
+                await source.fetchUsage()
+            }
+            // Which path ran, never its output, a token or an email.
+            print("route: \(await source.lastRoute?.rawValue ?? "none (CLI not found)")")
             switch result {
             case .payload(let data, let transport):
                 let snapshot = await GrokProvider(
@@ -327,6 +338,8 @@ enum Entry {
                 print("RESULT: login required")
             case .authPermissionDenied, .authUnsafePermissions, .authMalformed, .authIOFailure:
                 print("RESULT: Grok sign-in file is unavailable")
+            case .authFromNewerClient:
+                print("RESULT: Grok Build 2.x login found on the 1.x path; its token was not used")
             case .rejectedAuth:
                 print("RESULT: Grok sign-in expired")
             case .failure(let reason):
@@ -1674,9 +1687,14 @@ enum AppComposition {
         // path resolution.
         let authReader = GrokAuthFileReader(path: authFile)
         return GrokProvider(
-            source: GrokFallbackUsageSource(
-                primary: GrokACPUsageSource(environmentOverrides: overrides),
-                fallback: GrokHTTPUsageSource(authReader: authReader)
+            // Issue #314: 2.x reads `grok usage --json`; 1.x keeps ACP, then HTTP.
+            source: GrokCLIUsageSource(
+                legacy: GrokFallbackUsageSource(
+                    primary: GrokACPUsageSource(environmentOverrides: overrides),
+                    fallback: GrokHTTPUsageSource(authReader: authReader)
+                ),
+                environmentOverrides: overrides,
+                authFile: authFile
             ),
             accountID: account.id,
             emailSource: GrokCredentialEmailReader(authReader: authReader)

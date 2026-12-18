@@ -6,14 +6,14 @@ import Testing
 /// Generated scripts contain only the executable, allowlisted arguments, and paths.
 @Suite struct GrokAccountLoginTests {
     @Test func builtInLoginCommandUsesTheDefaultCLIHome() {
-        #expect(GrokCLI.accountLoginCommand(grokHome: nil) == "env -u GROK_HOME grok login")
+        #expect(GrokCLI.accountLoginCommand(grokHome: nil) == "env -u GROK_AUTH_PATH -u GROK_AUTH -u GROK_HOME grok login")
     }
 
     @Test func extraAccountCommandExportsGrokHomeQuoted() {
         let command = GrokCLI.accountLoginCommand(
             grokHome: "/Users/x/Library/Application Support/Headroom/Accounts/grok/abc"
         )
-        #expect(command == "GROK_HOME='/Users/x/Library/Application Support/Headroom/Accounts/grok/abc' grok login")
+        #expect(command == "env -u GROK_AUTH_PATH -u GROK_AUTH GROK_HOME='/Users/x/Library/Application Support/Headroom/Accounts/grok/abc' grok login")
     }
 
     @Test func clipboardFallbackUsesTheResolvedExecutable() {
@@ -21,7 +21,7 @@ import Testing
             grokHome: "/tmp/grok home",
             executablePath: "/Users/test/.grok/bin/grok"
         )
-        #expect(command == "GROK_HOME='/tmp/grok home' '/Users/test/.grok/bin/grok' login")
+        #expect(command == "env -u GROK_AUTH_PATH -u GROK_AUTH GROK_HOME='/tmp/grok home' '/Users/test/.grok/bin/grok' login")
     }
 
     @Test func deviceCodeUsesTheSameIsolatedAccountHome() {
@@ -32,7 +32,7 @@ import Testing
             mode: .deviceCode
         )
 
-        #expect(command == "GROK_HOME='/tmp/grok-home' grok login --device-auth")
+        #expect(command == "env -u GROK_AUTH_PATH -u GROK_AUTH GROK_HOME='/tmp/grok-home' grok login --device-auth")
         #expect(script.contains("export GROK_HOME='/tmp/grok-home'"))
         #expect(script.contains("exec '/opt/homebrew/bin/grok' login --device-auth"))
         #expect(script.contains("device-code instructions"))

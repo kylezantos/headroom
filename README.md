@@ -26,6 +26,8 @@ want to track (`claude`, `codex`, `grok`, `cursor-agent`, `agy`, `copilot`, `ope
 - **Menu bar pills.** Pick which providers show in the menu bar, with or without percentages.
 - **Widgets** on the Mac desktop, the iPhone and iPad Home Screen, and the Lock Screen.
 - **Reminders** to use up an allowance before it resets, if you want them.
+- **A second Mac (optional).** Mirror your main Mac's usage on another Mac over Tailscale,
+  with nothing signed in on the second one.
 - **API spend (optional).** Dollars spent this month or over the last 30 days on metered
   OpenAI, Anthropic and xAI APIs.
 

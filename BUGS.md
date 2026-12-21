@@ -59,7 +59,7 @@ gets a Cursor row that runs Grok. In a scratch home, 2.0.21 run as `cursor-agent
 A fix would detect the Grok binary (its `--version` print) before any Cursor read and say so on
 the Cursor row, rather than offering a Cursor sign-in.
 
-## Mirror mode: unverified on two real Macs, and open items (2026-12-16)
+## Mirror mode: partly verified, and open items (2026-12-16, updated 2026-12-21)
 
 - **Release-validation test race (2026-12-21).** In a full serial Swift run on Xcode 27.3,
   `MacDirectSyncMirrorTests.aFailedPairingLeavesTheCurrentPairingIntact` failed its whole-profile
@@ -70,7 +70,20 @@ the Cursor row, rather than offering a Cursor sign-in.
   test before changing any assertion; this observation does not establish a pairing defect.
 
 Mirror mode (a second Mac showing a host Mac's usage over Direct Sync, AGENTS.md › Mirror Mode)
-is verified by unit, app-test and headless-render evidence only. What is left:
+has unit, app-test and headless-render evidence, plus two runs:
+
+- **Two-VM run, 2026-12-16** (macOS 15.7.7, signed build at `791b9a55`, local-network
+  route, one stand-in Claude CLI, Codex signed out). Passed: pairing by a clicked link (Cancel
+  and Pair), mirrored cards, Refresh, same-host re-pair, a used code keeping the pairing,
+  relaunch with the host quit, dimming at 25 minutes, the number hidden past a reset, reconnect,
+  no iCloud write or local probe for 3.5 minutes while mirroring, Unpair from the host, Stop
+  Mirroring. No crashes.
+- **Contributor report, relayed by the maintainer 2026-12-21:** it worked on his two Macs. Which
+  build and which of the cases below he ran were not recorded.
+
+Not covered by either run on record: the Tailscale route on the merged build, more than one
+account, API spend, Mac widgets on a mirror, sleep and wake, a different Mac answering at the
+host's address, and macOS 26. What is left:
 
 - **No two-Mac run.** It inherits Direct Sync's unverified status (above). The acceptance run
   (two Macs over Tailscale; a `macos-vm-qa` VM can stand in for the second): a clean Mac with no

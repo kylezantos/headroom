@@ -2,7 +2,7 @@
 
 Source for `headroom.zantos.co/privacy` (`app/headroom/privacy/page.tsx` in `headroom-site`).
 The 1.5 sync disclosure was published through headroom-site PR #10; the Copilot and feedback disclosures through headroom-site PR #19.
-The Direct sync disclosure is not published yet; publish it to headroom-site before the release that ships Direct sync.
+The Direct sync disclosure, including its "A second Mac can be a paired device" paragraph (mirror mode, Dec 2026), is not published yet; publish it to headroom-site before the release that ships Direct sync or mirror mode.
 
 **Effective December 1, 2026**
 
@@ -90,6 +90,13 @@ how they read and sync usage data, and what this website measures.
   unencrypted over that Wi-Fi network, so leave it off on public or shared networks. Provider
   sign-in credentials and API keys are never served. Removing a paired device on your Mac, or
   choosing "Forget this Mac" on the device, ends its access.
+- **A second Mac can be a paired device.** "Mirror another Mac" in Headroom for Mac's Settings
+  pairs that Mac with your main Mac the same way, with the same one-time code, and shows the
+  same summary. The mirroring Mac keeps its access token in a file only your user account can
+  read, with your main Mac's name, addresses and last summary. While it mirrors, it reads no
+  provider itself, publishes nothing to iCloud and serves nothing to other devices. "Stop
+  Mirroring" on that Mac, or removing it on your main Mac, ends its access and deletes the
+  token.
 - **Update checks.** The Mac app checks `headroom.zantos.co` for new versions using
   the standard Sparkle framework. This is an ordinary HTTPS request for a version
   file; no personal information or system profile is sent.

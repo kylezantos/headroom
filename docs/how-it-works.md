@@ -118,6 +118,28 @@ never carries CLI credentials, API keys, auth files or provider endpoints. The i
 app and widgets are read-only views of that summary; nothing on the phone talks to a provider
 or signs in.
 
+## A second Mac
+
+A second Mac can show your main Mac's usage without signing in to any provider. On the main
+Mac, turn on **Share over Tailscale** in Settings → Widgets & iPhone and choose **Pair Device**.
+On the second Mac, open Settings → Widgets & iPhone → **Mirror another Mac**, then click the
+copied link or enter the address and one-time code.
+
+The second Mac then shows every provider and account the main Mac reports, in its own popover,
+menu bar and widgets. The summary travels straight between the two Macs, over Tailscale or,
+if you allow it, your local network. No credential leaves the main Mac.
+
+While it mirrors, the second Mac:
+
+- reads no provider itself, publishes nothing to iCloud and shares with no other device;
+- asks the main Mac to check when you choose Refresh;
+- marks readings "Last read …" when the main Mac has been quiet, and hides a number once its
+  reset has passed with no newer reading;
+- sends no use-it-up reminders or banked-reset notices, and cannot add, remove or rename
+  accounts. Manage those on the main Mac.
+
+**Stop Mirroring** returns the second Mac to its own accounts, as you left them.
+
 ## Staying reliable
 
 - Every CLI read has a hard deadline and a guaranteed kill of its whole process group, so a hung

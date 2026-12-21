@@ -61,6 +61,14 @@ the Cursor row, rather than offering a Cursor sign-in.
 
 ## Mirror mode: partly verified, and open items (2026-12-16, updated 2026-12-21)
 
+- **Release-validation test race (2026-12-21).** In a full serial Swift run on Xcode 27.3,
+  `MacDirectSyncMirrorTests.aFailedPairingLeavesTheCurrentPairingIntact` failed its whole-profile
+  equality check. The recorded profiles differ only in `lastSyncedAt`, which advanced by about
+  3 ms while the existing host's stream remained active during the rejected pairing attempt.
+  Host identity, endpoints, pairing time and token checks did not fail. The same test passed
+  in the preceding parallel run. Investigate a deterministic stream/clock boundary for this
+  test before changing any assertion; this observation does not establish a pairing defect.
+
 Mirror mode (a second Mac showing a host Mac's usage over Direct Sync, AGENTS.md › Mirror Mode)
 has unit, app-test and headless-render evidence, plus two runs:
 

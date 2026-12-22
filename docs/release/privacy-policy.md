@@ -2,9 +2,9 @@
 
 Source for `headroom.zantos.co/privacy` (`app/headroom/privacy/page.tsx` in `headroom-site`).
 The 1.5 sync disclosure was published through headroom-site PR #10; the Copilot and feedback disclosures through headroom-site PR #19.
-The Direct sync disclosure, including its "A second Mac can be a paired device" paragraph (mirror mode, Dec 2026), is not published yet; publish it to headroom-site before the release that ships Direct sync or mirror mode.
+The Devin, Colab and Direct sync disclosures, including the "A second Mac can be a paired device" paragraph (mirror mode), were published with 1.9 through headroom-site PR #42. Kyle approved the policy separately; the live page was verified after production promotion.
 
-**Effective December 1, 2026**
+**Effective December 21, 2026**
 
 Headroom shows how much of your AI-subscription usage remains. The Mac and iPhone apps have **no analytics or telemetry**. This policy explains
 how they read and sync usage data, and what this website measures.

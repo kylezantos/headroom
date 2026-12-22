@@ -442,7 +442,10 @@ with a strong identity.
   During 1.8.2 release validation (2026-11-23), a full serial run alongside Mac/iOS builds
   also missed the timer callback in `timerProbeDoesNotCarryTheUserRequestedFlag`
   (`recorder.values == []`) and the popover callback (`[true]`). Keep both assertions intact;
-  the scheduler test wait needs a deterministic completion signal.
+  **Scheduler wait repaired during 1.9 release validation (2026-12-21):** the timer,
+  popover and sibling-account tests now wait for the recorded callback count, not the
+  fetch-start counter that advances before that callback. Every flag assertion is unchanged.
+  The affected 31-test scheduler suite passes; merged CI remains the release gate.
 - **A phone that predates the `k` key treats a remembered row as an ordinary stale extra.** It
   counts the row as not updated after a check-now and Siri may name it, until that phone
   updates. Recorded in the sync field contract. Accepted (Kyle, 2026-11-10) over holding

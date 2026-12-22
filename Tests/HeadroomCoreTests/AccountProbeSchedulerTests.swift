@@ -92,7 +92,8 @@ struct AccountProbeSchedulerTests {
         let store = UsageStore(providers: [probe], preferences: preferences(), accounts: [.builtIn(for: .claude)])
 
         store.dispatchDueNow()
-        await settle { probe.fetchCount == 1 }
+        // fetchCount is incremented before onFetch records the value this test checks.
+        await settle { recorder.values.count == 1 }
 
         #expect(recorder.values == [false])
     }
@@ -108,7 +109,7 @@ struct AccountProbeSchedulerTests {
 
         clock.set(t0.addingTimeInterval(5 * 60 + 1))
         store.refreshOnPopoverOpen()
-        await settle { probe.fetchCount == 2 }
+        await settle { recorder.values.count == 2 }
 
         #expect(recorder.values == [true, false])
     }
@@ -140,7 +141,7 @@ struct AccountProbeSchedulerTests {
         await primary.waitUntilStarted()
         store.refreshAccountNow(extra.accountKey, origin: .setupCheck)
         primary.release()
-        await settle { extra.fetchCount == 1 }
+        await settle { extraFlags.values.count == 1 }
 
         #expect(primaryFlags.values == [false])
         #expect(extraFlags.values == [true])

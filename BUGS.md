@@ -149,13 +149,16 @@ The macOS 27.3 SDK build warns that `String(cString: hostBuffer)` in
 decoding up to its null terminator in a focused follow-up. The release build passes; this was
 observed while checking the provider drag UI, whose source does not change this read path.
 
-## Direct Sync: merged unverified on real devices (2026-12-08)
+## Direct Sync: remaining real-device checks (2026-12-08, updated 2026-12-22)
 
 Direct Sync (#285, off by default) merged on simulator and unit evidence. Two reviews of the
 merged code were then worked through in one follow-up; what is left:
 
-- **No two-device run.** Nobody has paired a real iPhone with a real Mac over Tailscale or
-  Wi-Fi. Do that before the release that ships it. Three things rest on reasoning, not a run:
+- **Real-device pairing passed; network transitions remain unchecked.** During 1.9 (53)
+  acceptance, Kyle paired his physical iPhone with the running Mac candidate over Tailscale.
+  The first unreachable error cleared after connecting Tailscale on the phone. This proves
+  pairing for that setup, not Wi-Fi fallback, host sleep/wake or route switching. Kyle authorized
+  release continuation with those named residuals. Three things still need targeted evidence:
   - Headroom launched before Tailscale connects: the Mac's network watcher assumes Tailscale's
     `utun` interface coming up produces an `NWPathMonitor` update.
   - The phone tries Tailscale-IP routes on any path with connectivity, because whether iOS
@@ -185,8 +188,8 @@ merged code were then worked through in one follow-up; what is left:
 - **`PhoneDirectSyncManager` has no unit test of its own** (there is no iOS unit-test target).
   Its decisions are pure Core types with tests (`DirectSyncStreamRetry`, `DirectSyncRoutePolicy`,
   `DirectSyncPairingRestore`); the wiring is covered only by the simulator UI tests.
-- **The privacy policy paragraph is unpublished.** `docs/release/privacy-policy.md` has it;
-  `headroom-site` does not yet.
+- **Privacy policy published with 1.9.** The separately approved Devin, Colab, Direct Sync and
+  Mac-mirroring disclosures are live through headroom-site PR #42; the public page was verified.
 - **The Direct Sync Mac suites are slow in a full parallel run.** `DirectSyncMacPublishTests`
   takes 13 to 17 s inside `swift test` and 0.2 s alone: its main-actor waits are starved by the
   rest of the suite, and with a 10 s limit it timed out once (15 tests in one run). The limit is
@@ -330,7 +333,7 @@ Review requests went to the author on #242 and #246; these items are ours.
   - Align the phone's recovery wording for a stopped client with the Mac's, using an existing
     attention category; no sync-format change for wording alone.
   - Move `CLIVersionReader` onto the shared blocking-work helper the PR extracts.
-  - Publish and verify the privacy-policy update on headroom-site before release.
+  - Privacy-policy update published and verified with 1.9 through headroom-site PR #42.
   - Research before release: whether `agy` prunes its logs (see "Log retention" in the
     Antigravity section). Kevin Rose's live pass on #242 (2026-11-19, `agy` 1.5.12) settled the
     other research items; they are recorded there.
@@ -569,8 +572,8 @@ that name. Still to do:
 - GitHub publishes `GET /users/{username}/settings/billing/ai_credit/usage` for self-purchased
   plans (organization seats excluded). It is unevaluated: the local `gh` login lacks the
   `user` scope, so its data and lag are unmeasured.
-- The updated privacy policy (`docs/release/privacy-policy.md`) must be published through
-  `headroom-site` before any release that contains Copilot.
+- The Copilot privacy disclosure was published through headroom-site PR #19 and remains live
+  in the 1.9 policy update (PR #42).
 
 ## Setup-session overlays reach the phone late (2026-10-30)
 
@@ -1986,8 +1989,8 @@ and Matt Van Horn's on 1.5.13):
   `/usage` or `/credits`; `agy --bg-updater` starts in its own process group, so Headroom's
   process-group kill cannot interrupt a self-update, and it leaves no process behind; the
   credential variables that move `agy` off the subscription login are stripped by the probe.
-- The updated privacy policy (`docs/release/privacy-policy.md`) must be published through
-  `headroom-site` before any release that contains Antigravity.
+- The updated Antigravity privacy disclosure was published and verified through headroom-site
+  PR #42 with 1.9.
 
 ## Cursor: leftover `cli-config.json.*.tmp` files (found 2026-11-19)
 

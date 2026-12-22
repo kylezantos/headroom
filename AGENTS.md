@@ -102,7 +102,8 @@ output. `/usage` is a free status fetch (no model call), so polling it costs no 
     route list is untrusted (`DirectSyncPairedProfile.mergedEndpoints`): entries must match their
     kind, a list read over plain HTTP never adds a Tailscale HTTPS route, an empty list changes
     nothing, LAN routes follow the list and a Tailscale kind it leaves out is kept. Direct Sync is off by
-    default and unverified on real devices (BUGS.md). Mirror mode's client side lives here too:
+    default. Real-phone Tailscale pairing passed during 1.9 acceptance; route switching and
+    host sleep/wake remain unverified (BUGS.md). Mirror mode's client side lives here too:
     `MacDirectSyncMirrorManager` (pairing, stream, `MacMirrorConnection`),
     `CompanionMirrorProjector` (`MirroredUsageState`, `MirroredCardRecipe`) and `MirrorCopy`.
 - `Sources/HeadroomSharedUI` — the popover's stateless components, compiled into the Mac app,

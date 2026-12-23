@@ -48,7 +48,7 @@ struct DevinProbeGateTests {
         // replace local skill names with generic commands. The capture held no email, account,
         // organization or session identifier.
         // 3000.18.2 paints the selected row as `┃ /usage` on background `48;5;234`. Headroom
-        // 1.9 accepts only `│`, so a signed-in read stops as an unrecognized screen.
+        // 1.9 accepted only `│`, so a signed-in read stopped as an unrecognized screen.
         let url = try #require(Bundle.module.url(
             forResource: "devin-real-3000.18.2-boot-autocomplete", withExtension: "stdout"))
         let output = try String(contentsOf: url, encoding: .utf8)
@@ -61,6 +61,55 @@ struct DevinProbeGateTests {
         #expect(DevinUsageCLIProbe.isReadyPrompt(boot))
         #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(boot))
         #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(output))
+    }
+
+    /// The selected row as 3000.18.2 paints it under each `theme_mode` and `unicode_mode`,
+    /// copied from live captures (Free, 2026-12-23) of the official CLI. On 1.9 only the
+    /// 3000.17 dark-theme row was accepted.
+    private static let capturedRows: [(marker: String, background: String)] = [
+        ("\u{1B}[38;5;255m┃", "\u{1B}[48;5;234m"), // dark, and auto-detect
+        ("\u{1B}[38;5;234m┃", "\u{1B}[48;5;255m"), // light
+        ("\u{1B}[97m┃", "\u{1B}[40m"), // terminal-dark
+        ("\u{1B}[30m┃", "\u{1B}[107m"), // terminal-light
+        ("\u{1B}[38;5;255m|", "\u{1B}[48;5;234m"), // dark, unicode_mode ascii
+    ]
+
+    @Test(arguments: 0..<5)
+    func everyDevinThemeSelectsUsageAndOnlyUsage(_ index: Int) {
+        let (marker, background) = Self.capturedRows[index]
+        func highlighted(_ command: String) -> String {
+            "\(marker)\u{1B}[0m\(background) \u{1B}[0m\(background)\(command)\u{1B}[0m\(background)\u{1B}[K\u{1B}[0m\r\n"
+        }
+        let usage = "/usage              Show session usage of credits / ACUs"
+        let model = "/model              Select a model"
+        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(highlighted(usage) + "  \(model)"))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(highlighted(model) + "  \(usage)"))
+        // Two rows on a background: nothing says which one Enter would run.
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(highlighted(usage) + highlighted(model)))
+        // The marker alone, without the highlight, is not a selection.
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected("\(marker)\u{1B}[0m \(usage)"))
+    }
+
+    @Test func onlyABackgroundColourHighlightsNotATextColourWithTheSameNumber() {
+        let usage = "/usage   Show session usage of credits / ACUs\u{1B}[0m"
+        for textColour in ["38;5;40", "38;5;107", "38;5;48", "38;2;40;48;107", "97"] {
+            #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected("┃ \u{1B}[\(textColour)m" + usage))
+        }
+        for background in ["48;5;40", "48;2;30;30;30", "38;5;40;48;5;234"] {
+            #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected("┃ \u{1B}[\(background)m" + usage))
+        }
+        // A truncated colour is not evidence of a highlight.
+        for truncated in ["48", "48;5", "48;2;30"] {
+            #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected("┃ \u{1B}[\(truncated)m" + usage))
+        }
+    }
+
+    @Test(arguments: ["▌ ", "❯ ", "> ", "• ", ""])
+    func aNewSelectionSymbolDoesNotStopTheReadButTextBeforeTheCommandDoes(_ marker: String) {
+        let row = "\u{1B}[48;5;234m/usage   Show session usage of credits / ACUs\u{1B}[0m"
+        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(marker + row))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected("Run " + marker + row))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(marker + "\u{1B}[48;5;234m/usage   Buy more credits\u{1B}[0m"))
     }
 
     @Test func theHeavySelectionMarkerAuthorizesOnlyAHighlightedUsageRow() {
@@ -124,7 +173,7 @@ struct DevinProbeGateTests {
 
     @Test func onlyTheCommandsOwnBackgroundCountsAndUnsupportedScreenSwitchesRefuseInput() {
         let padding = "│\u{1B}[48;5;234m "
-        for reset in ["\u{1B}[0m", "\u{1B}[40m", "\u{1B}[100m", "\u{1B}[49m"] {
+        for reset in ["\u{1B}[0m", "\u{1B}[49m"] {
             #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(
                 padding + reset + "/usage Show session usage of credits / ACUs"))
         }
@@ -168,10 +217,6 @@ struct DevinProbeGateTests {
     @Test func everyRequestedTerminalCapabilityIsAnsweredOnceAcrossEverySplit() {
         let pairs = [
             ("\u{1B}[6n", "\u{1B}[1;1R"),
-            ("\u{1B}]10;?\u{07}", "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}"),
-            ("\u{1B}]11;?\u{07}", "\u{1B}]11;rgb:0000/0000/0000\u{07}"),
-            ("\u{1B}]10;?\u{1B}\\", "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}"),
-            ("\u{1B}]11;?\u{1B}\\", "\u{1B}]11;rgb:0000/0000/0000\u{07}"),
             ("\u{1B}[?u", "\u{1B}[?0u"),
             ("\u{1B}[c", "\u{1B}[?62;22c"),
         ]
@@ -195,5 +240,9 @@ struct DevinProbeGateTests {
             #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: Data(), newChunk: bytes + bytes) == [reply, reply])
         }
         #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: Data(), newChunk: Data("Not logged in.".utf8)).isEmpty)
+        // A colour reply claims a theme and can raise the CLI's "Switch?" screen.
+        for query in ["\u{1B}]10;?\u{07}", "\u{1B}]11;?\u{07}", "\u{1B}]10;?\u{1B}\\", "\u{1B}]11;?\u{1B}\\"] {
+            #expect(DevinUsageCLIProbe.terminalQueryReplies(previousTail: Data(), newChunk: Data(query.utf8)).isEmpty)
+        }
     }
 }

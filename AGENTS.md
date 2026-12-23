@@ -662,7 +662,10 @@ The maintainer's release runbooks and `release-website-dmg` skill live in the pr
 `kylezantos/headroom-site` repository. For an official release request, use that checkout's
 `docs/release/release-operations.md` and `.agents/skills/release-website-dmg/SKILL.md`.
 Keep source/build scripts and canonical Sparkle notes here. Normal contributor builds do
-not require access to the private repository. Never publish an official release from an
+not require access to the private repository. Before publishing, update every
+provider CLI Headroom drives to the vendor's current release and run its `--probe-<provider>`
+again: an acceptance run from days earlier does not count. Devin 3000.18.2 shipped 11 hours
+before 1.9 and broke every Devin read in it. Never publish an official release from an
 unmerged branch or change public download/update URLs as part of routine development.
 
 Building requires Xcode 27.0 / Swift 6.4 (iOS 27 SDK). The iOS deployment target remains
@@ -1175,14 +1178,18 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   `credentials.toml` (Dec 2026).** Both auth and TUI use `--process-model in-process`.
   Signed-out auth short-circuits before the TUI. The TUI uses Headroom's empty, owner-only
   `DevinProbe` directory with `--respect-workspace-trust false`, a 40×120 PTY and fixed
-  256-color negotiation. That directory's own `.devin/config.json` (`DevinCLI.probeProjectConfig`)
+  256-color output. That directory's own `.devin/config.json` (`DevinCLI.probeProjectConfig`)
   turns every `read_config_from` import off, so the MCP servers the CLI would import from Claude
   Code, Cursor and other tools' files do not start on each read; the probe starts no `devin`
   if it cannot write it, and never touches the user's Devin config. It answers requested
-  OSC10/11, DSR, kitty and DA1 queries, each exactly once, and makes one bounded
-  resize/SIGWINCH repaint nudge. Two positive gates require
-  the current ready screen, then exactly one highlighted `│` or `┃` `/usage Show session usage` row
-  before the only CR; each is rechecked after settling. A bounded cell reducer applies cursor
+  DSR, kitty and DA1 queries, each exactly once, and makes one bounded
+  resize/SIGWINCH repaint nudge. Never answer its OSC10/11 colour queries: a colour that
+  disagrees with the user's Devin theme makes the CLI stop at "Detected dark theme but
+  configured for light. Switch?". Two positive gates require
+  the current ready screen, then exactly one slash-command row on a background of its own, which
+  must be `/usage Show session usage`, before the only CR; each is rechecked after settling.
+  Never pin the row's marker symbol or highlight colour: 3000.18.2 changed `│` to `┃` and broke
+  every read in 1.9, and the colour is the user's theme. A bounded cell reducer applies cursor
   moves/erasures so old rows cannot authorize input; it consumes only the exact kitty keyboard
   mode changes (`CSI > flags u`, `CSI < n u`, `CSI = flags ; mode u`), which 3000.17.20 sends
   after the kitty reply, and any other unknown CSI still refuses input. Unknown, trust and MCP

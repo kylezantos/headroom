@@ -1819,6 +1819,15 @@ in the real app. Add a key-free row to that pane.
   session/history/transcript entries, but added one stale six-byte `session_locks` file and
   about three logs / 87 KB per poll. Rotation was not observed. Keep cleanup within the official
   client's ownership; do not sweep user files as part of a usage read.
+- **The first launch of an added account sometimes fails once (2026-12-23).** In a new home the
+  CLI prints its "Logged in as" lines, sends its colour and DA1 queries, and then paints nothing
+  for the whole 15 s boot limit, so that read is `devinUnknownUI`. It happened in 5 of about 23
+  first launches run several at a time (3000.17.20 and 3000.18.2), before and after the theme
+  change. A likely cause, not proven, is the DA1 reply arriving before the CLI is reading input.
+  The next read in the same home worked every time (3 of 3), so the next poll or Try Again
+  recovers. Re-sending a reply is not a safe fix: a second DA1 reply is what hid the kitty bug.
+- **Devin's `nocolor` theme is not readable.** With `theme_mode: "nocolor"` the selected row has
+  no background, only its marker, and Headroom refuses to press Enter on a marker alone.
 - **Reset shapes still needing live evidence:** below-hour countdowns and absolute UTC
   timestamps. Above-day and below-day forms and Daily+Weekly are live-verified on Free;
   no-quota and the Pro fixture's exact values remain source-derived/synthetic.

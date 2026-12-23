@@ -36,9 +36,9 @@ if it cannot. The user's own Devin config is never read, written or overridden.
 
 Before typing `/usage`, the current screen must contain both `Devin CLI` and `Ask Devin`,
 without a login, trust or MCP interruption, including after the boot settle. Before the
-single carriage return, exactly one slash-command row must have a captured selected marker
-(`│` on 3000.17.16 and 3000.17.20, `┃` on 3000.18.2), the command token `/usage` on
-background `48;5;234`, and `Show session usage`.
+single carriage return, exactly one slash-command row must have its command on an explicit
+background, and that row must be `/usage` with `Show session usage`. The symbol before the
+command and the background's colour are not pinned (see "Marker and themes" below).
 A settle (0.6 s of no new paint, 1.5 s at most) and then one last non-blocking read
 recheck selection and interruptions on the newest screen. The settle was 150 ms until
 2026-12-16, when a CI runner showed it was too short: a repaint 50 ms later in the test fake
@@ -54,7 +54,8 @@ Maintainer evidence on **2026-12-11, `devin 3000.17.16 (fd34b432f577)`, Apple si
 the contributor's two-query probe did not paint. The CLI needs requested-only replies to
 OSC 10 (white foreground), OSC 11 (black background), DSR (1;1), kitty keyboard flags (0),
 and DA1 (`?62;22c`). Both BEL and ST OSC terminators are handled across read boundaries.
-Even with those replies, the first frame stayed empty until a resize. The probe makes one
+(The OSC 10/11 replies were dropped on 2026-12-23 and turned out not to be needed; see "Marker
+and themes".) Even with the replies, the first frame stayed empty until a resize. The probe makes one
 bounded 41×121 then 40×120 resize/SIGWINCH nudge after boot negotiation.
 
 The merged Swift `--probe-devin` also succeeded on this version: Free plan, Daily and
@@ -94,7 +95,7 @@ email, account, organization or session identifier. The 3000.17.20 autocomplete 
 `│ /usage  Show session usage of credits / ACUs` on background `48;5;234`, which the
 existing gate matches.
 
-### Heavy selection marker (2026-12-23, `devin 3000.18.2 (b22fc24837bd)`)
+### Marker and themes (2026-12-23, `devin 3000.18.2 (b22fc24837bd)`)
 
 On a signed-in Max account, Headroom 1.9 reports `devinUnknownUI` against 3000.18.2.
 That CLI paints the selected autocomplete row as
@@ -103,6 +104,36 @@ accepted only `│`, so it never sent Enter. Regression fixture:
 `devin-real-3000.18.2-boot-autocomplete.stdout`, sanitized: the working-folder line names the
 probe folder, the plan line uses a synthetic remaining value, and later autocomplete rows
 replace local skill names with generic commands. The 3000.17 `│` fixtures still match.
+
+**Timing.** Devin published 3000.18.2 on 2026-12-22 at 05:34 UTC; Headroom 1.9 was published at
+16:57 UTC the same day. The last live acceptance read was 2026-12-17 on 3000.17.20.
+
+The maintainer reproduced it with the official 3000.18.2 build (Free): 1.9's code returned
+`unknownUI`, and accepting `┃` gave Daily and Weekly. Reading the row under each documented
+`theme_mode` and `unicode_mode` showed the gate also refused settings that predate 3000.18.2:
+
+| Devin setting | Selected row | 1.9 |
+|---|---|---|
+| `dark`, or auto-detect | `┃` on 234 | refused (marker) |
+| `light` | `┃` on 255 | refused (theme question, then colour) |
+| `terminal-dark` | `┃` on 40 | refused (marker, colour) |
+| `terminal-light` | `┃` on 107 | refused (marker, colour) |
+| `unicode_mode: "ascii"` | a plain vertical bar on 234 | refused (marker) |
+| `nocolor` | `┃`, no background | refused, and still is |
+
+The light theme never reached the list. Headroom answered OSC 11 with black, so the CLI opened
+"Detected dark theme but configured for light. Switch?" (also on 3000.17.20). Answering white
+only moves the question to dark-theme users. Left unanswered, every theme boots straight to the
+prompt on 3000.17.16, 3000.17.20 and 3000.18.2, so the probe no longer answers OSC 10/11.
+
+The gate now relies on what selection means, not on how it is drawn: one slash-command row
+stands out on a background of its own, and it is `/usage`. Two highlighted rows, no highlighted
+row, another command, or words before the command still refuse Enter.
+
+Live full reads with this change (auth, gate, Enter, panel, parse): 3000.17.16, 3000.17.20 and
+3000.18.2, each on `dark`, `light`, `terminal-dark`, `terminal-light`, auto-detect and ASCII, all
+returned Free, Daily and Weekly. `nocolor` refuses on all three. First launches in a new home
+read on every version but fail now and then; see `BUGS.md`.
 
 ## Quota and reset semantics
 

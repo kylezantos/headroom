@@ -370,19 +370,20 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         return isReadyText(text) || isLoginPrompt(text) || isInterruptionPrompt(text)
     }
 
-    /// DV-KTD3: live-selected rows on 3000.17.16 carry both │ and a 234 background.
-    /// Text elsewhere in the list, an old selection, or a similarly named command
-    /// never authorizes the single Enter. Keep ANSI here: stripping loses the highlight.
+    /// DV-KTD3: live-selected rows carry a vertical marker and a 234 background.
+    /// 3000.17.16 and 3000.17.20 use `│`. 3000.18.2 uses `┃`. Text elsewhere in the
+    /// list, an old selection, or a similarly named command never authorizes the
+    /// single Enter. Keep ANSI here: stripping loses the highlight.
     static func isUsageAutocompleteSelected(_ output: String) -> Bool {
         isUsageAutocompleteSelected(rows: DevinTerminalScreen(output).rows)
     }
 
     private static func isUsageAutocompleteSelected(rows: [DevinTerminalScreen.Row]) -> Bool {
         let selected = rows.filter {
-            $0.selectedCommand && $0.text.firstMatch(of: /^[ \t]*│[ \t]+\/\S+/) != nil
+            $0.selectedCommand && $0.text.firstMatch(of: /^[ \t]*[│┃][ \t]+\/\S+/) != nil
         }
         guard selected.count == 1 else { return false }
-        return selected[0].text.firstMatch(of: /^[ \t]*│[ \t]+\/usage[ \t]+Show session usage(?:[ \t]|$)/) != nil
+        return selected[0].text.firstMatch(of: /^[ \t]*[│┃][ \t]+\/usage[ \t]+Show session usage(?:[ \t]|$)/) != nil
     }
 
     static func isUsagePanel(_ output: String) -> Bool {

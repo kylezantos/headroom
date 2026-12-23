@@ -36,8 +36,9 @@ if it cannot. The user's own Devin config is never read, written or overridden.
 
 Before typing `/usage`, the current screen must contain both `Devin CLI` and `Ask Devin`,
 without a login, trust or MCP interruption, including after the boot settle. Before the
-single carriage return, exactly one slash-command row must have the captured selected marker
-`│`, the command token `/usage` on background `48;5;234`, and `Show session usage`.
+single carriage return, exactly one slash-command row must have a captured selected marker
+(`│` on 3000.17.16 and 3000.17.20, `┃` on 3000.18.2), the command token `/usage` on
+background `48;5;234`, and `Show session usage`.
 A settle (0.6 s of no new paint, 1.5 s at most) and then one last non-blocking read
 recheck selection and interruptions on the newest screen. The settle was 150 ms until
 2026-12-16, when a CI runner showed it was too short: a repaint 50 ms later in the test fake
@@ -92,6 +93,16 @@ Enter), sanitized: the working-folder line names the probe folder, and the captu
 email, account, organization or session identifier. The 3000.17.20 autocomplete row reads
 `│ /usage  Show session usage of credits / ACUs` on background `48;5;234`, which the
 existing gate matches.
+
+### Heavy selection marker (2026-12-23, `devin 3000.18.2 (b22fc24837bd)`)
+
+On a signed-in Max account, Headroom 1.9 reports `devinUnknownUI` against 3000.18.2.
+That CLI paints the selected autocomplete row as
+`┃ /usage  Show session usage of credits / ACUs` on background `48;5;234`. The gate
+accepted only `│`, so it never sent Enter. Regression fixture:
+`devin-real-3000.18.2-boot-autocomplete.stdout`, sanitized: the working-folder line names the
+probe folder, the plan line uses a synthetic remaining value, and later autocomplete rows
+replace local skill names with generic commands. The 3000.17 `│` fixtures still match.
 
 ## Quota and reset semantics
 

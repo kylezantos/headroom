@@ -1181,7 +1181,7 @@ in Terminal and never owns the browser callback, token refresh, or auth-file wri
   if it cannot write it, and never touches the user's Devin config. It answers requested
   OSC10/11, DSR, kitty and DA1 queries, each exactly once, and makes one bounded
   resize/SIGWINCH repaint nudge. Two positive gates require
-  the current ready screen, then exactly one highlighted `│ /usage Show session usage` row
+  the current ready screen, then exactly one highlighted `│` or `┃` `/usage Show session usage` row
   before the only CR; each is rechecked after settling. A bounded cell reducer applies cursor
   moves/erasures so old rows cannot authorize input; it consumes only the exact kitty keyboard
   mode changes (`CSI > flags u`, `CSI < n u`, `CSI = flags ; mode u`), which 3000.17.20 sends

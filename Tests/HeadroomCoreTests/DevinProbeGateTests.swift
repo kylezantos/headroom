@@ -3,8 +3,8 @@ import Testing
 @testable import HeadroomCore
 
 struct DevinProbeGateTests {
-    private static func selected(_ command: String, spaces: String = " ") -> String {
-        "\u{1B}[38;5;231m│\u{1B}[0m\u{1B}[48;5;234m\(spaces)\u{1B}[38;5;231m\u{1B}[48;5;234m\(command)\u{1B}[0m"
+    private static func selected(_ command: String, spaces: String = " ", marker: String = "│") -> String {
+        "\u{1B}[38;5;231m\(marker)\u{1B}[0m\u{1B}[48;5;234m\(spaces)\u{1B}[38;5;231m\u{1B}[48;5;234m\(command)\u{1B}[0m"
     }
 
     @Test func capturedSelectionMarkerDistinguishesUsageFromAnotherSelectedRow() throws {
@@ -39,6 +39,36 @@ struct DevinProbeGateTests {
         #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(boot))
         #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(output))
         #expect(DevinTerminalScreen(output).text.contains("Free plan, use /upgrade"))
+    }
+
+    @Test func aRealCLI3000_18_2BootSelectsUsageWithTheHeavyMarker() throws {
+        // Real capture, `devin 3000.18.2 (b22fc24837bd)`, Max, 2026-12-23: the probe's replies,
+        // then `/usage` typed with no Enter. Sanitized: the working-folder line names the probe
+        // folder, the plan line uses a synthetic remaining value, and later autocomplete rows
+        // replace local skill names with generic commands. The capture held no email, account,
+        // organization or session identifier.
+        // 3000.18.2 paints the selected row as `┃ /usage` on background `48;5;234`. Headroom
+        // 1.9 accepts only `│`, so a signed-in read stops as an unrecognized screen.
+        let url = try #require(Bundle.module.url(
+            forResource: "devin-real-3000.18.2-boot-autocomplete", withExtension: "stdout"))
+        let output = try String(contentsOf: url, encoding: .utf8)
+        #expect(output.contains("┃ /usage") || output.contains("\u{1B}[38;5;255m┃"))
+        #expect(!output.contains("│"))
+        let echo = try #require(output.range(of: "/usage"))
+        let frameEnd = try #require(output[..<echo.lowerBound].range(of: "\u{1B}[?2026l", options: .backwards))
+        let boot = String(output[..<frameEnd.upperBound])
+        #expect(DevinUsageCLIProbe.isBootScreen(boot))
+        #expect(DevinUsageCLIProbe.isReadyPrompt(boot))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(boot))
+        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(output))
+    }
+
+    @Test func theHeavySelectionMarkerAuthorizesOnlyAHighlightedUsageRow() {
+        let usage = "/usage                       Show session usage of credits / ACUs"
+        #expect(DevinUsageCLIProbe.isUsageAutocompleteSelected(Self.selected(usage, marker: "┃")))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected("┃ \(usage)"))
+        #expect(!DevinUsageCLIProbe.isUsageAutocompleteSelected(
+            Self.selected("/model Select a model", marker: "┃") + "\n  /usage Show session usage of credits / ACUs"))
     }
 
     @Test(arguments: ["\u{1B}[>1u", "\u{1B}[>u", "\u{1B}[>31u", "\u{1B}[<u", "\u{1B}[<1u", "\u{1B}[<3u",

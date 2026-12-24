@@ -114,6 +114,7 @@ public struct IdentityRow<Mark: View, Accessory: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.headroomTuning) private var tuning
+    @Environment(\.colorScheme) private var scheme
     /// PB11: whether the tail truncation actually bit. Measured, not guessed — SwiftUI has
     /// no "did this Text truncate" signal, so the rendered width is compared against the
     /// string's intrinsic width in the same font.
@@ -168,7 +169,7 @@ public struct IdentityRow<Mark: View, Accessory: View>: View {
             if showsPersistentEmail, let email {
                 Text(email)
                     .font(.system(size: 10 * scale))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(ProviderStyle.tertiaryText(scheme: scheme))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(1)
@@ -445,7 +446,7 @@ public struct IdentityRow<Mark: View, Accessory: View>: View {
         Text(text)
             .kerning(IdentityRowMetrics.capsuleLabelKerning * scale)
             // PA7: type comes from `identityCapsule` now.
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ProviderStyle.secondaryText(scheme: scheme))
             // R2C17: a state chip, so it keeps its fill and takes the hairline that tells it
             // apart from the flat plan label now sitting beside it.
             .identityCapsule(

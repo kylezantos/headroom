@@ -8,7 +8,8 @@ import xlocale
 struct DevinTerminalScreen {
     private struct Cell {
         var text = " "
-        var selected = false
+        /// Painted on an explicit background, in any colour.
+        var highlighted = false
     }
 
     static let height = 40
@@ -17,7 +18,7 @@ struct DevinTerminalScreen {
     private var row = 0
     private var column = 0
     private var savedPosition = (0, 0)
-    private var selected = false
+    private var highlighted = false
     private var synchronizedUpdate = false
     private var understood = true
 
@@ -76,9 +77,9 @@ struct DevinTerminalScreen {
                     continue
                 }
                 if column + width > Self.width { column = 0; advanceRow() }
-                cells[row][column] = Cell(text: String(scalar), selected: selected)
+                cells[row][column] = Cell(text: String(scalar), highlighted: highlighted)
                 if width > 1, column + 1 < Self.width {
-                    cells[row][column + 1] = Cell(text: "", selected: selected)
+                    cells[row][column + 1] = Cell(text: "", highlighted: highlighted)
                 }
                 column += width
             }
@@ -87,7 +88,8 @@ struct DevinTerminalScreen {
 
     struct Row {
         let text: String
-        let selectedCommand: Bool
+        /// Every cell of the row's slash command sits on an explicit background.
+        let highlightedCommand: Bool
     }
 
     var rows: [Row] {
@@ -95,10 +97,10 @@ struct DevinTerminalScreen {
         return cells.map { line in
             let text = line.map(\.text).joined()
             guard let slash = line.firstIndex(where: { $0.text == "/" }) else {
-                return Row(text: text, selectedCommand: false)
+                return Row(text: text, highlightedCommand: false)
             }
             let command = line[slash...].prefix { !$0.text.allSatisfy(\.isWhitespace) }
-            return Row(text: text, selectedCommand: command.allSatisfy(\.selected))
+            return Row(text: text, highlightedCommand: command.allSatisfy(\.highlighted))
         }
     }
 
@@ -185,13 +187,15 @@ struct DevinTerminalScreen {
             var i = 0
             while i < values.count {
                 let value = values[i]
-                if value == 0 || value == 49 || (40...47).contains(value) || (100...107).contains(value) {
-                    selected = false
-                }
+                // Which colour highlights a row is the user's Devin theme (234 dark, 255 light,
+                // 40 and 107 in the 16-colour ones), so any explicit background counts and only
+                // a reset ends it. The gate then requires one row to stand out from the rest.
+                if value == 0 || value == 49 { highlighted = false }
+                if (40...47).contains(value) || (100...107).contains(value) { highlighted = true }
                 if value == 7 || value == 8 { understood = false } // Inverse/conceal change visible evidence.
                 if value == 38 || value == 48, i + 1 < values.count {
                     let count = values[i + 1] == 5 ? 3 : (values[i + 1] == 2 ? 5 : 1)
-                    if value == 48 { selected = count == 3 && i + 2 < values.count && values[i + 2] == 234 }
+                    if value == 48 { highlighted = count > 1 && i + count <= values.count }
                     i += count
                 } else { i += 1 }
             }

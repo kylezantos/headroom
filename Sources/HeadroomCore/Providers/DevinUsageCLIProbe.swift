@@ -370,19 +370,26 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
         return isReadyText(text) || isLoginPrompt(text) || isInterruptionPrompt(text)
     }
 
-    /// DV-KTD3: live-selected rows on 3000.17.16 carry both │ and a 234 background.
-    /// Text elsewhere in the list, an old selection, or a similarly named command
-    /// never authorizes the single Enter. Keep ANSI here: stripping loses the highlight.
+    /// DV-KTD3: the single Enter needs exactly one slash-command row standing out on its own
+    /// background, and that row must be `/usage` with its description. Text elsewhere in the
+    /// list, an old selection, or a similarly named command never authorizes it. Keep ANSI
+    /// here: stripping loses the highlight.
+    ///
+    /// The symbol before the command is decoration and is not matched by shape: 3000.17 drew
+    /// `│`, 3000.18.2 draws `┃`, and `unicode_mode: "ascii"` draws `|`. Requiring `│` made every
+    /// read fail the day 3000.18.2 shipped.
     static func isUsageAutocompleteSelected(_ output: String) -> Bool {
         isUsageAutocompleteSelected(rows: DevinTerminalScreen(output).rows)
     }
 
     private static func isUsageAutocompleteSelected(rows: [DevinTerminalScreen.Row]) -> Bool {
         let selected = rows.filter {
-            $0.selectedCommand && $0.text.firstMatch(of: /^[ \t]*│[ \t]+\/\S+/) != nil
+            $0.highlightedCommand && $0.text.firstMatch(of: /^[ \t]*(?:[^\s\w\/]+[ \t]+)?\/\S+/) != nil
         }
         guard selected.count == 1 else { return false }
-        return selected[0].text.firstMatch(of: /^[ \t]*│[ \t]+\/usage[ \t]+Show session usage(?:[ \t]|$)/) != nil
+        return selected[0].text.firstMatch(
+            of: /^[ \t]*(?:[^\s\w\/]+[ \t]+)?\/usage[ \t]+Show session usage(?:[ \t]|$)/
+        ) != nil
     }
 
     static func isUsagePanel(_ output: String) -> Bool {
@@ -400,12 +407,13 @@ public struct DevinUsageCLIProbe: DevinUsageSource {
 
     // MARK: - PTY I/O and process teardown
 
+    /// The colour queries (`OSC 10`, `OSC 11`) are left unanswered on purpose. A reply claims a
+    /// dark or light terminal, and when that disagrees with the user's Devin theme the CLI stops
+    /// at "Detected dark theme but configured for light. Switch?" instead of its prompt, so every
+    /// read failed for anyone on the light theme. Unanswered, it uses the configured theme
+    /// (checked on 3000.17.16, 3000.17.20 and 3000.18.2, first launch included).
     private static let terminalQueries: [(Data, String)] = [
         (Data("\u{1B}[6n".utf8), "\u{1B}[1;1R"),
-        (Data("\u{1B}]10;?\u{07}".utf8), "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}"),
-        (Data("\u{1B}]11;?\u{07}".utf8), "\u{1B}]11;rgb:0000/0000/0000\u{07}"),
-        (Data("\u{1B}]10;?\u{1B}\\".utf8), "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}"),
-        (Data("\u{1B}]11;?\u{1B}\\".utf8), "\u{1B}]11;rgb:0000/0000/0000\u{07}"),
         (Data("\u{1B}[?u".utf8), "\u{1B}[?0u"),
         (Data("\u{1B}[c".utf8), "\u{1B}[?62;22c"),
     ]

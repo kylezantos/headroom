@@ -1,0 +1,24 @@
+]10;?]11;?[c[22;0t]0;devin: DevinProbe]30;devin: DevinProbe[?u[c[?2004h[>1u[?1004h[6n[?2026h
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  [38;5;244mv3000.18.2[0m
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+
+ [38;5;244m⏺[0m [38;5;244m~/Library/Application Support/Headroom/DevinProbe[0m
+[38;5;238m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+❭ [38;5;244mAsk Devin to build features, fix bugs, or work on your code[0m
+[38;5;238m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+SWE-2 High                                                                                             [38;5;244mStarting session…[0m[2A[2C[?25h[?2026l]7501;state=idle:app=devin\[?2026h[10A[6B[1C[38;5;244mMax · 100% remaining (resets in 1d 0h)[0m[6B[2A[2C[?25h[?2026l[?2026h[10A[12B[63C[38;5;244mSet "show_hints": false in your config to hide these tips[0m[2A[2C[?25h[?2026l[?2026h[10A[10B[2C[38;5;75m/usage[0m                                                     [8C[K[2B[63C         [38;5;244mtab[0m [38;5;244mnext[0m [38;5;244m·[0m [38;5;244mshift+tab[0m [38;5;244mprev[0m [38;5;244m·[0m [38;5;244m→[0m [38;5;244maccept[0m [38;5;244m·[0m [38;5;244mesc[0m [38;5;244mclose[0m
+[38;5;255m┃[0m[48;5;234m [0m[38;5;255m[48;5;234m/usage                                  Show session usage of credits / ACUs[0m[48;5;234m[K[0m
+  [38;5;244m/help                                   Show help for Devin commands and shortcuts…[0m
+  [38;5;244m/model                                  Select a model for this session, then confirm the choice…[0m
+  [38;5;244m/clear                                  Clear the current conversation and start a new one…[0m
+  [38;5;244m/bug                                    Report a bug to the Devin CLI developers…[0m
+  [38;5;244m/login                                  Sign in or switch the Devin account for this machine…[0m
+  [38;5;244m/logout                                 Sign out of the current Devin account on this machine…[0m
+  [38;5;244m/status                                 Show the current session status and remaining quota…[0m
+  [38;5;244m/theme                                  Choose the terminal color theme used by Devin CLI…[0m
+  [38;5;244m/upgrade                                Open the plan upgrade page for this Devin account…[0m
+  [38;5;244m↓ more[0m[13A[8C[?25h[?2026l

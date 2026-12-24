@@ -385,13 +385,15 @@ struct DevinProviderTests {
           print '  Plan: Max'
           exit 0
         fi
-        # Emit DSR and OSC 11 split across writes to exercise cross-chunk query detection.
+        # Emit DSR and the kitty query split across writes to exercise cross-chunk query
+        # detection, and an OSC 11 colour query, which must go unanswered.
         printf '\\033[6'
         sleep 0.05
         printf 'n'
-        printf '\\033]11;'
+        printf '\\033]11;?\\007'
+        printf '\\033[?'
         sleep 0.05
-        printf '?\\007'
+        printf 'u'
         print 'Devin CLI v3000.14.30821'
         print 'Ask Devin to build features'
         # Consume query replies + /usage command.
@@ -406,8 +408,11 @@ struct DevinProviderTests {
         if [[ "$buf" == *$'\\033[1;1R'* ]]; then
           print -r -- "got-dsr-reply" >> "__TRACE__"
         fi
-        if [[ "$buf" == *$'\\033]11;rgb:0000/0000/0000'* ]]; then
-          print -r -- "got-osc-reply" >> "__TRACE__"
+        if [[ "$buf" == *$'\\033[?0u'* ]]; then
+          print -r -- "got-kitty-reply" >> "__TRACE__"
+        fi
+        if [[ "$buf" == *'rgb:'* ]]; then
+          print -r -- "got-colour-reply" >> "__TRACE__"
         fi
         printf '\\033[38;5;231m│\\033[48;5;234m /usage Show session usage of credits / ACUs\\033[0m\\n'
         if read -r -k 1 -t 4 enter; then
@@ -440,7 +445,8 @@ struct DevinProviderTests {
         #expect(trace.contains("argv:--process-model in-process --respect-workspace-trust false"))
         #expect(trace.contains("xdg:\(xdgRoot.appendingPathComponent("data").path)"))
         #expect(trace.contains("got-dsr-reply"))
-        #expect(trace.contains("got-osc-reply"))
+        #expect(trace.contains("got-kitty-reply"))
+        #expect(!trace.contains("got-colour-reply"))
         #expect(trace.contains("got-usage-typing"))
         #expect(trace.contains("got-enter"))
     }
@@ -677,6 +683,52 @@ struct DevinProviderTests {
         #expect(fake.traceLines().isEmpty)
     }
 
+    /// 3000.18.2 on `theme_mode: "light"`: a dark-background reply makes it stop at a theme
+    /// question, and its selected row is `┃` on background 255. 1.9 failed on both counts.
+    @Test func captureReadsUsageOnTheLightThemeWithTheNewMarker() async throws {
+        let fake = try FakeDevin(script: #"""
+        #!/bin/zsh
+        if [[ "$1" == "auth" && "$2" == "status" ]]; then
+          print 'Logged in (via Devin).'
+          exit 0
+        fi
+        stty -echo -icanon 2>/dev/null || true
+        printf '\033]11;?\007\033[6n'
+        buf=''
+        while read -r -k 1 -t 3 ch; do buf="${buf}${ch}"; [[ "$buf" == *R ]] && break; done
+        if [[ "$buf" == *'rgb:0000'* ]]; then
+          print 'theme-question' >> '__TRACE__'
+          print 'Detected dark theme but configured for light. Switch?'
+          sleep 5
+          exit 0
+        fi
+        print 'Devin CLI v3000.18.2'
+        print 'Ask Devin to build features'
+        buf=''
+        while read -r -k 1 -t 5 ch; do
+          buf="${buf}${ch}"
+          [[ "$buf" == *'/usage'* ]] && break
+        done
+        printf '\033[38;5;234m┃\033[0m\033[48;5;255m \033[0m\033[38;5;234m\033[48;5;255m/usage   Show session usage of credits / ACUs\033[0m\033[48;5;255m\033[K\033[0m\r\n'
+        print '  /help    Show help for Devin commands'
+        if read -r -k 1 -t 4 ch; then
+          print 'got-enter' >> '__TRACE__'
+          print 'Usage'
+          print 'Weekly  11% used · resets in 5d 10h'
+          print 'No usage yet in this session.'
+        fi
+        sleep 5
+        """#)
+        defer { fake.remove() }
+        let result = await fake.probe().capture(home: .builtIn)
+        guard case .usage(let parsed, _, _) = result else {
+            Issue.record("expected a usage reading, got \(result), trace \(fake.traceLines())")
+            return
+        }
+        #expect(parsed.windows.map(\.percentUsed) == [11])
+        #expect(fake.traceLines() == ["got-enter"])
+    }
+
     @Test func captureAnswersCurrentCapabilitiesAndRepaintsBeforeTyping() async throws {
         let fake = try FakeDevin(script: #"""
         #!/bin/zsh
@@ -704,12 +756,17 @@ struct DevinProviderTests {
           buf="${buf}${ch}"
           [[ "$buf" == *'/usage'* ]] && break
         done
-        for response in $'\033]10;rgb:ffff/ffff/ffff' $'\033]11;rgb:0000/0000/0000' $'\033[1;1R' $'\033[?0u' $'\033[?62;22c'; do
+        for response in $'\033[1;1R' $'\033[?0u' $'\033[?62;22c'; do
           if [[ "$buf" != *"${response}"* ]]; then
             print 'missing-capability' >> '__TRACE__'
             exit 2
           fi
         done
+        # Any colour reply makes the real CLI ask to switch themes when it disagrees.
+        if [[ "$buf" == *'rgb:'* ]]; then
+          print 'claimed-a-theme' >> '__TRACE__'
+          exit 2
+        fi
         printf '\033[38;5;231m│\033[48;5;234m /usage Show session usage of credits / ACUs\033[0m\n'
         if read -r -k 1 -t 4 ch; then
           print 'got-enter' >> '__TRACE__'

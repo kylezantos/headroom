@@ -181,11 +181,25 @@ public enum ClaudeResetNormalizer {
     }
 
     private static func normalizeMonthDay(
-        _ monthDay: (month: Int, day: Int, hour: Int, minute: Int),
+        _ monthDay: (year: Int?, month: Int, day: Int, hour: Int, minute: Int),
         kind: WindowKind,
         now: Date,
         calendar: Calendar
     ) -> ResetSchedule {
+        if let explicitYear = monthDay.year {
+            let components = DateComponents(
+                year: explicitYear,
+                month: monthDay.month,
+                day: monthDay.day,
+                hour: monthDay.hour,
+                minute: monthDay.minute
+            )
+            guard let explicitDate = validatedDate(from: components, calendar: calendar) else {
+                return .unresolved(.unparseable)
+            }
+            return plausible(explicitDate, kind: kind, now: now)
+        }
+
         let captureYear = calendar.component(.year, from: now)
         let captureMonth = calendar.component(.month, from: now)
         var components = DateComponents(
@@ -231,17 +245,18 @@ public enum ClaudeResetNormalizer {
     private static func monthDayComponents(
         in label: String,
         locale: Locale
-    ) -> (month: Int, day: Int, hour: Int, minute: Int)? {
+    ) -> (year: Int?, month: Int, day: Int, hour: Int, minute: Int)? {
         guard let match = label.firstMatch(
-            of: /^Resets\s+([A-Za-z]+)\s+(\d{1,2})\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/.ignoresCase()
+            of: /^Resets\s+([A-Za-z]+)\s+(\d{1,2})(?:,\s*(\d{4}))?\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/.ignoresCase()
         ), let month = monthNumber(String(match.1), locale: locale), let day = Int(match.2),
               let clock = normalizedClock(
-                hour: String(match.3),
-                minute: match.4.map(String.init),
-                meridiem: String(match.5)
+                hour: String(match.4),
+                minute: match.5.map(String.init),
+                meridiem: String(match.6)
               )
         else { return nil }
-        return (month, day, clock.hour, clock.minute)
+        let year = match.3.flatMap { Int($0) }
+        return (year, month, day, clock.hour, clock.minute)
     }
 
     private static func normalizedClock(

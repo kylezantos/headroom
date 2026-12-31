@@ -158,7 +158,7 @@ public enum ClaudeUsageParser {
             value = String(value[..<open]).trimmingCharacters(in: .whitespaces)
         }
         value = value.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        value = value.replacingOccurrences(of: #"\b([A-Za-z]{3,9}\s+\d{1,2})\s+t\s+(\d)"#, with: "$1 at $2", options: .regularExpression)
+        value = value.replacingOccurrences(of: #"\b([A-Za-z]{3,9}\s+\d{1,2}(?:,\s*\d{4})?)\s+t\s+(\d)"#, with: "$1 at $2", options: .regularExpression)
         return ResetMetadata(label: "Resets \(value)", timeZoneIdentifier: timeZoneIdentifier)
     }
 

@@ -89,6 +89,13 @@ struct ClaudeUsageParserTests {
         Resets Jul 9  t 10am (America/Los_Angeles)
         """
         #expect(ClaudeUsageParser.parse(text).first?.resetLabel == "Resets Jul 9 at 10am")
+
+        let crossYear = """
+        Current week (all models)
+        █████ 28% used
+        Resets Jan 3, 2027  t 11am (America/Los_Angeles)
+        """
+        #expect(ClaudeUsageParser.parse(crossYear).first?.resetLabel == "Resets Jan 3, 2027 at 11am")
     }
 
     @Test func toleratesDroppedLettersFromTUIRepaint() {
@@ -640,6 +647,36 @@ struct ClaudeProviderTests {
         let snap = await provider(.unknownUI).fetchSnapshot()
         guard case .stale(let reason) = snap.freshness else { Issue.record("expected stale"); return }
         #expect(reason.providerSetupOutcome == .claudeUnknownUI)
+    }
+
+    @Test func crossYearPrintReportSchedulesResetAndPreservesLabel() async {
+        var calendar = Calendar(identifier: .gregorian)
+        let losAngeles = TimeZone(identifier: "America/Los_Angeles")!
+        calendar.timeZone = losAngeles
+        let capturedAt = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 3, minute: 15))!
+        let expectedReset = calendar.date(from: DateComponents(year: 2027, month: 1, day: 3, hour: 11, minute: 0))!
+        let report = """
+        You are currently using your subscription to power your Claude Code usage
+
+        Current week (all models): 28% used · day 4 of 7 · resets Jan 3, 2027 at 11am (America/Los_Angeles)
+        Current week (Fable): 9% used · resets Jan 3, 2027 at 11am (America/Los_Angeles)
+        """
+        let claudeProvider = ClaudeProvider(
+            source: MockClaudeSource(result: .panel(text: report, planHint: nil)),
+            now: { capturedAt }
+        )
+
+        let snap = await claudeProvider.fetchSnapshot()
+        #expect(snap.freshness == .live)
+        let weekly = snap.windows.first { $0.kind == .weekly }
+        let fable = snap.windows.first { $0.kind == .other("Weekly (Fable)") }
+
+        #expect(weekly?.resetSchedule == .scheduled(expectedReset))
+        #expect(weekly?.resetLabel == "Resets Jan 3, 2027 at 11am")
+        #expect(weekly?.resetTimeZoneIdentifier == "America/Los_Angeles")
+        #expect(fable?.resetSchedule == .scheduled(expectedReset))
+        #expect(fable?.resetLabel == "Resets Jan 3, 2027 at 11am")
+        #expect(fable?.resetTimeZoneIdentifier == "America/Los_Angeles")
     }
 }
 
